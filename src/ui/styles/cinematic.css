@@ -1,0 +1,241 @@
+/*
+ * The cinematic layer: letterbox bars, one caption line under the picture, Skip, and the
+ * curtain that fades the picture out and in.
+ *
+ * It sits above the HUD and below the dialogs. The bars and the curtain are the same black,
+ * so a full fade swallows the bars instead of leaving them standing in it. No blur and no
+ * filter anywhere: the picture behind is redrawn every frame.
+ */
+
+.cine {
+  --cine-bar: clamp(28px, 11vh, 96px);
+  --cine-black: #000;
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* The script sets the opacity and how long the change takes; 0 s is a cut. */
+.cine-fade {
+  position: absolute;
+  inset: 0;
+  background: var(--cine-black);
+  opacity: 0;
+  transition: opacity 0s linear;
+}
+
+.cine-fade[data-color='white'] {
+  background: #fff;
+}
+
+.cine-bar {
+  position: absolute;
+  right: 0;
+  left: 0;
+  background: var(--cine-black);
+  visibility: hidden;
+  transition:
+    transform 0.6s var(--ease-out),
+    visibility 0s linear 0.6s;
+}
+
+.cine-top {
+  top: 0;
+  height: calc(var(--safe-t) + var(--cine-bar));
+  transform: translateY(-101%);
+}
+
+/* The lower bar carries the words and the two controls, so it may stand taller than the upper. */
+.cine-bottom {
+  bottom: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 16px;
+  min-height: calc(var(--safe-b) + var(--cine-bar));
+  padding: 8px calc(var(--safe-r) + var(--pad) + 4px) calc(var(--safe-b) + 8px) calc(var(--safe-l) + var(--pad) + 4px);
+  transform: translateY(101%);
+}
+
+.cine.is-on .cine-bar {
+  visibility: visible;
+  transform: none;
+  transition:
+    transform 0.6s var(--ease-out),
+    visibility 0s;
+}
+
+/* --------------------------------------------------------------- caption */
+
+.cine-caption {
+  grid-column: 2;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: 68ch;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 0.24s ease,
+    transform 0.24s ease;
+}
+
+.cine-caption.is-on {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.4s ease,
+    transform 0.5s var(--ease-out);
+}
+
+.cine-kicker {
+  color: var(--accent-2);
+  font: 600 10.5px/1 var(--font-mono);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.cine-text {
+  font-size: clamp(15px, 2.5vh, 19px);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+}
+
+/* -------------------------------------------------------------- controls */
+
+.ui .cine-skip {
+  grid-column: 3;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+  padding: 0 12px 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  background: var(--raise);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.1s ease;
+}
+
+.ui .cine-skip:active {
+  transform: scale(0.97);
+}
+
+.cine-skip .ico {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+}
+
+.cine-cap {
+  display: inline-flex;
+}
+
+.ui .cine-sound {
+  grid-column: 1;
+  justify-self: start;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  color: var(--ink-soft);
+}
+
+.cine-sound .ico-off,
+.cine-sound.is-muted .ico-on {
+  display: none;
+}
+
+.cine-sound.is-muted .ico-off {
+  display: inline-grid;
+  color: var(--muted);
+}
+
+@media (hover: hover) {
+  .ui .cine-skip:hover {
+    border-color: color-mix(in srgb, var(--ink) 55%, transparent);
+    background: var(--raise-2);
+  }
+}
+
+@media (pointer: coarse) {
+  .ui .cine-skip {
+    min-height: 44px;
+    padding: 0 15px 0 11px;
+  }
+
+  .ui .cine-sound {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* ------------------------------------------------- what makes way for it */
+
+/* The HUD is out of the picture for the length of a cinematic (the script makes it inert). */
+.ui[data-cine] .hud {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.35s ease,
+    visibility 0s linear 0.35s;
+}
+
+/* ----------------------------------------------------------- small screens */
+
+/* Phone, upright: the words get the full width, the controls a row of their own under them. */
+@media (max-width: 720px) {
+  .cine-bottom {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-top: 12px;
+  }
+
+  .cine-caption {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    justify-self: center;
+    /* Held even while empty, so the bar does not grow when the first line arrives. */
+    min-height: 44px;
+    align-content: center;
+  }
+
+  .ui .cine-sound,
+  .ui .cine-skip {
+    grid-row: 2;
+  }
+}
+
+/* Phone, sideways: thin bars, and the caption on one line so the lower bar stays low. */
+@media (max-height: 500px) {
+  .cine {
+    --cine-bar: 8vh;
+  }
+
+  .cine-bottom {
+    padding-top: 4px;
+    padding-bottom: calc(var(--safe-b) + 4px);
+  }
+
+  .cine-caption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: center;
+    gap: 2px 12px;
+    min-height: 0;
+  }
+
+  .cine-text {
+    font-size: 15px;
+  }
+}

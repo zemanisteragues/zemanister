@@ -1,0 +1,339 @@
+/*
+ * Tokens and primitives shared by every part of the interface.
+ * The colour tokens themselves (--ink, --accent …) are set from PALETTE by theme.ts,
+ * with a static copy in index.html for the first paint; everything here derives from them.
+ */
+
+:root {
+  --glass: color-mix(in srgb, var(--bg) 84%, transparent);
+  --glass-solid: color-mix(in srgb, var(--bg) 95%, transparent);
+  --raise: color-mix(in srgb, var(--ink) 6%, transparent);
+  --raise-2: color-mix(in srgb, var(--ink) 12%, transparent);
+  --ink-soft: color-mix(in srgb, var(--ink) 84%, transparent);
+  --shadow: 0 10px 30px rgb(2 3 14 / 0.42);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --btn: 44px;
+  --pad: 16px;
+  --gap: 8px;
+  --map-size: 164px;
+  /* Height of the desktop telemetry panel; the card stacks on top of it. */
+  --tel-h: 82px;
+  /* Half the width of the run panel: what sits beside the top-centre column keeps clear of it. */
+  --run-half: 140px;
+}
+
+/* The overlay root lets pointer input fall through to the canvas (camera drags);
+   only real controls and the full-screen layers take it back. */
+.ui {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 15px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.ui.is-top {
+  --pad: 12px;
+  --run-half: 170px;
+}
+
+.ui *,
+.ui *::before,
+.ui *::after {
+  box-sizing: border-box;
+}
+
+.ui :where(h1, h2, h3, h4, p, ul, ol, dl, dd, figure) {
+  margin: 0;
+  padding: 0;
+}
+
+.ui :where(ul, ol) {
+  list-style: none;
+}
+
+.ui :where(button) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.ui :where(a) {
+  color: inherit;
+}
+
+.ui :where(button, a, input, label) {
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.ui [hidden] {
+  display: none !important;
+}
+
+.ui :focus {
+  outline: none;
+}
+
+.ui :focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Variants written for one input device; the root carries the device in use. */
+.ui[data-device='keyboard'] :is(.for-gamepad, .for-touch),
+.ui[data-device='gamepad'] :is(.for-keyboard, .for-touch),
+.ui[data-device='touch'] :is(.for-keyboard, .for-gamepad) {
+  display: none !important;
+}
+
+/* ------------------------------------------------------------ primitives */
+
+/* No backdrop-filter here: these sit over a canvas that redraws every frame. */
+.glass {
+  background: var(--glass);
+  border: 1px solid var(--line);
+  box-shadow:
+    var(--shadow),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+.ico {
+  display: inline-grid;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.ico svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 700 12.5px/1 var(--font-mono);
+  letter-spacing: 0.02em;
+}
+
+.kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--raise);
+  color: var(--ink);
+  font: 600 10.5px/1 var(--font-mono);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.kbd-dark {
+  border-color: color-mix(in srgb, var(--on-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--on-accent) 10%, transparent);
+  color: var(--on-accent);
+}
+
+.keys {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.bind {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bind-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bind-or {
+  color: var(--muted);
+  font: 500 10px/1 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.cheats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  font-size: 14.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    filter 0.15s ease,
+    transform 0.1s ease;
+}
+
+.ui .btn:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.btn .ico {
+  width: 18px;
+  height: 18px;
+}
+
+.ui .btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
+}
+
+@media (hover: hover) {
+  .btn-primary:hover {
+    filter: brightness(1.08);
+  }
+}
+
+.ui .btn-ghost {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+@media (hover: hover) {
+  .btn-ghost:hover {
+    border-color: color-mix(in srgb, var(--ink) 55%, transparent);
+    background: var(--raise);
+  }
+}
+
+.ui .btn-danger {
+  border-color: color-mix(in srgb, var(--danger) 70%, transparent);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--ink);
+}
+
+@media (hover: hover) {
+  .btn-danger:hover {
+    background: color-mix(in srgb, var(--danger) 30%, transparent);
+  }
+}
+
+.ui .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn-small {
+  min-height: 38px;
+  padding: 0 13px;
+  font-size: 13.5px;
+}
+
+.icon-btn {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--btn);
+  height: var(--btn);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  color: var(--ink);
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.1s ease;
+}
+
+@media (hover: hover) {
+  .ui .icon-btn:hover {
+    border-color: var(--line-strong);
+    background: color-mix(in srgb, var(--ink) 12%, var(--glass));
+  }
+}
+
+.ui .icon-btn:active {
+  transform: scale(0.94);
+}
+
+/* ---------------------------------------------------------------- motion */
+
+/* ?motion=reduced sets the class; the media query covers the system preference. */
+.ui.is-reduced *,
+.ui.is-reduced *::before,
+.ui.is-reduced *::after {
+  transition-duration: 0.01s !important;
+  transition-delay: 0s !important;
+  animation-duration: 0.01s !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui *,
+  .ui *::before,
+  .ui *::after {
+    transition-duration: 0.01s !important;
+    transition-delay: 0s !important;
+    animation-duration: 0.01s !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,156 @@
+/*
+ * Start screen: the parts added once the bundle is running.
+ * The shell (layout, wordmark, progress bar) is styled inline in index.html so it paints first.
+ */
+
+.boot[data-state='ready'] .boot-veil,
+.boot[data-state='leaving'] .boot-veil {
+  opacity: 0;
+}
+
+.boot[data-state='leaving'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+
+.boot-load {
+  transition:
+    opacity 0.3s ease,
+    visibility 0s linear 0.3s;
+}
+
+.boot:not([data-state='loading']) .boot-load {
+  opacity: 0;
+  visibility: hidden;
+}
+
+@keyframes boot-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.boot-owner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.boot-owner > *,
+.boot-tagline:not(:empty),
+.boot-cheats > * {
+  animation: boot-in 0.6s var(--ease-out) both;
+}
+
+.boot-who {
+  display: grid;
+  gap: 5px;
+}
+
+.boot-name {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+.boot-role {
+  color: var(--accent-2);
+  font: 500 11px/1.2 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.ui .boot-start {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 12px;
+  height: 58px;
+  padding: 0 18px 0 22px;
+  border-radius: 16px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  box-shadow:
+    0 12px 34px color-mix(in srgb, var(--accent) 38%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.35);
+  animation: boot-in 0.5s var(--ease-out) both;
+  transition:
+    filter 0.15s ease,
+    transform 0.15s ease;
+}
+
+@media (hover: hover) {
+  .boot-start:hover {
+    filter: brightness(1.08);
+    transform: translateY(-1px);
+  }
+}
+
+.boot-start:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.ui .boot-start:focus-visible {
+  outline-offset: 4px;
+}
+
+/* A slow ring: the one thing on the screen that asks to be pressed. */
+.boot-start::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border: 1px solid var(--accent);
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  animation: boot-ring 2.6s ease-out 0.8s infinite;
+}
+
+@keyframes boot-ring {
+  0% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.12, 1.4);
+  }
+}
+
+.boot-start .ico {
+  width: 20px;
+  height: 20px;
+}
+
+.boot-start .kbd {
+  margin-left: 6px;
+}
+
+@media (max-width: 720px) {
+  .ui .boot-start {
+    justify-self: stretch;
+    justify-content: center;
+  }
+
+  .boot-action {
+    width: 100%;
+  }
+}
+
+@media (max-height: 500px) {
+  .ui .boot-start {
+    height: 52px;
+  }
+
+  .boot-name {
+    font-size: 1.0625rem;
+  }
+}

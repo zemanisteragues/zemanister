@@ -1,0 +1,851 @@
+/**
+ * Everything the rover leaves behind: dust puffs, tyre tracks, the boost trail and a soft
+ * contact shadow; in the water, a foam wake, paddle spray and the drips after climbing out.
+ * All of it is pooled: fixed-size buffers written in place, nothing allocated per frame.
+ */
+import * as THREE from 'three';
+import { PALETTE, WORLDS, type WorldDef } from '../config';
+import type { GameContext } from '../types';
+import { waterFx } from '../world/water';
+import { TUNING, WHEELS, WHEEL_COUNT } from './tuning';
+
+const MAX_PUFFS = 200;
+const PUFF_STRIDE = 10;
+/** Dust barely feels gravity: it hangs, then settles. Its fall as a share of the world's gravity. */
+const PUFF_WEIGHT = 0.07;
+const PUFF_DRAG = 1.9;
+/** How far the sunlit crown of a puff is paled: on the dust's own colour it would vanish against the ground. */
+const PUFF_PALE = 0.45;
+
+const TRACK_SEGMENTS = 150;
+const TRACK_LIFE = 11;
+const TRAIL_SEGMENTS = 30;
+const TRAIL_LIFE = 0.24;
+
+/** Foam streaks behind the rear wheels of a swimming rover. */
+const WAKE_SEGMENTS = 44;
+const WAKE_LIFE = 1.7;
+const WAKE_HALF_WIDTH = 0.26;
+/** Metres swum between two ripples of the wake, and seconds between the rings of a rover bobbing at rest. */
+const WAKE_RIPPLE_STEP = 1.15;
+const IDLE_RIPPLE_SECONDS = 2.4;
+
+/** Peak opacity of a dust puff. */
+const PUFF_OPACITY = 0.62;
+
+const _quat = new THREE.Quaternion();
+const _yaw = new THREE.Quaternion();
+const _drip = new THREE.Vector3();
+const _color = new THREE.Color();
+const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * The track ink, the contact shadow and the white that pales the dust were chosen against the
+ * moon's dust. On another world they keep their lightness and take that world's cast: each
+ * channel is scaled by how the world's dust differs from the moon's (so on the moon they come
+ * out untouched).
+ */
+const HOME_DUST = new THREE.Color(WORLDS.moon.dust);
+const TRACK_INK = new THREE.Color(PALETTE.trim);
+const SHADOW_INK = new THREE.Color(PALETTE.skyTop);
+const PUFF_WHITE = new THREE.Color(PALETTE.hull);
+const _ink = new THREE.Color();
+
+function castOf(ink: THREE.Color, dust: THREE.Color, target: THREE.Color): THREE.Color {
+  return target.setRGB(
+    Math.min(1, ink.r * (dust.r / HOME_DUST.r)),
+    Math.min(1, ink.g * (dust.g / HOME_DUST.g)),
+    Math.min(1, ink.b * (dust.b / HOME_DUST.b)),
+  );
+}
+
+/** Camera-facing soft discs: the one thing on the rover that is not faceted, because dust is not. */
+const PUFF_VERTEX = /* glsl */ `
+  attribute vec4 aPuff; // world centre, radius
+  attribute float aFade;
+  varying vec2 vUv;
+  varying float vFade;
+  #include <fog_pars_vertex>
+  void main() {
+    vUv = position.xy;
+    vFade = aFade;
+    vec4 mvPosition = viewMatrix * vec4(aPuff.xyz, 1.0);
+    mvPosition.xy += position.xy * aPuff.w;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+  }
+`;
+
+const PUFF_FRAGMENT = /* glsl */ `
+  uniform vec3 uLit;
+  uniform vec3 uShade;
+  varying vec2 vUv;
+  varying float vFade;
+  #include <fog_pars_fragment>
+  void main() {
+    float r = length(vUv);
+    // Soft rim, and a soft underside so the puff melts into the ground it sits on.
+    float alpha = vFade * (1.0 - smoothstep(0.45, 1.0, r)) * smoothstep(-0.95, -0.2, vUv.y);
+    if (alpha < 0.004) discard;
+    // Sunlit crown, shaded underside: enough to give the puff some body.
+    gl_FragColor = vec4(mix(uShade, uLit, clamp(vUv.y * 0.55 + 0.6, 0.0, 1.0)), alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }
+`;
+
+const RIBBON_VERTEX = /* glsl */ `
+  attribute vec4 aInfo; // birth time, strength, across 0..1, distance along the ribbon
+  uniform float uTime;
+  uniform float uLife;
+  uniform float uFade;
+  varying float vAlpha;
+  varying vec2 vUv;
+  #include <fog_pars_vertex>
+  void main() {
+    float age = (uTime - aInfo.x) / uLife;
+    vAlpha = aInfo.y * clamp((1.0 - age) / uFade, 0.0, 1.0);
+    vUv = aInfo.zw;
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+  }
+`;
+
+const RIBBON_FRAGMENT = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  uniform float uTread;
+  varying float vAlpha;
+  varying vec2 vUv;
+  #include <fog_pars_fragment>
+  void main() {
+    float across = abs(vUv.x - 0.5) * 2.0;
+    // Chevron lugs pressed into the regolith, or a soft-edged streak when uTread is 0.
+    float chevron = fract(vUv.y * 2.4 + across * 0.8);
+    float lug = smoothstep(0.0, 0.1, chevron) * (1.0 - smoothstep(0.52, 0.62, chevron));
+    float tread = mix(0.5, 1.0, lug) * (1.0 - smoothstep(0.8, 1.0, across));
+    float streak = 1.0 - across * across;
+    float alpha = vAlpha * uOpacity * mix(streak, tread, uTread);
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(uColor, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }
+`;
+
+interface RibbonStyle {
+  color: THREE.Color;
+  opacity: number;
+  life: number;
+  /** Fraction of the life over which a segment fades out. */
+  fade: number;
+  tread: boolean;
+  additive: boolean;
+}
+
+/** Floats per ribbon in `anchor`: left xyz, right xyz, birth, strength, distance. */
+const ANCHOR = 9;
+
+/**
+ * A set of world-space ribbons sharing one mesh. Each ribbon owns a ring of quads; the newest
+ * quad stretches from the last committed edge to the live edge, so the ribbon always reaches
+ * whatever is laying it.
+ */
+class Ribbons {
+  readonly mesh: THREE.Mesh;
+  private readonly material: THREE.ShaderMaterial;
+  private readonly position: THREE.BufferAttribute;
+  private readonly info: THREE.BufferAttribute;
+  private readonly cursor: Int32Array;
+  private readonly live: Uint8Array;
+  private readonly anchor: Float32Array;
+  private dirty = false;
+
+  constructor(
+    count: number,
+    private readonly segments: number,
+    style: RibbonStyle,
+  ) {
+    const quads = count * segments;
+    this.position = new THREE.BufferAttribute(new Float32Array(quads * 4 * 3), 3);
+    this.info = new THREE.BufferAttribute(new Float32Array(quads * 4 * 4), 4);
+    this.position.setUsage(THREE.DynamicDrawUsage);
+    this.info.setUsage(THREE.DynamicDrawUsage);
+    const index = new Uint16Array(quads * 6);
+    for (let q = 0; q < quads; q++) {
+      const v = q * 4;
+      index.set([v, v + 1, v + 2, v + 2, v + 1, v + 3], q * 6);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', this.position);
+    geometry.setAttribute('aInfo', this.info);
+    geometry.setIndex(new THREE.BufferAttribute(index, 1));
+
+    this.material = new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        {
+          uTime: { value: 0 },
+          uLife: { value: style.life },
+          uFade: { value: style.fade },
+          uColor: { value: style.color },
+          uOpacity: { value: style.opacity },
+          uTread: { value: style.tread ? 1 : 0 },
+        },
+      ]),
+      vertexShader: RIBBON_VERTEX,
+      fragmentShader: RIBBON_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true,
+      blending: style.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      toneMapped: !style.additive,
+      // Laid a few centimetres above the ground; the offset keeps distant tracks from z-fighting it.
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -4,
+    });
+
+    this.mesh = new THREE.Mesh(geometry, this.material);
+    // World-space geometry that changes every frame: a fixed bound would cull it wrongly.
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    this.cursor = new Int32Array(count);
+    this.live = new Uint8Array(count);
+    this.anchor = new Float32Array(count * ANCHOR);
+  }
+
+  /** Move the leading edge of ribbon `r`; a new quad is committed every `spacing` metres. */
+  extend(
+    r: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    time: number,
+    strength: number,
+    spacing: number,
+  ): void {
+    const A = this.anchor;
+    const a = r * ANCHOR;
+    if (!this.live[r]) {
+      this.live[r] = 1;
+      // Leave the quad that ended the previous run where it is.
+      this.cursor[r] = (this.cursor[r] + 1) % this.segments;
+      this.setAnchor(a, lx, ly, lz, rx, ry, rz, time, strength, 0);
+      return;
+    }
+    const dx = (lx + rx - A[a] - A[a + 3]) * 0.5;
+    const dy = (ly + ry - A[a + 1] - A[a + 4]) * 0.5;
+    const dz = (lz + rz - A[a + 2] - A[a + 5]) * 0.5;
+    const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const along = A[a + 8] + distance;
+
+    const v = (r * this.segments + this.cursor[r]) * 4;
+    const position = this.position;
+    const info = this.info;
+    position.setXYZ(v, A[a], A[a + 1], A[a + 2]);
+    position.setXYZ(v + 1, A[a + 3], A[a + 4], A[a + 5]);
+    position.setXYZ(v + 2, lx, ly, lz);
+    position.setXYZ(v + 3, rx, ry, rz);
+    info.setXYZW(v, A[a + 6], A[a + 7], 0, A[a + 8]);
+    info.setXYZW(v + 1, A[a + 6], A[a + 7], 1, A[a + 8]);
+    info.setXYZW(v + 2, time, strength, 0, along);
+    info.setXYZW(v + 3, time, strength, 1, along);
+    this.dirty = true;
+
+    if (distance >= spacing) {
+      this.setAnchor(a, lx, ly, lz, rx, ry, rz, time, strength, along);
+      this.cursor[r] = (this.cursor[r] + 1) % this.segments;
+    }
+  }
+
+  /** End the current run of ribbon `r` (wheel off the ground, boost released …). */
+  cut(r: number): void {
+    this.live[r] = 0;
+  }
+
+  /** Recolour every ribbon, laid and to come. */
+  setColor(color: THREE.Color): void {
+    // The material holds its own copy (the uniforms were merged), so write that one.
+    (this.material.uniforms.uColor.value as THREE.Color).copy(color);
+  }
+
+  /** Forget everything, e.g. after a teleport. */
+  clear(): void {
+    (this.position.array as Float32Array).fill(0);
+    (this.info.array as Float32Array).fill(0);
+    this.live.fill(0);
+    this.dirty = true;
+  }
+
+  flush(time: number): void {
+    this.material.uniforms.uTime.value = time;
+    if (!this.dirty) return;
+    this.position.needsUpdate = true;
+    this.info.needsUpdate = true;
+    this.dirty = false;
+  }
+
+  dispose(): void {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+  }
+
+  private setAnchor(
+    a: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    time: number,
+    strength: number,
+    along: number,
+  ): void {
+    const A = this.anchor;
+    A[a] = lx;
+    A[a + 1] = ly;
+    A[a + 2] = lz;
+    A[a + 3] = rx;
+    A[a + 4] = ry;
+    A[a + 5] = rz;
+    A[a + 6] = time;
+    A[a + 7] = strength;
+    A[a + 8] = along;
+  }
+}
+
+/** Soft round alpha falloff for the contact shadow. */
+function blobTexture(): THREE.DataTexture {
+  const size = 32;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x + 0.5) / size - 0.5;
+      const dy = (y + 0.5) / size - 0.5;
+      const d = Math.min(1, Math.sqrt(dx * dx + dy * dy) * 2);
+      const alpha = (1 - d * d) ** 2;
+      data.set([255, 255, 255, Math.round(alpha * 255)], (y * size + x) * 4);
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+export class RoverEffects {
+  private readonly ctx: GameContext;
+
+  private readonly puffs: THREE.Mesh;
+  private readonly puffMaterial: THREE.ShaderMaterial;
+  private readonly puffCentres: THREE.InstancedBufferAttribute;
+  private readonly puffFades: THREE.InstancedBufferAttribute;
+  /** Per puff: px py pz, vx vy vz, life, span, size, floor. */
+  private readonly puff = new Float32Array(MAX_PUFFS * PUFF_STRIDE);
+  private puffCursor = 0;
+  private puffsAlive = 0;
+
+  private readonly tracks: Ribbons;
+  private readonly trail: Ribbons;
+  private readonly foam: Ribbons;
+  private readonly sprayDebt = new Float32Array(WHEEL_COUNT);
+  private dripDebt = 0;
+  private jetDebt = 0;
+  private wakeX = 0;
+  private wakeZ = 0;
+  private wakeIdle = 0;
+  private wakeLive = false;
+  /** When the last foam laid will have faded; the mesh is not drawn after that. */
+  private foamUntil = 0;
+
+  private readonly blob: THREE.Mesh;
+  private readonly blobMaterial: THREE.MeshBasicMaterial;
+  private readonly blobMap: THREE.DataTexture;
+
+  private time = 0;
+  /** How fast a puff falls, m/s²: follows the world (see `setWorld`). */
+  private puffGravity = Math.abs(WORLDS.moon.gravity) * PUFF_WEIGHT;
+  /** Put away with the rover (see `setHidden`). */
+  private hidden = false;
+
+  constructor(ctx: GameContext) {
+    this.ctx = ctx;
+
+    const quad = new THREE.InstancedBufferGeometry();
+    quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3));
+    quad.setIndex([0, 1, 2, 2, 1, 3]);
+    this.puffCentres = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PUFFS * 4), 4);
+    this.puffFades = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PUFFS), 1);
+    this.puffCentres.setUsage(THREE.DynamicDrawUsage);
+    this.puffFades.setUsage(THREE.DynamicDrawUsage);
+    quad.setAttribute('aPuff', this.puffCentres);
+    quad.setAttribute('aFade', this.puffFades);
+    quad.instanceCount = MAX_PUFFS;
+    this.puffMaterial = new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        {
+          // Paler than the ground it rises from, or it would vanish against it. Set by `setWorld`.
+          uLit: { value: new THREE.Color() },
+          uShade: { value: new THREE.Color() },
+        },
+      ]),
+      vertexShader: PUFF_VERTEX,
+      fragmentShader: PUFF_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      fog: true,
+    });
+    this.puffs = new THREE.Mesh(quad, this.puffMaterial);
+    this.puffs.frustumCulled = false;
+    this.puffs.renderOrder = 3;
+    this.puffs.name = 'rover-dust';
+
+    this.tracks = new Ribbons(WHEEL_COUNT, TRACK_SEGMENTS, {
+      color: TRACK_INK.clone(),
+      opacity: 0.34,
+      life: TRACK_LIFE,
+      fade: 0.45,
+      tread: true,
+      additive: false,
+    });
+    this.tracks.mesh.name = 'rover-tracks';
+    this.trail = new Ribbons(2, TRAIL_SEGMENTS, {
+      color: new THREE.Color(PALETTE.accent2),
+      opacity: 0.2,
+      life: TRAIL_LIFE,
+      fade: 1,
+      tread: false,
+      additive: true,
+    });
+    this.trail.mesh.name = 'rover-boost-trail';
+    this.foam = new Ribbons(2, WAKE_SEGMENTS, {
+      color: new THREE.Color(PALETTE.hull),
+      opacity: 0.62,
+      life: WAKE_LIFE,
+      fade: 1,
+      tread: false,
+      additive: false,
+    });
+    this.foam.mesh.name = 'rover-wake';
+    this.foam.mesh.visible = false;
+
+    this.blobMap = blobTexture();
+    this.blobMaterial = new THREE.MeshBasicMaterial({
+      color: SHADOW_INK,
+      map: this.blobMap,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -6,
+    });
+    this.blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.blobMaterial);
+    this.blob.renderOrder = 2;
+    this.blob.name = 'rover-contact-shadow';
+
+    ctx.scene.add(this.tracks.mesh, this.trail.mesh, this.foam.mesh, this.blob, this.puffs);
+    this.setWorld(WORLDS.moon);
+  }
+
+  /**
+   * Take on a world's dust: the colour of the puffs, the cast of the tracks and of the contact
+   * shadow, and how fast the dust settles. Uniforms and colours only, so nothing recompiles.
+   * What was in the air or on the ground belongs to the world just left and is dropped.
+   */
+  setWorld(world: WorldDef): void {
+    const dust = _color.set(world.dust);
+    const uniforms = this.puffMaterial.uniforms;
+    (uniforms.uShade.value as THREE.Color).copy(dust);
+    (uniforms.uLit.value as THREE.Color).copy(dust).lerp(castOf(PUFF_WHITE, dust, _ink), PUFF_PALE);
+    this.tracks.setColor(castOf(TRACK_INK, dust, _ink));
+    castOf(SHADOW_INK, dust, this.blobMaterial.color);
+    this.puffGravity = Math.abs(world.gravity) * PUFF_WEIGHT;
+    this.clear();
+  }
+
+  /**
+   * Hide everything the rover leaves behind, or show it again. Hiding also forgets what was
+   * laid: a rover that is put away and brought out elsewhere starts clean.
+   */
+  setHidden(hidden: boolean): void {
+    if (this.hidden === hidden) return;
+    this.hidden = hidden;
+    if (hidden) this.clear();
+    this.tracks.mesh.visible = !hidden;
+    this.trail.mesh.visible = !hidden;
+    this.puffs.visible = !hidden;
+    // The wake and the shadow show themselves again when there is something to draw.
+    this.foam.mesh.visible = false;
+    this.blob.visible = false;
+  }
+
+  /** Drop every track, trail, streak of foam and puff of dust at once. */
+  private clear(): void {
+    this.reset();
+    this.tracks.clear();
+    this.trail.clear();
+    this.foam.clear();
+    this.foam.mesh.visible = false;
+    this.puff.fill(0);
+    this.puffsAlive = 0;
+    (this.puffCentres.array as Float32Array).fill(0);
+    (this.puffFades.array as Float32Array).fill(0);
+    this.puffCentres.needsUpdate = true;
+    this.puffFades.needsUpdate = true;
+  }
+
+  /**
+   * The wake of a rover in the water: foam streaks off the rear wheels, ripples spreading from
+   * where it has been, and the odd ring around it while it bobs at rest. `wet` is how far the
+   * hull is in the water, 0 … 1.
+   */
+  wake(
+    dt: number,
+    position: THREE.Vector3,
+    forward: THREE.Vector3,
+    right: THREE.Vector3,
+    level: number,
+    pace: number,
+    wet: number,
+  ): void {
+    const fx = waterFx(this.ctx.water);
+    if (!fx || wet < 0.25) {
+      this.endWake();
+      return;
+    }
+    if (!this.wakeLive) {
+      this.wakeLive = true;
+      this.wakeX = position.x;
+      this.wakeZ = position.z;
+      this.wakeIdle = 0;
+    }
+
+    const strength = wet * Math.min(1, Math.max(0, (pace - 0.7) / 2.5));
+    if (strength > 0.02) {
+      this.foam.mesh.visible = true;
+      this.foamUntil = this.time + WAKE_LIFE;
+      const { halfTrack, halfBase } = TUNING.wheel;
+      const y = level + 0.045;
+      for (let i = 0; i < 2; i++) {
+        const out = (i === 0 ? -1 : 1) * halfTrack;
+        const cx = position.x + right.x * out - forward.x * halfBase;
+        const cz = position.z + right.z * out - forward.z * halfBase;
+        this.foam.extend(
+          i,
+          cx - right.x * WAKE_HALF_WIDTH,
+          y,
+          cz - right.z * WAKE_HALF_WIDTH,
+          cx + right.x * WAKE_HALF_WIDTH,
+          y,
+          cz + right.z * WAKE_HALF_WIDTH,
+          this.time,
+          strength,
+          0.4,
+        );
+      }
+    } else {
+      this.foam.cut(0);
+      this.foam.cut(1);
+    }
+
+    const dx = position.x - this.wakeX;
+    const dz = position.z - this.wakeZ;
+    if (dx * dx + dz * dz > WAKE_RIPPLE_STEP * WAKE_RIPPLE_STEP) {
+      this.wakeX = position.x;
+      this.wakeZ = position.z;
+      this.wakeIdle = 0;
+      fx.ripple(position.x - forward.x * 0.7, position.z - forward.z * 0.7, 1.7 + pace * 0.28, 0.2 + 0.035 * pace);
+    } else if (!this.ctx.reducedMotion) {
+      this.wakeIdle += dt;
+      if (this.wakeIdle > IDLE_RIPPLE_SECONDS) {
+        this.wakeIdle = 0;
+        fx.ripple(position.x, position.z, 2.3, 0.17);
+      }
+    }
+  }
+
+  endWake(): void {
+    if (!this.wakeLive) return;
+    this.wakeLive = false;
+    this.foam.cut(0);
+    this.foam.cut(1);
+  }
+
+  /** Spray thrown up and back by wheel `i` turning in the surface at (x, level, z). `churn` is its rim speed, m/s. */
+  paddleSpray(
+    dt: number,
+    i: number,
+    x: number,
+    level: number,
+    z: number,
+    forward: THREE.Vector3,
+    churn: number,
+    detail: number,
+  ): void {
+    const fx = waterFx(this.ctx.water);
+    if (!fx) return;
+    this.sprayDebt[i] = Math.min(3, this.sprayDebt[i] + Math.min(churn, 9) * 2.6 * detail * dt);
+    while (this.sprayDebt[i] >= 1) {
+      this.sprayDebt[i] -= 1;
+      const back = 0.25 + Math.random() * 0.35;
+      const out = WHEELS[i].side * (0.3 + Math.random() * 0.9);
+      fx.droplet(
+        x + (Math.random() - 0.5) * 0.4,
+        level + 0.06,
+        z + (Math.random() - 0.5) * 0.4,
+        -forward.x * churn * back - forward.z * out,
+        1.3 + Math.random() * 1.6 + churn * 0.14,
+        -forward.z * churn * back + forward.x * out,
+        0.04 + Math.random() * 0.05,
+        0.9,
+        level,
+      );
+    }
+  }
+
+  /** The boost, afloat: water thrown up and back from the stern at (x, level, z) in a rooster tail. */
+  jet(dt: number, x: number, level: number, z: number, forward: THREE.Vector3, amount: number): void {
+    const fx = waterFx(this.ctx.water);
+    if (!fx) return;
+    this.jetDebt = Math.min(4, this.jetDebt + 44 * amount * dt);
+    while (this.jetDebt >= 1) {
+      this.jetDebt -= 1;
+      const back = 1.8 + Math.random() * 2.6;
+      const out = (Math.random() - 0.5) * 1.5;
+      fx.droplet(
+        x + (Math.random() - 0.5) * 0.5,
+        level + 0.05,
+        z + (Math.random() - 0.5) * 0.5,
+        -forward.x * back - forward.z * out,
+        2.2 + Math.random() * 2.4,
+        -forward.z * back + forward.x * out,
+        0.05 + Math.random() * 0.06,
+        1.1,
+        level,
+      );
+    }
+  }
+
+  /** Water running off the chassis after a swim. `amount` falls from 1 to 0 as it dries. */
+  drip(
+    dt: number,
+    position: THREE.Vector3,
+    quaternion: THREE.Quaternion,
+    velocity: THREE.Vector3,
+    floor: number,
+    amount: number,
+  ): void {
+    const fx = waterFx(this.ctx.water);
+    if (!fx) return;
+    this.dripDebt = Math.min(3, this.dripDebt + 34 * amount * dt);
+    while (this.dripDebt >= 1) {
+      this.dripDebt -= 1;
+      // Off the sills and bumpers, where it shows, rather than from under the belly.
+      const side = Math.random() < 0.5 ? -1 : 1;
+      if (Math.random() < 0.65) _drip.set(side * 0.62, -0.12, (Math.random() - 0.5) * 2.2);
+      else _drip.set((Math.random() - 0.5) * 1.1, -0.3, side * 1.25);
+      _drip.applyQuaternion(quaternion).add(position);
+      fx.droplet(
+        _drip.x,
+        _drip.y,
+        _drip.z,
+        velocity.x * 0.6 + (Math.random() - 0.5) * 0.5,
+        Math.random() * 0.4,
+        velocity.z * 0.6 + (Math.random() - 0.5) * 0.5,
+        0.045 + Math.random() * 0.04,
+        0.9,
+        floor,
+      );
+    }
+  }
+
+  /** One dust puff. `floor` is the ground height it settles on. */
+  dust(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    size: number,
+    life: number,
+    floor: number,
+  ): void {
+    const p = this.puff;
+    const i = this.puffCursor * PUFF_STRIDE;
+    this.puffCursor = (this.puffCursor + 1) % MAX_PUFFS;
+    if (p[i + 6] <= 0) this.puffsAlive++;
+    p[i] = x;
+    p[i + 1] = y;
+    p[i + 2] = z;
+    p[i + 3] = vx;
+    p[i + 4] = vy;
+    p[i + 5] = vz;
+    p[i + 6] = life;
+    p[i + 7] = life;
+    p[i + 8] = size;
+    p[i + 9] = floor;
+  }
+
+  /** A ring of dust thrown outwards along the ground: landings, hops, respawns. */
+  burst(x: number, y: number, z: number, count: number, speed: number, size: number): void {
+    const n = Math.max(3, Math.round(count * this.ctx.quality.settings.detail));
+    const phase = Math.random() * 6.283;
+    for (let i = 0; i < n; i++) {
+      const angle = phase + (i / n) * 6.283 + (Math.random() - 0.5) * 0.5;
+      const c = Math.cos(angle);
+      const s = Math.sin(angle);
+      const v = speed * (0.6 + Math.random() * 0.7);
+      const r = 0.5 + Math.random() * 0.5;
+      this.dust(
+        x + c * r,
+        y + 0.1,
+        z + s * r,
+        c * v,
+        0.5 + Math.random() * 0.9,
+        s * v,
+        size * (0.7 + Math.random() * 0.6),
+        1.3 + Math.random() * 1.1,
+        y,
+      );
+    }
+  }
+
+  /** Lay tyre track for wheel `i` between the tread's left and right edge. */
+  track(
+    i: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    strength: number,
+    spacing: number,
+  ): void {
+    this.tracks.extend(i, lx, ly, lz, rx, ry, rz, this.time, strength, spacing);
+  }
+
+  liftTrack(i: number): void {
+    this.tracks.cut(i);
+  }
+
+  /** Extend the glowing streak behind boost nozzle `i`. */
+  boostTrail(i: number, lx: number, ly: number, lz: number, rx: number, ry: number, rz: number, strength: number): void {
+    this.trail.extend(i, lx, ly, lz, rx, ry, rz, this.time, strength, 0.3);
+  }
+
+  endBoostTrail(i: number): void {
+    this.trail.cut(i);
+  }
+
+  /**
+   * Soft shadow under the rover. With real shadows on it only adds a little weight;
+   * without them it is what keeps the rover on the ground.
+   */
+  contactShadow(x: number, groundY: number, z: number, heading: number, normal: THREE.Vector3, height: number): void {
+    const base = this.ctx.quality.settings.shadows ? 0.22 : 0.5;
+    const lift = Math.max(0, height);
+    const opacity = base * Math.max(0, 1 - lift / 5);
+    this.blob.visible = opacity > 0.01;
+    if (!this.blob.visible) return;
+    this.blobMaterial.opacity = opacity;
+    this.blob.position.set(x, groundY + 0.035, z);
+    _quat.setFromUnitVectors(UP, normal);
+    this.blob.quaternion.copy(_quat).multiply(_yaw.setFromAxisAngle(UP, heading));
+    const spread = 1 + lift * 0.18;
+    this.blob.scale.set(2.7 * spread, 1, 3.6 * spread);
+  }
+
+  /** Drop tracks and trails (after a teleport: nothing should streak across the map). */
+  reset(): void {
+    for (let i = 0; i < WHEEL_COUNT; i++) this.tracks.cut(i);
+    this.trail.cut(0);
+    this.trail.cut(1);
+    this.endWake();
+  }
+
+  /** Call first each frame: everything laid afterwards is stamped with this time. */
+  begin(elapsed: number): void {
+    this.time = elapsed;
+  }
+
+  /** Call last each frame: uploads what was laid and moves the dust along. */
+  update(dt: number): void {
+    this.tracks.flush(this.time);
+    this.trail.flush(this.time);
+    if (this.foam.mesh.visible) {
+      this.foam.flush(this.time);
+      if (this.time > this.foamUntil) this.foam.mesh.visible = false;
+    }
+    if (this.puffsAlive > 0) this.stepPuffs(dt);
+  }
+
+  dispose(): void {
+    this.tracks.dispose();
+    this.trail.dispose();
+    this.foam.dispose();
+    this.puffs.removeFromParent();
+    this.puffs.geometry.dispose();
+    this.puffMaterial.dispose();
+    this.blob.removeFromParent();
+    this.blob.geometry.dispose();
+    this.blobMaterial.dispose();
+    this.blobMap.dispose();
+  }
+
+  private stepPuffs(dt: number): void {
+    const p = this.puff;
+    const centres = this.puffCentres.array as Float32Array;
+    const fades = this.puffFades.array as Float32Array;
+    const drag = Math.exp(-PUFF_DRAG * dt);
+    const gravity = this.puffGravity;
+    for (let n = 0; n < MAX_PUFFS; n++) {
+      const i = n * PUFF_STRIDE;
+      if (p[i + 6] <= 0) continue;
+      p[i + 6] -= dt;
+      if (p[i + 6] <= 0) {
+        this.puffsAlive--;
+        centres[n * 4 + 3] = 0;
+        fades[n] = 0;
+        continue;
+      }
+      p[i + 3] *= drag;
+      p[i + 4] = p[i + 4] * drag - gravity * dt;
+      p[i + 5] *= drag;
+      p[i] += p[i + 3] * dt;
+      p[i + 1] += p[i + 4] * dt;
+      p[i + 2] += p[i + 5] * dt;
+
+      const age = 1 - p[i + 6] / p[i + 7];
+      // Kicked up small and dense, it billows out to a few times its size while thinning to nothing.
+      const size = p[i + 8] * (1 + age * 2.6);
+      const thin = 1 - age;
+      const floor = p[i + 9] + size * 0.7;
+      if (p[i + 1] < floor) {
+        p[i + 1] = floor;
+        p[i + 4] = 0;
+      }
+      centres[n * 4] = p[i];
+      centres[n * 4 + 1] = p[i + 1];
+      centres[n * 4 + 2] = p[i + 2];
+      centres[n * 4 + 3] = size;
+      fades[n] = PUFF_OPACITY * Math.min(1, age / 0.05) * thin * Math.sqrt(Math.sqrt(thin));
+    }
+    this.puffCentres.needsUpdate = true;
+    this.puffFades.needsUpdate = true;
+  }
+}

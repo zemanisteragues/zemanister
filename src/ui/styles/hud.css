@@ -1,0 +1,1062 @@
+/*
+ * HUD: identity, toolbar, telemetry, minimap, zone banner, and the "stack" (run panel, card,
+ * warnings, hints).
+ *
+ * Two arrangements, chosen in index.ts:
+ *   default  — desktop: telemetry bottom-left with the card above it, minimap bottom-right.
+ *   .is-top  — touch devices and small windows: everything hangs from the top edge so the
+ *              lower corners stay free for the joystick and buttons (#touch-controls).
+ * The chase camera frames the rover below the middle of the screen, looking ahead over it,
+ * so the lower centre belongs to the rover and the centre to whatever it is driving at:
+ * the card stays out of both.
+ * Nothing here may put a transform, filter or containment on .hud or .hud-stack: the
+ * desktop card and hints are position: fixed inside them.
+ */
+
+.hud {
+  position: absolute;
+  inset: 0;
+  display: none;
+  opacity: 0;
+  transition:
+    opacity 0.5s ease,
+    display 0.5s allow-discrete;
+}
+
+.hud.is-on {
+  display: block;
+  opacity: 1;
+}
+
+@starting-style {
+  .hud.is-on {
+    opacity: 0;
+  }
+}
+
+/* These controls float over the world, bright ground included: a dark halo under the
+   focus ring keeps it visible whatever is behind. */
+.ui .hud :focus-visible {
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--sky) 88%, transparent);
+}
+
+/* -------------------------------------------------------------- identity */
+
+.hud-id {
+  position: absolute;
+  top: calc(var(--safe-t) + var(--pad));
+  left: calc(var(--safe-l) + var(--pad));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--btn);
+  /* Stops short of the top-centre column (zone banner, run panel), however long the role is. */
+  max-width: max(
+    calc(var(--btn) * 4 + var(--gap) * 3),
+    calc(50vw - var(--safe-l) - var(--pad) - var(--run-half) - 14px)
+  );
+  padding: 0 14px 0 5px;
+  border-radius: 14px;
+  transition: opacity 0.2s ease;
+}
+
+.hud-who {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.hud-name {
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-role {
+  overflow: hidden;
+  color: var(--muted);
+  font: 500 9.5px/1.1 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------- toolbar */
+
+.hud-actions {
+  position: absolute;
+  top: calc(var(--safe-t) + var(--pad));
+  right: calc(var(--safe-r) + var(--pad));
+  display: flex;
+  gap: var(--gap);
+}
+
+.hud.no-audio .hud-sound {
+  display: none;
+}
+
+.hud-sound .ico-off,
+.hud-sound.is-muted .ico-on {
+  display: none;
+}
+
+.hud-sound.is-muted .ico-off {
+  display: inline-grid;
+  color: var(--muted);
+}
+
+.hud-quality {
+  align-content: center;
+  gap: 5px;
+}
+
+.q-tier {
+  font: 700 10.5px/1 var(--font-mono);
+  letter-spacing: 0.06em;
+}
+
+.q-pips {
+  display: flex;
+  gap: 2px;
+}
+
+.q-pips i {
+  width: 6px;
+  height: 3px;
+  border-radius: 1px;
+  background: var(--line-strong);
+}
+
+.hud-quality[data-tier='low'] .q-pips i:nth-child(-n + 1),
+.hud-quality[data-tier='medium'] .q-pips i:nth-child(-n + 2),
+.hud-quality[data-tier='high'] .q-pips i {
+  background: var(--accent-2);
+}
+
+/* Tooltips, for pointers that can hover. */
+@media (hover: hover) {
+  .hud-actions .icon-btn::after {
+    content: attr(data-tip);
+    /* Same text with an empty alternative: the button's label already says it. */
+    content: attr(data-tip) / '';
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    padding: 6px 8px 5px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--glass-solid);
+    color: var(--ink);
+    font: 500 10px/1 var(--font-mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    opacity: 0;
+    transform: translateY(-3px);
+    pointer-events: none;
+    transition:
+      opacity 0.15s ease,
+      transform 0.15s ease;
+  }
+
+  .hud-actions .icon-btn:hover::after,
+  .hud-actions .icon-btn:focus-visible::after {
+    opacity: 1;
+    transform: none;
+    transition-delay: 0.25s;
+  }
+}
+
+/* ------------------------------------------------------------- telemetry */
+
+.hud-tel {
+  position: absolute;
+  left: calc(var(--safe-l) + var(--pad));
+  bottom: calc(var(--safe-b) + var(--pad));
+  display: grid;
+  align-content: center;
+  gap: 11px;
+  width: 176px;
+  height: var(--tel-h);
+  padding: 0 14px;
+  border-radius: 16px;
+  /* The speed digits change several times a second: keep their layout to this box. */
+  contain: layout paint;
+  transition: opacity 0.2s ease;
+}
+
+.tel-speed {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tel-value {
+  font: 600 30px/0.85 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+.tel-unit,
+.tel-label {
+  color: var(--muted);
+  font: 500 10px/1 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.tel-boost {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 10px;
+}
+
+.tel-bar {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+.tel-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-2);
+  transform-origin: 0 50%;
+  transition:
+    transform 0.12s linear,
+    background-color 0.2s ease;
+}
+
+.hud-tel.is-boosting .tel-bar i {
+  background: var(--accent);
+}
+
+.hud-tel.is-low .tel-bar i {
+  background: var(--danger);
+}
+
+.hud-tel.is-boosting .tel-label {
+  color: var(--accent);
+}
+
+/* --------------------------------------------------------------- minimap */
+
+.ui .hud-map {
+  position: absolute;
+  right: calc(var(--safe-r) + var(--pad));
+  bottom: calc(var(--safe-b) + var(--pad));
+  width: var(--map-size);
+  height: var(--map-size);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  box-shadow:
+    var(--shadow),
+    0 0 0 4px color-mix(in srgb, var(--bg) 38%, transparent);
+  transition:
+    border-color 0.15s ease,
+    opacity 0.2s ease;
+}
+
+@media (hover: hover) {
+  .hud-map:hover {
+    border-color: var(--accent-2);
+  }
+}
+
+.hud-map-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ----------------------------------------------------------- zone banner */
+
+/* "You have arrived", as a tag under the identity chip. Not in the top-centre column: that is
+   where a place raises its gate sign, and the banner used to sit on the sign's own lettering. */
+.toast {
+  position: absolute;
+  top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+  left: calc(var(--safe-l) + var(--pad));
+  display: none;
+  align-items: baseline;
+  gap: 10px;
+  max-width: calc(50vw - var(--safe-l) - var(--pad) - var(--run-half) - 14px);
+  padding: 9px 16px 10px 14px;
+  overflow: hidden;
+  border-radius: 12px;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateX(-10px);
+  transition:
+    opacity 0.3s ease,
+    transform 0.4s var(--ease-out),
+    display 0.3s allow-discrete;
+}
+
+.toast.is-on {
+  display: flex;
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .toast.is-on {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+
+.toast::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: var(--zone, var(--accent));
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 0.7s var(--ease-out) 0.1s;
+}
+
+.toast.is-on::before {
+  transform: scaleX(1);
+}
+
+@starting-style {
+  .toast.is-on::before {
+    transform: scaleX(0);
+  }
+}
+
+.toast-kicker {
+  flex: none;
+  color: var(--zone, var(--accent));
+  font: 600 9.5px/1 var(--font-mono);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.toast-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  text-overflow: ellipsis;
+}
+
+/* ----------------------------------------------------------------- stack */
+
+.hud-stack {
+  position: absolute;
+  top: calc(var(--safe-t) + var(--pad));
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  /* Clear of the identity chip and the toolbar on either side. */
+  padding: 0 calc(var(--pad) * 2 + var(--btn) * 4 + var(--gap) * 3);
+}
+
+/* Weak signal */
+
+.sig {
+  display: none;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px 9px 12px;
+  border-color: color-mix(in srgb, var(--danger) 75%, transparent);
+  border-radius: 14px;
+  opacity: 0;
+  transform: translateY(-6px);
+  transition:
+    opacity 0.25s ease,
+    transform 0.3s var(--ease-out),
+    display 0.25s allow-discrete;
+}
+
+.sig.is-on {
+  display: flex;
+  opacity: 1;
+  transform: none;
+  animation: sig-pulse 1.3s ease-in-out infinite;
+}
+
+@starting-style {
+  .sig.is-on {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes sig-pulse {
+  50% {
+    border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  }
+}
+
+.sig .ico {
+  color: var(--danger);
+}
+
+.sig-text {
+  display: grid;
+  gap: 3px;
+}
+
+.sig-text strong {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.sig-text span {
+  color: var(--muted);
+  font: 500 10px/1 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.sig-meter {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+  margin-left: 6px;
+}
+
+.sig-meter i {
+  width: 4px;
+  border-radius: 1px;
+  background: var(--line-strong);
+}
+
+.sig-meter i:nth-child(1) { height: 6px; }
+.sig-meter i:nth-child(2) { height: 9px; }
+.sig-meter i:nth-child(3) { height: 12px; }
+.sig-meter i:nth-child(4) { height: 15px; }
+.sig-meter i:nth-child(5) { height: 18px; }
+
+.sig-meter[data-level='1'] i:nth-child(-n + 1),
+.sig-meter[data-level='2'] i:nth-child(-n + 2),
+.sig-meter[data-level='3'] i:nth-child(-n + 3),
+.sig-meter[data-level='4'] i:nth-child(-n + 4),
+.sig-meter[data-level='5'] i {
+  background: var(--danger);
+}
+
+/* Short notice */
+
+.notice {
+  display: none;
+  align-items: center;
+  gap: 9px;
+  max-width: min(100%, 420px);
+  padding: 8px 15px 8px 11px;
+  border-radius: 18px;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  opacity: 0;
+  transform: translateY(-6px);
+  transition:
+    opacity 0.25s ease,
+    transform 0.3s var(--ease-out),
+    display 0.25s allow-discrete;
+}
+
+.notice.is-on {
+  display: flex;
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .notice.is-on {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+.notice .ico {
+  width: 17px;
+  height: 17px;
+  color: var(--accent-2);
+}
+
+.notice-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Control hints */
+
+.hud-hints {
+  position: fixed;
+  right: 0;
+  bottom: calc(var(--safe-b) + var(--pad) + 6px);
+  left: 0;
+  width: fit-content;
+  max-width: calc(100vw - (var(--map-size) + var(--pad) * 3) * 2);
+  margin: 0 auto;
+  padding: 9px 16px;
+  border-radius: 14px;
+  transition:
+    opacity 0.9s ease,
+    visibility 0s linear 0.9s;
+}
+
+.hud-hints .cheats {
+  justify-content: center;
+  color: var(--ink-soft);
+}
+
+.hud-hints.is-done {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* A countdown or a run has the visitor's eyes: the hints wait for it to end. */
+.ui[data-run='on'] .hud-hints {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ card */
+
+.card {
+  position: fixed;
+  bottom: calc(var(--safe-b) + var(--pad) + var(--tel-h) + 12px);
+  left: calc(var(--safe-l) + var(--pad));
+  display: none;
+  /* Here and not on .is-on: the card is still laid out while it fades away. */
+  flex-direction: column;
+  /* Never wider than the space left of the rover, which sits on the centre line. */
+  width: min(384px, calc(50vw - 112px));
+  /* Grows upwards, as far as the zone banner under the identity chip. */
+  max-height: calc(100vh - var(--safe-t) - var(--safe-b) - var(--pad) * 3 - var(--btn) - var(--tel-h) - 12px - 48px);
+  overflow: hidden;
+  border-radius: 18px;
+  opacity: 0;
+  transform: translateX(-16px);
+  transition:
+    opacity 0.25s ease,
+    transform 0.4s var(--ease-out),
+    display 0.25s allow-discrete;
+}
+
+.card.is-on {
+  display: flex;
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .card.is-on {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+
+.card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--card-accent, var(--accent-2));
+}
+
+.card-body {
+  display: grid;
+  flex: 0 1 auto;
+  gap: 7px;
+  min-height: 0;
+  padding: 16px 20px 15px 23px;
+}
+
+.card-kicker {
+  color: var(--card-accent, var(--accent-2));
+  font: 600 10.5px/1.2 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.card-title {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+
+/* The whole text, always: up to --card-lines of it at once, the rest by scrolling inside
+   the box, so a long passage never grows the card over the view. */
+.card-text {
+  --card-lines: 9;
+  max-width: 62ch;
+  max-height: calc(var(--card-lines) * 1.45em);
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.card-text.is-long {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Room for the scrollbar, and a faded last line to say there is more. */
+  padding-right: 8px;
+  pointer-events: auto;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 1.3em), rgb(0 0 0 / 0.35));
+  mask-image: linear-gradient(#000 calc(100% - 1.3em), rgb(0 0 0 / 0.35));
+}
+
+.card-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+.card-fact {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.card-fact dt {
+  color: var(--muted);
+  font: 500 10px/1 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.card-tags li {
+  padding: 4px 9px 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-soft);
+  font: 500 10.5px/1.2 var(--font-mono);
+}
+
+.card-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 10px 14px 11px 23px;
+  border-top: 1px solid var(--line);
+}
+
+.ui .card-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 0 14px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--card-accent, var(--accent-2)) 60%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--card-accent, var(--accent-2)) 15%, transparent);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+  transition:
+    background-color 0.15s ease,
+    transform 0.1s ease;
+}
+
+@media (hover: hover) {
+  .card-go:hover {
+    background: color-mix(in srgb, var(--card-accent, var(--accent-2)) 28%, transparent);
+  }
+}
+
+.ui .card-go:active {
+  transform: scale(0.97);
+}
+
+.card-cap {
+  display: inline-flex;
+}
+
+.card-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-left: auto;
+}
+
+.card-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 2px;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .card-link:hover {
+    text-decoration-color: var(--card-accent, var(--accent-2));
+  }
+}
+
+.card-link .ico {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+
+/* No card data: just the prompt. */
+.card[data-kind='chip'] {
+  width: fit-content;
+  border-radius: 15px;
+}
+
+.card[data-kind='chip']::before {
+  display: none;
+}
+
+.card[data-kind='chip'] .card-foot {
+  padding: 5px;
+  border-top: 0;
+}
+
+.ui .card[data-kind='chip'] .card-go {
+  padding-right: 16px;
+  border-color: transparent;
+  background: none;
+}
+
+@media (hover: hover) {
+  .ui .card[data-kind='chip'] .card-go:hover {
+    background: var(--raise-2);
+  }
+}
+
+/* =========================================================== .is-top ==== */
+
+.ui.is-top .hud-tel {
+  top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+  bottom: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: auto;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+}
+
+.is-top .tel-speed {
+  gap: 6px;
+}
+
+.is-top .tel-value {
+  min-width: 2ch;
+  font-size: 17px;
+  line-height: 1;
+  text-align: right;
+}
+
+.is-top .tel-unit {
+  font-size: 9px;
+}
+
+.is-top .tel-boost {
+  display: block;
+}
+
+.is-top .tel-label {
+  display: none;
+}
+
+.is-top .tel-bar {
+  width: 48px;
+}
+
+.ui.is-top .hud-map {
+  top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+  bottom: auto;
+}
+
+/* The banner drops one more row, under the telemetry. */
+.ui.is-top .toast {
+  top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap) + 36px + var(--gap));
+  padding: 7px 14px 8px 12px;
+}
+
+.is-top .toast-name {
+  font-size: 16px;
+}
+
+/* The card joins the stack and drops in from above, clear of the touch controls. */
+.ui.is-top .card {
+  position: relative;
+  bottom: auto;
+  left: auto;
+  flex: none;
+  width: min(520px, 100%);
+  max-height: none;
+  transform: translateY(-12px);
+}
+
+.ui.is-top .card.is-on {
+  transform: none;
+}
+
+@starting-style {
+  .ui.is-top .card.is-on {
+    transform: translateY(-12px);
+  }
+}
+
+.ui.is-top .card[data-kind='chip'] {
+  width: fit-content;
+}
+
+/* A countdown takes the card away as the run panel arrives in its place. No fade here: what
+   was left of the card would be seen for a moment as a prompt, pushed aside by the panel. */
+.ui.is-top[data-run='on'] .card:not(.is-on) {
+  display: none;
+  transition: none;
+}
+
+.is-top .card-go {
+  min-height: 44px;
+}
+
+.is-top .card-link {
+  padding: 12px 3px;
+}
+
+.ui.is-top .hud-hints {
+  position: static;
+  max-width: 100%;
+  margin: 0;
+  padding: 8px 14px;
+}
+
+/* Phone, portrait: the stack starts under the telemetry / minimap row. A card needs the
+   full width, so that row steps aside while one is showing. */
+@media (max-width: 720px) {
+  .ui.is-top .hud-stack {
+    top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap) + var(--map-size) + var(--gap));
+    padding: 0 calc(var(--safe-r) + var(--pad)) 0 calc(var(--safe-l) + var(--pad));
+  }
+
+  .ui.is-top[data-card='card'] .hud-stack {
+    top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+  }
+
+  .ui.is-top[data-card='card'] :is(.hud-map, .hud-tel) {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  /* The card takes the banner's corner; the card says where you are anyway. (At once: a
+     fade-out would leave the banner lying over the card for its length.) */
+  .ui.is-top[data-card='card'] .toast,
+  .ui.is-top[data-card] .hud-hints {
+    display: none;
+    transition: none;
+  }
+
+  .is-top .card-body {
+    gap: 5px;
+    padding: 12px 16px 12px 19px;
+  }
+
+  .is-top .card-title {
+    font-size: 18px;
+  }
+
+  .is-top .card-text {
+    --card-lines: 6;
+    font-size: 13.5px;
+  }
+
+  .is-top .card-foot {
+    padding: 8px 10px 9px 19px;
+  }
+
+  /* Beside the minimap, which shares its row. */
+  .ui.is-top .toast {
+    max-width: calc(100vw - var(--safe-l) - var(--safe-r) - var(--pad) * 2 - var(--map-size) - var(--gap));
+  }
+
+  .hud-role {
+    display: none;
+  }
+
+  /* Nothing shares this row but the toolbar: the chip may run up to it. */
+  .hud-id {
+    max-width: calc(100vw - var(--safe-l) - var(--safe-r) - var(--pad) * 3 - var(--btn) * 4 - var(--gap) * 3);
+    padding-right: 12px;
+  }
+}
+
+/* Phone, landscape: very little height. The stack sits in the gap between the identity
+   chip and the toolbar; a card takes the chip's place and runs up to the toolbar. */
+@media (max-height: 500px) {
+  .ui.is-top .hud-stack {
+    top: calc(var(--safe-t) + var(--pad));
+    gap: 6px;
+    padding: 0 calc(var(--safe-r) + var(--pad) * 2 + var(--btn) * 4 + var(--gap) * 3);
+  }
+
+  .ui.is-top[data-card='card'] .hud-stack {
+    align-items: flex-start;
+    padding-left: calc(var(--safe-l) + var(--pad));
+  }
+
+  .ui.is-top[data-card='card'] :is(.hud-id, .hud-tel) {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .ui.is-top[data-card='card'] .toast {
+    display: none;
+    transition: none;
+  }
+
+  .is-top .card-body {
+    gap: 3px;
+    padding: 9px 14px 9px 17px;
+  }
+
+  .is-top .card-title {
+    font-size: 16px;
+  }
+
+  .is-top .card-text {
+    --card-lines: 3;
+    max-height: calc(var(--card-lines) * 1.35em);
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+
+  .is-top .card-kicker {
+    font-size: 9.5px;
+  }
+
+  .is-top :is(.card-facts, .card-tags) {
+    display: none;
+  }
+
+  .is-top .card-foot {
+    padding: 6px 8px 7px 17px;
+  }
+
+  .is-top .card-go {
+    min-height: 38px;
+  }
+
+  .hud-role {
+    display: none;
+  }
+
+  /* On a phone held sideways the bottom centre is the one free strip, and the rover stands
+     just above it: the hints are one row along the bottom edge and never wrap into a second. */
+  .ui.is-top .hud-hints {
+    position: fixed;
+    right: 0;
+    bottom: calc(var(--safe-b) + 6px);
+    left: 0;
+    width: fit-content;
+    max-width: calc(100vw - var(--pad) * 2);
+    margin: 0 auto;
+    padding: 5px 12px;
+    white-space: nowrap;
+  }
+
+  .is-top .hud-hints .cheats {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Too narrow for that one row (between the stick and the buttons, or at all with a
+   keyboard's five hints): none, as on the shortest screens. */
+@media (max-height: 500px) and (max-width: 620px) {
+  .ui.is-top .hud-hints {
+    display: none;
+  }
+}
+
+/* A small phone held sideways: the identity chip and the toolbar all but meet, so the stack
+   drops to the second row, between the telemetry and the minimap. (A full card still takes
+   the chip's place in the top row, as above.) */
+@media (max-height: 500px) and (max-width: 700px) {
+  .ui.is-top {
+    /* Widest the telemetry gets: three digits of speed. */
+    --tel-w: 152px;
+  }
+
+  .ui.is-top:not([data-card='card']) .hud-stack {
+    top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+    align-items: flex-start;
+    padding: 0 calc(var(--safe-r) + var(--pad) + var(--map-size) + var(--gap)) 0
+      calc(var(--safe-l) + var(--pad) + var(--tel-w) + var(--gap));
+  }
+
+  /* What queues up under the run panel stops short of the column's right edge: the touch
+     buttons reach in from that side at its height. */
+  .ui.is-top:not([data-card='card']) .hud-stack > :not(.run, .hud-hints) {
+    max-width: calc(100% - 96px);
+  }
+
+  /* The banner keeps to the telemetry's column, so it carries the name alone. */
+  .ui.is-top .toast {
+    max-width: var(--tel-w);
+  }
+
+  .is-top .toast-kicker {
+    display: none;
+  }
+}
+
+/* The shortest screens: the bottom centre is the rover itself, and nothing is left over for
+   the hints. The start screen has shown them and the pause menu has the full list. */
+@media (max-height: 340px) {
+  .ui .hud-hints {
+    display: none;
+  }
+
+  /* The banner stops short of the stick, which reaches up to here on a screen this short. */
+  .ui.is-top .toast {
+    padding: 4px 12px 5px 10px;
+  }
+
+  .is-top .toast-name {
+    font-size: 14px;
+  }
+}
