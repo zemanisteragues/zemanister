@@ -163,6 +163,30 @@
   font-size: 14px;
   font-weight: 600;
 }
+.forecast-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 0;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.forecast-row strong {
+  flex: 1;
+}
+.forecast-row .btn[aria-pressed='true'] {
+  background: var(--accent-2);
+  color: var(--bg);
+}
+@media (max-width: 680px) {
+  .forecast-row strong {
+    flex-basis: 100%;
+  }
+  .forecast-row .btn {
+    padding: 7px 10px;
+  }
+}
 @media (min-width: 1000px) {
   .hud:has(.route-strip:not([hidden])) .hud-id {
     max-width: calc(50vw - 250px);

@@ -148,6 +148,34 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
 
   // The look on show: one of the table's, or a blend of two written into this scratch copy.
   const look = cloneLook(lookOf(HOME_WORLD));
+  const overcast = cloneLook(look);
+  // Keep the world's look intact so the front can ease out without accumulating tint.
+  function setWeather(strength: number, haze: THREE.Color) {
+    if (ctx.worlds.travelling) return;
+    const amount = THREE.MathUtils.clamp(strength, 0, 1);
+    const sky = mixLook(look, look, 0, overcast);
+    sky.mid.lerp(haze, amount);
+    sky.top.lerp(haze, amount).multiplyScalar(1 - amount * 0.68);
+    sky.horizon.lerp(haze, amount);
+    sky.rimAmount *= 1 - amount;
+    sky.warmth *= 1 - amount;
+    sky.sunCore.lerp(haze, amount);
+    sky.corona *= 1 - amount;
+    sky.sunIntensity *= 1 - 0.62 * amount;
+    sky.shadow *= 1 - 0.75 * amount;
+    sky.fillSky.lerp(haze, 0.4 * amount);
+    sky.fog.lerp(haze, amount);
+    sky.fogNear *= 1 - amount * 0.9;
+    sky.fogFar *= 1 - amount * 0.72;
+    if (sky.cloudCover > 0) {
+      sky.cloudCover += (0.88 - sky.cloudCover) * amount;
+      sky.cloudShade.lerp(haze, amount).multiplyScalar(1 - 0.6 * amount);
+      sky.cloudLit.lerp(haze, amount * 0.85);
+    }
+    dome.apply(sky);
+    clouds.apply(sky, !ctx.reducedMotion);
+    lighting.apply(sky);
+  }
   /** The world whose centre the stars bend round, where a look asks for that and no hole hangs in the sky. */
   let lensWorld: WorldId = HOME_WORLD;
 
@@ -385,6 +413,7 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
 
   return {
     setLook,
+    setWeather,
     setFocus: lighting.setFocus,
     addBody: bodies.add,
     prepare(world) {

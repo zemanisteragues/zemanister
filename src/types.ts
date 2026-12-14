@@ -586,6 +586,8 @@ export interface SkyApi {
    * current world when travelling ends. Cheap: uniforms and light properties only.
    */
   setLook(from: SkyLookId, to?: SkyLookId, t?: number): void;
+  /** Blend a passing front over the current ground look. Zero restores the original light and fog. */
+  setWeather(strength: number, haze: THREE.Color): void;
   /**
    * Where the shadows are centred. null (the default) follows the rover. The point is kept and
    * read every frame, so a moving object's position can be passed once.
