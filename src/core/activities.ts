@@ -87,11 +87,11 @@ export function formatResult(def: ActivityDef, value: number): string {
     const unit = Number(text) === 1 ? (def.unitOne ?? def.unit) : def.unit;
     return unit ? `${text} ${unit}` : text;
   }
-  const total = Math.max(0, value);
-  const minutes = Math.floor(total / 60);
-  const seconds = total - minutes * 60;
-  const text = seconds.toFixed(2).padStart(5, '0');
-  return minutes > 0 ? `${minutes}:${text}` : seconds.toFixed(2);
+  // Round before splitting so a finish at 59.995 carries into the next minute.
+  const hundredths = Math.round(Math.max(0, value) * 100);
+  const minutes = Math.floor(hundredths / 6000);
+  const seconds = ((hundredths % 6000) / 100).toFixed(2);
+  return minutes > 0 ? `${minutes}:${seconds.padStart(5, '0')}` : seconds;
 }
 
 export type ActivitiesSystem = System & ActivitiesApi;
