@@ -14,6 +14,7 @@ import { createAudio } from './audio/audio';
 import { createPostFX } from './render/postfx';
 import { createRoute } from './ui/route';
 import { createProjectDemos } from './ui/projectDemos';
+import { createAlbum } from './ui/album';
 import { createUI, showUnsupported } from './ui';
 import { createRover } from './vehicle/rover';
 import { createCompanion } from './world/companion';
@@ -111,6 +112,7 @@ async function boot(): Promise<void> {
   // Tool registration is cheap. Screens, photo exports and the storm cloud are built on demand.
   game.add('route', createRoute(ctx));
   game.add('demos', createProjectDemos(ctx));
+  game.add('album', createAlbum(ctx));
   // Review aids: ?gallery=1 lays out every prop from the kit next to the landing pad;
   // ?rocketlab=1 stands a Moon lander on the moon pad (?rocketlab=mars: on Mars's, which is loaded for it).
   if (params.has('gallery')) await game.install('gallery', 'Unpacking the prop kit', createPropGallery, home);

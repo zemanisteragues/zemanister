@@ -2,7 +2,8 @@
  * Photo mode: the world stands still, the HUD makes way and the camera is the visitor's. A free
  * orbit round the rover (a drag, a pad's right stick, the arrow keys; the wheel, a pinch or the
  * triggers for the distance), a slim bar of settings along the bottom edge, and Save, which
- * draws one frame and hands it over as a PNG.
+ * draws one frame and hands it over as a PNG. Keep in album takes the same frame without
+ * the caption for the visitor's local journal, at its own smaller size (album.ts).
  *
  * WHO OWNS WHAT
  *  - index.ts owns the screen. Photo mode is one more owner beside its dialogs: it says when it
@@ -32,6 +33,8 @@ import { createOrbitInput, type OrbitDelta } from '../core/camera/orbit-input';
 import { GLOW } from '../render/bloom';
 import { currentPipeline } from '../render/postfx';
 import type { GameContext, InputDevice, InputSystem, PhotoApi, PhotoShot, PhotoView, SfxName } from '../types';
+import { albumLens } from './album';
+import { download, encode, share } from './albumPrint';
 import { DEVICES, PHOTO_HINTS, bindingList } from './controls';
 import { focusMove, h, tabbable } from './dom';
 import { ICONS } from './icons';
@@ -111,8 +114,6 @@ const SETTLED = 1e-4;
 const FADE_OUT_MS = 220;
 /** How long Save says "Saved". */
 const SAVED_MS = 1600;
-/** An object URL is let go this long after the download was started: the browser reads it after the click returns. */
-const REVOKE_MS = 10000;
 
 /**
  * What goes with the rover and would hang in the air without it: its contact shadow, its dust,
@@ -223,37 +224,6 @@ function drawCaption(g: CanvasRenderingContext2D, width: number, top: number, st
   g.letterSpacing = `${(small * 0.14).toFixed(2)}px`;
   g.fillText(fit(g, words.kicker.toUpperCase(), left), pad, blockTop + small * 0.82);
   g.letterSpacing = '0px';
-}
-
-const encode = (picture: HTMLCanvasElement): Promise<Blob> =>
-  new Promise((resolve, reject) => {
-    picture.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The picture could not be encoded'))), 'image/png');
-  });
-
-/** Hand a file to the browser as a download. */
-function download(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = h('a', { attrs: { href: url, download: name, hidden: true } });
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), REVOKE_MS);
-}
-
-/**
- * Offer a file to the share sheet. 'unavailable' where the browser cannot share files, or
- * refused this time (the tap that asked for it is too long ago): the caller downloads instead.
- */
-async function share(file: File, title: string): Promise<'shared' | 'cancelled' | 'unavailable'> {
-  const data: ShareData = { files: [file], title };
-  try {
-    if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function' || !navigator.canShare(data)) return 'unavailable';
-    await navigator.share(data);
-    return 'shared';
-  } catch (err) {
-    // The visitor closed the sheet: that is an answer, not a failure.
-    return err instanceof DOMException && err.name === 'AbortError' ? 'cancelled' : 'unavailable';
-  }
 }
 
 /* ------------------------------------------------------------------- pieces */
@@ -392,6 +362,19 @@ export function createPhotoMode(ctx: GameContext, options: PhotoOptions): PhotoM
     options.announce(next ? 'Frame on: the saved picture carries a caption strip' : 'Frame off');
   });
 
+  const mission = h('div', { class: 'photo-mission glass', attrs: { role: 'status', hidden: true } });
+  let lens: ReturnType<typeof albumLens> = null;
+  const keep = h('button', { class: 'btn btn-ghost btn-small photo-keep', attrs: { type: 'button' } });
+  keep.addEventListener('click', () => {
+    if (!lens || !on || saving) return;
+    try {
+      // Keep the uncaptioned frame. The journal and postcard supply their own captions.
+      const shot = take();
+      lens.keep(shot.picture, shot.strip, close);
+    } catch {
+      options.announce('Could not keep this photo. Save still exports the original.');
+    }
+  });
   const saveIcon = h('span', { class: 'ico', html: ICONS.camera });
   const saveText = h('span', { text: 'Save' });
   const saveButton = h('button', { class: 'btn btn-primary btn-small photo-save', attrs: { type: 'button' } }, saveIcon, saveText);
@@ -411,6 +394,7 @@ export function createPhotoMode(ctx: GameContext, options: PhotoOptions): PhotoM
     hideToggle.button,
     filterButton,
     frameToggle.button,
+    keep,
     saveButton,
     closeButton,
   );
@@ -420,7 +404,7 @@ export function createPhotoMode(ctx: GameContext, options: PhotoOptions): PhotoM
     { class: 'photo', attrs: { role: 'dialog', 'aria-modal': true, 'aria-label': 'Photo mode', tabindex: -1, hidden: true } },
     flash,
     hints,
-    h('div', 'photo-dock', caption, bar),
+    h('div', 'photo-dock', mission, caption, bar),
   );
   el.inert = true;
   el.dataset.device = device;
@@ -508,15 +492,16 @@ export function createPhotoMode(ctx: GameContext, options: PhotoOptions): PhotoM
 
     const turn = 1 - Math.exp(-ORBIT_SMOOTH * dt);
     const reach = 1 - Math.exp(-ZOOM_SMOOTH * dt);
-    const lens = ctx.reducedMotion ? 1 : 1 - Math.exp(-LENS_SMOOTH * dt);
+    const easeLens = ctx.reducedMotion ? 1 : 1 - Math.exp(-LENS_SMOOTH * dt);
     view.yaw = towards(view.yaw, goal.yaw, turn);
     view.pitch = towards(view.pitch, goal.pitch, turn);
     view.distance = towards(view.distance, goal.distance, reach);
-    view.fov = towards(view.fov, goal.fov, lens);
-    view.roll = towards(view.roll, goal.roll, lens);
+    view.fov = towards(view.fov, goal.fov, easeLens);
+    view.roll = towards(view.roll, goal.roll, easeLens);
     // Placed every frame, moved or not: the rig eases the first moments in from the view it was
     // handed, and that goes by the clock, not by what the visitor does.
     ctx.cameraRig.setPhotoView(view);
+    lens?.update();
   }
 
   /* ---------------------------------------------------------------- saving */
@@ -630,6 +615,11 @@ export function createPhotoMode(ctx: GameContext, options: PhotoOptions): PhotoM
     roll.set(0);
     orbit.take(delta);
     rig.setPhotoView(view);
+    lens = albumLens(ctx, mission);
+    keep.hidden = !lens;
+    keep.textContent = lens?.replace ? 'Replace album photo' : 'Keep in album';
+    mission.hidden = true;
+    lens?.update();
 
     const controls = input();
     if (controls) showDevice(controls.lastDevice);
@@ -658,6 +648,7 @@ export function createPhotoMode(ctx: GameContext, options: PhotoOptions): PhotoM
   function close(): void {
     if (!on) return;
     on = false;
+    lens = null;
     cancelAnimationFrame(raf);
     raf = 0;
     // Whatever drag was under way belongs to no view now.

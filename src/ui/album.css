@@ -1,0 +1,106 @@
+/* Postcard on the left, assignments on the right, chronological strip below.
+   The phone layout keeps the same reading order and touch-sized controls. */
+.album {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 20px;
+  align-items: start;
+}
+.album > * { grid-column: 1 / -1; }
+.album-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.album-note, .album-missions p, .album small { color: var(--ink-soft); font-size: 13px; }
+.album small { display: block; font-size: 12px; }
+.album h3 { margin-bottom: 8px; font-size: 17px; }
+.album-feedback { font-size: 14px; font-weight: 600; color: var(--accent-2); }
+.album-feedback:empty { display: none; }
+.album-preview {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  border-radius: 16px;
+  padding: 14px;
+  background: radial-gradient(ellipse at top, var(--raise-2), transparent 80%), var(--raise);
+  border: 1px solid var(--line);
+}
+.album-preview canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  min-width: 0;
+  max-height: min(285px, 42vh);
+  border-radius: 3px;
+  box-shadow: var(--shadow);
+}
+.album-preview .album-actions { justify-content: center; }
+.album-missions { padding: 15px; border: 1px solid var(--line); border-radius: 16px; }
+.album-tasks { margin-top: 12px; }
+.album-task {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.album-task:last-child { padding-bottom: 0; }
+.album-task > span { display: block; flex: none; width: 32px; }
+.album-task > div { flex: 1; }
+.album-task > strong, .album-task > small { font-size: 12px; text-align: right; }
+.album-done { color: var(--accent-2); }
+.album-task svg, .album-planet svg { display: block; width: 100%; overflow: visible; }
+.album-route {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 192px), 1fr));
+}
+.ui .album-stop > * {
+  display: flex;
+  align-items: center;
+  padding: 7px;
+  width: 100%;
+  gap: 12px;
+  height: 100%;
+  border: 1px solid var(--line);
+  text-align: left;
+  border-radius: 12px;
+  background: linear-gradient(105deg, color-mix(in srgb, var(--stop) 10%, transparent), transparent);
+}
+.ui .album-stop button:is(:hover, :focus-visible, [aria-pressed='true']) {
+  background-color: var(--raise-2);
+  border-color: var(--stop);
+}
+.album-stop img, .album-planet {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 7px;
+  flex: none;
+}
+.album-planet { padding: 15px; }
+.album-stop strong { font-size: 14px; }
+.album-meta { overflow-wrap: anywhere; }
+.photo-mission {
+  max-width: 100%;
+  padding: 7px 12px;
+  border-radius: 12px;
+  font: 600 12px/1.3 var(--font-display);
+  text-align: center;
+}
+.photo-mission.is-framed { color: var(--accent-2); }
+.ui .photo-keep { min-height: 40px; }
+.ui.is-top :is(.album .btn, .photo-keep) { min-height: 44px; }
+@media (min-width: 805px) {
+  .album:has(.album-preview:not([hidden])) { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+  .album-preview { grid-column: 1; }
+  .album-preview:not([hidden]) + .album-missions { grid-column: 2; }
+}
+@media (max-width: 460px) {
+  .album-task { gap: 8px; }
+  .album-task > span { width: 25px; }
+  .album .btn, .photo-bar .photo-keep { font-size: 12px; padding: 0 9px; }
+  .album-missions { padding: 12px; }
+}
+@media (max-height: 480px) {
+  .photo-dock { gap: 5px; }
+  .photo-dock:has(.photo-mission:not([hidden])) .photo-caption { display: none; }
+}
