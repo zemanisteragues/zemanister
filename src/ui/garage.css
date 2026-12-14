@@ -1,0 +1,196 @@
+/* The pit bench. Its preview is a still projected from the rover on each change.
+   The cockpit swatch and the real visor share the same trim and instrument styles. */
+.garage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+}
+
+.garage-preview {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--raise);
+}
+
+.garage-stage {
+  display: grid;
+  position: relative;
+  place-items: center;
+  overflow: hidden;
+  isolation: isolate;
+  height: clamp(210px, 37vh, 300px);
+  border-radius: 10px;
+  background:
+    linear-gradient(to bottom, #92d9ff12 1px, transparent 1px) 50% 50% / 32px 32px,
+    linear-gradient(to right, #92d9ff12 1px, transparent 1px) 50% 50% / 32px 32px,
+    radial-gradient(ellipse at 50% 35%, #30425a, #13172f 75%);
+}
+
+.garage-stage::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  width: 74%;
+  height: 19%;
+  bottom: 6%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgb(0 3 21 / 0.95), transparent 72%);
+}
+
+.garage-rover {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  object-fit: contain;
+}
+
+.garage-views, .garage-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.garage-views { margin-top: 10px; }
+.garage-controls { display: grid; gap: 12px; }
+.garage-controls h3 {
+  font: 600 11px/1.25 var(--font-mono);
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin: 0 0 6px;
+}
+
+.garage button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 0;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--raise);
+}
+
+.garage-views button { min-height: 38px; font-size: 13px; background: none; border-color: transparent; }
+.garage-options i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.garage button[aria-pressed='true'] {
+  border-color: var(--accent-2);
+  background: color-mix(in srgb, var(--accent-2) 13%, transparent);
+  color: var(--accent-2);
+}
+.garage-options button[aria-pressed='true'] { box-shadow: inset 0 -2px var(--accent-2); }
+.garage button:hover { border-color: var(--accent-2); }
+.garage .garage-summary {
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.4;
+  margin: 10px 4px 0;
+  min-height: 2.8em;
+}
+
+.garage-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.garage-storage { margin-right: auto; font-size: 13px; color: var(--muted); }
+
+/* The preview uses a stationary artificial horizon. The real seat's bearing, nose
+   indicator and roll remain driven by seat.ts for all interiors. */
+.garage-visor {
+  --seat-dark: #090c21;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 66% 19%, #ffe8ba 0 3%, transparent 3.2%),
+    linear-gradient(#10162f 0%, #3a2865 33%, #ffb37e 49%, #68617f 50%, #342d54 100%);
+}
+.garage-visor::before {
+  content: '';
+  position: absolute;
+  inset: 25% 0 50%;
+  background: #473d72;
+  clip-path: polygon(0% 0%, 10% 30%, 16% 24%, 35% 80%, 61% 72%, 72% 46%, 77% 58%, 96% 12%, 100% 17%, 100% 100%, 0% 100%);
+}
+.ui .garage-visor .seat-tape {
+  font-size: 10px;
+  width: min(76%, 20em);
+  margin: 0;
+  bottom: 16%;
+  transform: translateX(-50%);
+  text-align: center;
+  letter-spacing: 0.12em;
+}
+.garage-visor .seat-window {
+  background: repeating-linear-gradient(to right, currentColor 0 1px, transparent 1px 10%) center bottom / 100% 0.45em no-repeat;
+}
+
+[data-cabin='survey'] { --seat-dark: #082934; --seat-trim: #72ffee; }
+[data-cabin='night'] { --seat-dark: #25141a; --seat-trim: #ffbf70; }
+:is([data-cabin='survey'], [data-cabin='night']) .seat-window {
+  outline: 1px solid currentColor;
+  outline-offset: 0.45em;
+  border-radius: 2px;
+  background-color: var(--seat-dark);
+  box-shadow: 0 0 0 0.45em var(--seat-dark);
+  color: var(--seat-trim);
+}
+:is([data-cabin='survey'], [data-cabin='night']) .seat-nose[data-side='on'] {
+  margin-top: 0.8em;
+  background: var(--seat-trim);
+}
+:is([data-cabin='survey'], [data-cabin='night']) .seat-level i {
+  background: var(--seat-trim);
+  opacity: 0.8;
+}
+[data-cabin='survey'] .seat-cheek {
+  height: 48%;
+  width: 3.2%;
+  border-bottom: 3px solid var(--seat-trim);
+  background: repeating-linear-gradient(var(--seat-dark) 0 12px, #278287 12px 14px);
+}
+[data-cabin='survey'] .seat-brim { border-top: 3px solid var(--seat-trim); }
+[data-cabin='night'] .seat-level::after {
+  content: '';
+  position: absolute;
+  width: 12%;
+  aspect-ratio: 1;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--seat-trim);
+  border-radius: 50%;
+}
+[data-cabin='night'] .seat-cheek { height: 76%; }
+[data-cabin='night'] .seat-window { border-radius: 1em; }
+
+@media (max-width: 810px) {
+  .garage { gap: 16px; }
+  .garage button { font-size: 12.5px; gap: 4px; }
+  .garage-preview { padding: 9px; }
+  .garage-storage { flex-basis: 100%; }
+}
+
+@media (max-width: 700px) {
+  .garage { grid-template-columns: minmax(0, 1fr); }
+  .garage-stage { height: clamp(138px, 19vh, 200px); }
+  .garage-controls { gap: 8px; }
+  .garage .garage-summary { font-size: 12px; }
+  .garage-views button { min-height: 40px; }
+  .garage-foot { margin-top: 10px; padding-top: 10px; gap: 6px; }
+  .garage-foot .btn { flex: 1 1 auto; padding: 8px 10px; font-size: 13px; }
+}
+@media (max-width: 370px) {
+  .garage button { font-size: 11.5px; }
+}

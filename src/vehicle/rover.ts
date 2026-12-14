@@ -51,15 +51,17 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { CONFIG, NO_GROUND, PALETTE, worldById, zoneById, type WorldDef, type ZoneDef } from '../config';
 import { EDGE, edgeFall, edgeImage } from '../contract/edge';
 import { RING, ringImage, ringLength } from '../contract/ring';
-import type { ControlState, GameContext, RespawnCause, RoverPush, RoverSystem, SurfaceKind, WeightlessSpec } from '../types';
+import type { ControlState, GameContext, RespawnCause, RoverPush, RoverSetup, RoverSystem, SurfaceKind, WeightlessSpec } from '../types';
 import { liftAt, swellAt } from '../world/water';
 import { RoverEffects } from './effects';
+import { EXHAUST, SPRINGS, STANDARD } from './garage';
 import { buildGhostGeometry, buildRoverRig, createGhost } from './mesh';
 import {
   FOOTPRINT,
   GRAVITY,
   HULL_HALF_LENGTH,
   HULL_HALF_WIDTH,
+  SUSPENSION_SAG,
   SUSPENSION_TOP_Y,
   TUNING as T,
   WHEELS,
@@ -173,6 +175,9 @@ export function createRover(ctx: GameContext): RoverSystem {
   for (let i = 0; i < rig.antenna.length; i++) rig.antenna[i].name = `rover-whip-${i}`;
   ctx.scene.add(group);
   const effects = new RoverEffects(ctx);
+  let tune: RoverSetup['suspension'] = STANDARD.suspension;
+  let restLength: number = T.suspension.restLength;
+  let trailRadius: number = EXHAUST[STANDARD.exhaust].radius;
 
   /* ------------------------------------------------------------------ physics body */
 
@@ -874,7 +879,7 @@ export function createRover(ctx: GameContext): RoverSystem {
     contacts = 0;
     grounded = false;
     wheelContact.fill(0);
-    wheelLength.fill(T.suspension.restLength);
+    wheelLength.fill(restLength);
     thrust = Math.max(thrust, 0.8);
     if (recoverT >= 1) {
       recovering = false;
@@ -1379,7 +1384,7 @@ export function createRover(ctx: GameContext): RoverSystem {
     footed = 0;
     grounded = false;
     wheelContact.fill(0);
-    wheelLength.fill(T.suspension.restLength);
+    wheelLength.fill(restLength);
     groundNormal.set(0, 1, 0);
   }
 
@@ -1680,7 +1685,7 @@ export function createRover(ctx: GameContext): RoverSystem {
       const wheel = WHEELS[i];
       const touching = vehicle.wheelIsInContact(i);
       wheelContact[i] = touching ? 1 : 0;
-      wheelLength[i] = vehicle.wheelSuspensionLength(i) ?? T.suspension.restLength;
+      wheelLength[i] = vehicle.wheelSuspensionLength(i) ?? restLength;
       if (!touching) {
         wheelSlip[i] *= 0.8;
         wheelBite[i] = 1;
@@ -2061,7 +2066,7 @@ export function createRover(ctx: GameContext): RoverSystem {
 
     // Boost trail from both rear nozzles; awash, they leave no streak of light.
     const awash = hullWet > S.awashFrom;
-    v2.set(1, 0, 0).applyQuaternion(quaternion).multiplyScalar(0.055);
+    v2.set(1, 0, 0).applyQuaternion(quaternion).multiplyScalar(trailRadius);
     for (let i = 0; i < rig.boosters.length; i++) {
       if (boostGlow < 0.25 || ctx.reducedMotion || awash) {
         effects.endBoostTrail(i);
@@ -2115,6 +2120,25 @@ export function createRover(ctx: GameContext): RoverSystem {
   /* ------------------------------------------------------------------------ wiring */
 
   /**
+   * The springs are tuned against the current world's gravity. Free length compensates
+   * for the changed sag (weight / stiffness), so all three tunes settle at the same
+   * height over the wheels. Critical damping scales with the square root of stiffness.
+   */
+  function fitSuspension(): void {
+    const rates = suspensionFor(gravity);
+    const ratio = SPRINGS[tune];
+    const damping = Math.sqrt(ratio);
+    restLength = T.suspension.restLength + SUSPENSION_SAG * (1 / ratio - 1);
+    for (let i = 0; i < WHEEL_COUNT; i++) {
+      vehicle.setWheelSuspensionRestLength(i, restLength);
+      vehicle.setWheelSuspensionStiffness(i, rates.stiffness * ratio);
+      vehicle.setWheelSuspensionCompression(i, rates.compression * damping);
+      vehicle.setWheelSuspensionRelaxation(i, rates.relaxation * damping);
+      vehicle.setWheelMaxSuspensionForce(i, rates.maxForce);
+    }
+  }
+
+  /**
    * Take on a world's weight. The physics world's own gravity never changes (it is the moon's):
    * the chassis carries a gravity scale instead, and everything here that reckons with gravity
    * (the springs, so the ride height stays; the hop; the slope hold; buoyancy; the dust) follows.
@@ -2143,14 +2167,8 @@ export function createRover(ctx: GameContext): RoverSystem {
     gravityScale = def.gravity / CONFIG.physics.gravity;
     // (Still afloat, it carries none: the new world's scale is what `endWeightless` gives back.)
     if (!weightless) body.setGravityScale(gravityScale, true);
-    const rates = suspensionFor(gravity);
-    for (let i = 0; i < WHEEL_COUNT; i++) {
-      vehicle.setWheelSuspensionStiffness(i, rates.stiffness);
-      vehicle.setWheelSuspensionCompression(i, rates.compression);
-      vehicle.setWheelSuspensionRelaxation(i, rates.relaxation);
-      vehicle.setWheelMaxSuspensionForce(i, rates.maxForce);
-      vehicle.setWheelFrictionSlip(i, feel.slip);
-    }
+    fitSuspension();
+    for (let i = 0; i < WHEEL_COUNT; i++) vehicle.setWheelFrictionSlip(i, feel.slip);
     effects.setWorld(def);
   }
 
@@ -2219,6 +2237,18 @@ export function createRover(ctx: GameContext): RoverSystem {
   return {
     group,
     body,
+    setGarage(setup) {
+      if (tune !== setup.suspension) {
+        tune = setup.suspension;
+        fitSuspension();
+      }
+      rig.customise(setup);
+      effects.setExhaust(EXHAUST[setup.exhaust].colour);
+      trailRadius = EXHAUST[setup.exhaust].radius;
+    },
+    get springRate() {
+      return vehicle.wheelSuspensionStiffness(0) ?? 0;
+    },
     position,
     quaternion,
     velocity,

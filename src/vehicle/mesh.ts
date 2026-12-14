@@ -14,7 +14,9 @@ import { PALETTE } from '../config';
 import { PAINT, type PaintRole, type PaintTags } from '../contract/outfit';
 import { SEAT } from '../contract/seat';
 import { BEND_PARS, BEND_UNIFORM } from '../render/bend';
+import type { RoverSetup } from '../types';
 import { glow, holo, mat } from '../world/materials';
+import { EXHAUST, HEADLIGHTS, WHEEL_KITS } from './garage';
 import { fitOutfit, type RigOutfit } from './outfit';
 import { TUNING, WHEELS, WHEEL_REST_Y } from './tuning';
 
@@ -447,7 +449,8 @@ function buildEyes(): THREE.BufferGeometry {
 
 const WHEEL_SIDES = 14;
 
-function buildWheel(): THREE.BufferGeometry {
+function buildWheel(shape: RoverSetup['wheels'] = 'classic'): THREE.BufferGeometry {
+  const kit = WHEEL_KITS[shape];
   const { radius, width } = TUNING.wheel;
   const half = width / 2;
   const tread = radius - 0.025;
@@ -494,19 +497,38 @@ function buildWheel(): THREE.BufferGeometry {
   // Staggered tread blocks, one per facet.
   for (let i = 0; i < WHEEL_SIDES; i++) {
     const angle = ((i + 0.5) / WHEEL_SIDES) * Math.PI * 2;
-    const offset = (i % 2 === 0 ? -1 : 1) * (half * 0.5 - 0.005);
+    const offset = (i % 2 === 0 ? -1 : 1) * (half - kit.tread / 2 - 0.01);
     const r = tread * Math.cos(Math.PI / WHEEL_SIDES) + 0.012;
-    s.box(0.05, 0.115, half - 0.01, Math.cos(angle) * r, Math.sin(angle) * r, offset, P.trimLight, 0, 0, angle);
+    s.box(0.05, kit.pad, kit.tread, Math.cos(angle) * r, Math.sin(angle) * r, offset, P.trimLight, 0, 0, angle);
   }
   // Spokes on both faces so the spin reads from any side.
   for (let i = 0; i < 5; i++) {
     const angle = (i / 5) * Math.PI * 2;
     for (const face of [-1, 1]) {
-      s.box(0.13, 0.05, 0.02, Math.cos(angle) * 0.19, Math.sin(angle) * 0.19, face * (half - 0.085), P.trim, 0, 0, angle);
+      s.box(0.13, kit.width, 0.02, Math.cos(angle) * 0.19, Math.sin(angle) * 0.19, face * (half - 0.085), kit.spoke, 0, 0, angle + kit.sweep);
     }
   }
   // The loft runs along Z; the axle is X.
   return new Sculpt().merge(s, place(0, 0, 0, 0, Math.PI / 2, 0)).build();
+}
+
+/** Keep the buffers the outfit paints. Only the pads and spokes differ between kits. */
+function fitWheels(target: THREE.BufferGeometry, shape: RoverSetup['wheels']): void {
+  const source = buildWheel(shape);
+  for (const name of ['position', 'normal']) {
+    const attribute = target.getAttribute(name);
+    attribute.array.set(source.getAttribute(name).array);
+    attribute.needsUpdate = true;
+  }
+  const color = target.getAttribute('color');
+  const fresh = source.getAttribute('color');
+  const tags = target.userData.paint as PaintTags;
+  for (let i = 0; i < color.count; i++) {
+    if (tags.roles[i] === PAINT.fixed) color.setXYZ(i, fresh.getX(i), fresh.getY(i), fresh.getZ(i));
+  }
+  color.needsUpdate = true;
+  target.computeBoundingSphere();
+  source.dispose();
 }
 
 /**
@@ -592,6 +614,7 @@ function buildWhip(tip: boolean): THREE.BufferGeometry {
 /* ----------------------------------------------------------------------------------- rig */
 
 export interface RoverRig {
+  customise(setup: Readonly<RoverSetup>): void;
   /** Follows the physics body. */
   root: THREE.Group;
   /** Sprung part: leans a little under acceleration. */
@@ -709,6 +732,9 @@ export function buildRoverRig(): RoverRig {
   };
   const wheelGeo = buildWheel();
   const wheels = instanced(wheelGeo, true);
+  wheels.name = 'rover-wheels';
+  boostFlare.name = 'rover-boost-flare';
+  let wheelKit: RoverSetup['wheels'] = 'classic';
   const carrierGeo = buildCarrier();
   const carriers = instanced(carrierGeo, false);
   const arms = instanced(buildArm(), false);
@@ -767,6 +793,29 @@ export function buildRoverRig(): RoverRig {
 
   return {
     root,
+    customise(setup) {
+      if (wheelKit !== setup.wheels) {
+        wheelKit = setup.wheels;
+        fitWheels(wheelGeo, wheelKit);
+      }
+      // The paired nose lenses sit ahead of the grille. Leave the light bar, sills
+      // and status LEDs to the outfit, even while its livery is changing.
+      const position = lampsGeo.getAttribute('position');
+      const lensColors = lampsGeo.getAttribute('color');
+      _color.set(HEADLIGHTS[setup.headlights]).multiplyScalar(2.6);
+      for (let i = 0; i < lensColors.count; i++) {
+        if (position.getZ(i) < -1) lensColors.setXYZ(i, _color.r, _color.g, _color.b);
+      }
+      lensColors.needsUpdate = true;
+      const exhaust = EXHAUST[setup.exhaust];
+      const cones = boostFlare.geometry.getAttribute('color');
+      const { gains } = boostFlare.geometry.userData.paint as PaintTags;
+      for (let i = 0; i < cones.count; i++) {
+        _color.set(gains[i] > 1 ? exhaust.core : exhaust.colour).multiplyScalar(gains[i]);
+        cones.setXYZ(i, _color.r, _color.g, _color.b);
+      }
+      cones.needsUpdate = true;
+    },
     body,
     head,
     eyes,

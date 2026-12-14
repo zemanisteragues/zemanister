@@ -799,6 +799,11 @@ export class RoverEffects {
     this.tracks.cut(i);
   }
 
+  /** The garage's exhaust colour belongs to this rover's two ribbons only. */
+  setExhaust(colour: string): void {
+    this.trail.setColor(_ink.set(colour));
+  }
+
   /** Extend the glowing streak behind boost nozzle `i`. */
   boostTrail(i: number, lx: number, ly: number, lz: number, rx: number, ry: number, rz: number, strength: number): void {
     this.trail.extend(i, lx, ly, lz, rx, ry, rz, this.time, strength, 0.3);

@@ -8,6 +8,7 @@
  * The beacon at the mouth of the pit lane lines the rover up on the grid for a standing start:
  * it is let go on green and its clock starts at the line, like any other lap.
  * The best lap is replayed as a ghost.
+ * A painted bay in front of the pit hangar opens the rover garage without starting a lap.
  *
  * The jump stands at the head of the back straight. Flight lengths and lap times are with JUMP
  * (circuit/track.ts) and MEDALS below.
@@ -97,6 +98,10 @@ export function createCircuitZone(ctx: GameContext): System {
 
   const paint = new GroundPaint();
   paintTrack(paint);
+  // Door at v = -8.75 m. The two rails and the chevron share the track's single mesh.
+  const bay = { x: worldX(22), z: worldZ(-11.2), tx: 0, tz: 1, k: 0 };
+  for (const side of [-1.55, 1.55]) paint.rect(bay, side, 0.16, 3.9, MARK_Y, PALETTE.hull);
+  paint.chevron(bay, 0, 1.05, MARK_Y, color);
   paint.build(group);
 
   /* ---------------------------------------------------------- structures */
@@ -190,6 +195,19 @@ export function createCircuitZone(ctx: GameContext): System {
 
   // The pit garage, between the return leg and the east side of the lap, open to the paddock.
   props.place(makeHangar({ width: 7, depth: 6.5, height: 4.8, label: 'Pit', color }), { x: worldX(22), z: worldZ(-5.5), heading: 0 });
+  ctx.interactions.add({
+    id: 'circuit-garage',
+    position: new THREE.Vector3(bay.x, 0, bay.z),
+    radius: 3,
+    prompt: 'Open garage',
+    card: {
+      kicker: 'Pit lane',
+      title: 'Rover garage',
+      body: 'Change the wheels, tune the suspension and set the colours of the cabin, headlights and boost trail.',
+      accent: color,
+    },
+    onActivate() { ctx.events.emit('ui:tool', { id: 'garage' }); },
+  });
   for (let i = 0; i < 3; i++) props.spawn(makeCrate({ tone: i === 1 ? 'dark' : 'hull', size: i === 2 ? 'small' : 'medium' }), { x: worldX(20.4 + i * 1.3), z: worldZ(-3.6), heading: i * 0.4 });
 
   // Fingerposts where the ring roads come in: the track is through the opening, the paddock round
@@ -724,6 +742,7 @@ export function createCircuitZone(ctx: GameContext): System {
     },
 
     dispose() {
+      ctx.interactions.remove('circuit-garage');
       for (const stop of off) stop();
       if (ctx.activities.current?.def.id === ACTIVITY) ctx.activities.cancel('Closed');
       hold(false);

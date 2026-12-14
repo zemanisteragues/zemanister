@@ -12,6 +12,7 @@ import { createTour } from './core/tour';
 import { createInput } from './input/input';
 import { createAudio } from './audio/audio';
 import { createPostFX } from './render/postfx';
+import { createGarage } from './ui/garage';
 import { createRoute } from './ui/route';
 import { createProjectDemos } from './ui/projectDemos';
 import { createAlbum } from './ui/album';
@@ -113,6 +114,7 @@ async function boot(): Promise<void> {
   game.add('route', createRoute(ctx));
   game.add('demos', createProjectDemos(ctx));
   game.add('album', createAlbum(ctx));
+  game.add('garage', createGarage(ctx));
   // Review aids: ?gallery=1 lays out every prop from the kit next to the landing pad;
   // ?rocketlab=1 stands a Moon lander on the moon pad (?rocketlab=mars: on Mars's, which is loaded for it).
   if (params.has('gallery')) await game.install('gallery', 'Unpacking the prop kit', createPropGallery, home);

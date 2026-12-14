@@ -809,7 +809,20 @@ export interface WeightlessSpec {
   spin?: number;
 }
 
+/** The pit's mechanical and lighting choices, independent of the passport's paint. */
+export interface RoverSetup {
+  wheels: 'classic' | 'vanes' | 'rally';
+  suspension: 'balanced' | 'soft' | 'firm';
+  exhaust: 'ion' | 'ember' | 'violet';
+  headlights: 'warm' | 'ice' | 'mint';
+  cabin: 'standard' | 'survey' | 'night';
+}
+
 export interface RoverApi {
+  /** Fit the garage choices without moving the rover or changing its livery. */
+  setGarage(setup: Readonly<RoverSetup>): void;
+  /** Current stiffness per unit mass on the first wheel, read back from the controller. */
+  readonly springRate: number;
   /** Visual root of the chassis. Follows the physics body. */
   readonly group: THREE.Object3D;
   readonly body: RAPIER.RigidBody;
