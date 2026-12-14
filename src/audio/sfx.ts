@@ -1,4 +1,4 @@
-import type { BreakKind, ImpactKind, SfxName } from '../types';
+import type { BreakKind, ImpactKind, InspectSound, SfxName } from '../types';
 import type { AudioGraph } from './graph';
 import { clamp, degreeToHz, hzToDegree, rand } from './shared';
 
@@ -444,6 +444,83 @@ export class SfxPlayer {
         return true;
       }
     }
+  }
+
+  /**
+   * One voice per inspection. The written page pauses the world immediately, so let the
+   * tail play on the UI bus. All sources go through the usual voice limit and end cleanup.
+   */
+  inspect(sound: InspectSound): boolean {
+    if (!this.allow(`inspect:${sound}`, MIN_GAP.activate)) return false;
+    const v = this.begin(1, true);
+    if (!v) return false;
+    const at = this.ctx.currentTime + 0.005;
+    switch (sound) {
+      case 'camera':
+        // Switch, latch and the record light.
+        this.hiss(v, 'bandpass', at, 0.055, 3900, 900, 1.7, 0.24);
+        this.hiss(v, 'highpass', at + 0.052, 0.046, 1800, 3600, 1, 0.11);
+        this.tone(v, 'sine', at + 0.09, 0.17, 988, 988, 0.09, 0.006);
+        break;
+      case 'buoys':
+        this.hiss(v, 'lowpass', at, 0.47, 4300, 550, 1.4, 0.17, 0.04);
+        for (let i = 0; i < 4; i++) this.tone(v, 'sine', at + i * 0.065, 0.12, 280 + i * 85, 770 + i * 140, 0.065);
+        break;
+      case 'football':
+        for (const t of [0, 0.28]) {
+          this.tone(v, 'sine', at + t, 0.21, 158, 61, t ? 0.14 : 0.25);
+          this.hiss(v, 'lowpass', at + t, 0.09, 1700, 180, 1, t ? 0.1 : 0.2);
+        }
+        break;
+      case 'dumbbell':
+        this.hiss(v, 'bandpass', at, 0.1, 1300, 450, 1.6, 0.24);
+        for (const hz of [364, 845, 1580]) this.tone(v, 'sine', at + 0.025, 0.38, hz, hz * 0.99, 0.08);
+        break;
+      case 'loop':
+      case 'globe': {
+        const notes = sound === 'loop' ? [10, 12, 13, 10] : [13, 15, 18];
+        notes.forEach((degree, i) => {
+          const hz = degreeToHz(degree);
+          this.tone(v, 'sine', at + i * 0.115, 0.36, hz, hz, 0.13, 0.009);
+        });
+        break;
+      }
+      case 'guitar':
+        // D3, A3, D4, F#4. The pick reaches each string a little later than the last.
+        [5, 8, 10, 12].forEach((degree, i) => {
+          const hz = degreeToHz(degree);
+          const pluck = at + i * 0.026;
+          this.hiss(v, 'bandpass', pluck, 0.031, 3400, 1200, 1.1, 0.06);
+          this.tone(v, 'triangle', pluck, 0.95 - i * 0.055, hz * 1.002, hz, 0.105, 0.002);
+          this.tone(v, 'sine', pluck, 0.36, hz * 2, hz * 2, 0.04, 0.003);
+        });
+        break;
+      case 'turntable':
+        this.tone(v, 'triangle', at, 0.12, 205, 58, 0.17);
+        this.hiss(v, 'highpass', at, 0.58, 2300, 3900, 0.8, 0.038, 0.02);
+        for (const t of [0.021, 0.06, 0.162, 0.275, 0.297]) this.hiss(v, 'bandpass', at + t, 0.017, 2700, 650, 1, 0.13, 0.001);
+        break;
+      case 'easel':
+        this.hiss(v, 'bandpass', at, 0.072, 2500, 460, 0.8, 0.31);
+        this.tone(v, 'triangle', at, 0.08, 575, 236, 0.13);
+        this.hiss(v, 'bandpass', at + 0.09, 0.29, 900, 3500, 1, 0.1, 0.09);
+        break;
+      case 'lens':
+        for (let i = 0; i < 3; i++) this.tone(v, 'triangle', at + 0.075 * i, 0.092, 720 + i * 310, 570 + i * 310, 0.11);
+        break;
+      case 'plant':
+        this.hiss(v, 'bandpass', at, 0.32, 1300, 4500, 1.1, 0.105, 0.06);
+        this.hiss(v, 'bandpass', at + 0.15, 0.31, 3800, 1550, 1.6, 0.12, 0.065);
+        break;
+      case 'lantern':
+        this.hiss(v, 'highpass', at, 0.042, 2400, 1700, 1, 0.12);
+        for (const t of [0.08, 0.39]) {
+          this.tone(v, 'sine', at + t, 0.14, 128, 67, 0.16);
+          this.hiss(v, 'lowpass', at + t, 0.19, 1300, 310, 1, 0.15, 0.022);
+        }
+        break;
+    }
+    return true;
   }
 
   /**

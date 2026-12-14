@@ -1316,11 +1316,6 @@ export interface CardData {
 }
 
 /**
- * Something the rover can drive up to. While the rover is within `radius` (XZ distance)
- * the nearest interactable is "focused": the UI shows its card/prompt, and the interact
- * action activates it.
- */
-/**
  * Why the rover was put back. 'reset': the visitor's reset key. 'range': it went past its
  * world's reach (the signal ran out, or it crossed the recall radius). 'fall': it fell off its
  * world or went under the ground. 'stranded': it hung where it could not drive on.
@@ -1328,6 +1323,14 @@ export interface CardData {
  */
 export type RespawnCause = 'reset' | 'range' | 'fall' | 'stranded' | 'recall';
 
+/* A chapter exhibit replaces the ordinary interaction click with one generated sound. */
+export type InspectSound = 'camera' | 'buoys' | 'football' | 'dumbbell' | 'loop' | 'guitar' | 'turntable' | 'easel' | 'lens' | 'globe' | 'plant' | 'lantern';
+
+/**
+ * Something the rover can drive up to. While the rover is within `radius` (XZ distance)
+ * the nearest interactable is "focused": the UI shows its card/prompt, and the interact
+ * action activates it.
+ */
 export interface Interactable {
   id: string;
   /** World position of the trigger centre (Y is ignored for the distance test). */
@@ -1337,6 +1340,7 @@ export interface Interactable {
   prompt: string;
   /** Shown by the UI while focused. */
   card?: CardData;
+  inspectSound?: InspectSound;
   /** Opened in a new tab on activate when no `onActivate` is given. */
   href?: string;
   onFocus?(): void;

@@ -1183,8 +1183,10 @@ export function createAudio(ctx: GameContext): ZemanisterAudio {
       restScore(FANFARE_REST, false);
     }),
     events.on('interact:focus', () => play('focus')),
-    events.on('interact:activate', () => {
-      if (sfx && canPlay()) sfx.play('activate');
+    events.on('interact:activate', ({ item }) => {
+      if (!sfx || !canPlay()) return;
+      if (item.inspectSound) sfx.inspect(item.inspectSound);
+      else sfx.play('activate');
     }),
   ];
 
