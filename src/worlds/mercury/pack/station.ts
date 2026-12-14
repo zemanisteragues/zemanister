@@ -16,7 +16,8 @@
  * curtain, but the curtain may be a flight that is still being drawn.
  */
 import * as THREE from 'three';
-import type { CardData, GameContext, System } from '../../../types';
+import type { CardData, GameContext } from '../../../types';
+import type { ChapterSite } from '../../../world/dress/exhibit';
 import { makeChapterBoards, makePort } from '../../../world/dress';
 import { StaticBatch, createPropSet, headingTo, makeBillboard, makeFlag, makeGateway, makeHabitat, makeLightStrip, makeSignpost, makeSolarArray, makeTank } from '../../../world/props';
 import { makeGroundText } from '../../../world/text';
@@ -44,7 +45,7 @@ function recordCard(record: DawnRecord): CardData {
   };
 }
 
-export async function createStation(ctx: GameContext, dawn: DawnRun | null, breath: () => Promise<void>): Promise<System> {
+export async function createStation(ctx: GameContext, dawn: DawnRun | null, breath: () => Promise<void>): Promise<ChapterSite> {
   const port = makePort(ctx, 'mercury');
   await breath();
   const boards = makeChapterBoards(ctx, 'mercury', port.spots.boards);
@@ -140,6 +141,8 @@ export async function createStation(ctx: GameContext, dawn: DawnRun | null, brea
   if (dawn && pad) dawn.attach({ pad, show: (record) => board.setCard(recordCard(record)) });
 
   return {
+    port,
+    boards,
     update(dt, elapsed) {
       port.update(dt, elapsed);
       boards.update(dt, elapsed);

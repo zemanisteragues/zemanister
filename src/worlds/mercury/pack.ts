@@ -22,6 +22,7 @@ import { createPlants } from '../../world/life/plants';
 import { MERCURY_PLANTS } from '../../world/life/plants/worlds/mercury';
 import { createMeteorShower } from '../../world/meteors';
 import { createDawnRun } from './pack/dawn';
+import { createMercuryExhibit } from './pack/exhibit';
 import { WAYS, createCaravanWay, createColdTrap, createMirrorField } from './pack/extras';
 import { createGnomon } from './pack/gnomon';
 import { AMBER, COLD_TRAP, CX, CZ, MIRROR_FIELD, RAY_STARTS, START, START_PAD, mouthLines, rayAt, stoneAt } from './pack/layout';
@@ -75,8 +76,8 @@ function ownGround(): FenceOptions {
 }
 
 const pack: WorldPack = {
-  // The dressing, the beings, the heliograph, the plants, the Gnomon, the dawn, the meteor showers; the station and the mirror field.
-  steps: 9,
+  // The dressing, the beings, the heliograph, the plants, the Gnomon, the dawn, the meteor showers; the station, its camera and the mirror field.
+  steps: 10,
   async build(host) {
     const keep = ownGround();
     const dressing = await host.install('mercury:dressing', 'Lighting the Rim Run', (ctx) =>
@@ -116,7 +117,8 @@ const pack: WorldPack = {
 
     // The station's site reaches out to the mark on the Rim Run, which it also builds.
     host.site({ id: 'dawnline', radius: 52 }, async (site) => {
-      await site.install('mercury:station', 'Raising Dawnline Station', (ctx) => createStation(ctx, dawn, () => site.breath()));
+      const station = await site.install('mercury:station', 'Raising Dawnline Station', (ctx) => createStation(ctx, dawn, () => site.breath()));
+      if (station) await site.install('mercury:exhibit', 'Setting up the camera', (ctx) => createMercuryExhibit(ctx, station.port, station.boards));
     });
     // Eager: it stands 54 m east of the pad, where the flight picks its ground cameras when the
     // load resolves, and a place built later could rise in front of one. It is a millisecond.

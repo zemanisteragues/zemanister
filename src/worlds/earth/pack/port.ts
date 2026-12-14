@@ -72,12 +72,8 @@ export function createPad(ctx: GameContext): System & { port: Port } {
 }
 
 /** The chapter boards, where the pad says they go: east of the lane. Their words are the content's. */
-export function createBoards(ctx: GameContext, port: Port): System {
-  const boards = makeChapterBoards(ctx, WORLD, port.spots.boards);
-  return {
-    update: (dt, elapsed) => boards.update(dt, elapsed),
-    dispose: () => boards.dispose(),
-  };
+export function createBoards(ctx: GameContext, port: Port) {
+  return makeChapterBoards(ctx, WORLD, port.spots.boards);
 }
 
 /** The yard round the pad: changing huts east and west, and the fingerposts. */

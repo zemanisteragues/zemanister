@@ -28,6 +28,7 @@ import { makeFence } from '../../world/life/fence';
 import { createPlants } from '../../world/life/plants';
 import { VENUS_PLANTS } from '../../world/life/plants/worlds/venus';
 import { createCrossing } from './pack/crossing';
+import { createVenusExhibit } from './pack/exhibit';
 import { createArch, createLookout, createTrailMarks } from './pack/extras';
 import { createLava, type Lava } from './pack/lava';
 import { ARCH, CX, CZ, FINISH, LAKE, LOOKOUT, START, TRAILS, TRAIL_CAIRNS, WORLD, scene } from './pack/layout';
@@ -36,8 +37,8 @@ import { STATION_KEEP, createChapter, createPad, createStation } from './pack/po
 import { createWeather } from './pack/weather';
 
 const pack: WorldPack = {
-  // The lava, the air, the dressing, the Drifters, their mast and the plants; the port's pad, boards and station; the crossing.
-  steps: 10,
+  // The lava, the air, the dressing, the Drifters, their mast and the plants; the port's pad, boards, lane rope and station; the crossing.
+  steps: 11,
   async build(host) {
     const lava = await host.install<Lava>('venus:lava', 'Pouring the lava lake', createLava);
     await host.install('venus:air', 'Thickening the air', createWeather);
@@ -82,7 +83,8 @@ const pack: WorldPack = {
     host.site({ id: host.world.port, center: [CX - 12, CZ + 72], radius: 44 }, async (site) => {
       const pad = await site.install('venus:port', 'Marking out the pad', createPad);
       if (!pad) return;
-      await site.install('venus:chapter', 'Standing the chapter boards', (ctx) => createChapter(ctx, pad.port));
+      const boards = await site.install('venus:chapter', 'Standing the chapter boards', (ctx) => createChapter(ctx, pad.port));
+      if (boards) await site.install('venus:exhibit', 'Hanging the lane rope', (ctx) => createVenusExhibit(ctx, pad.port, boards));
       await site.install('venus:station', 'Raising Cinder Rest', (ctx) => createStation(ctx, pad.port, () => site.breath()));
     });
     host.site({ id: 'venus:crossing', center: [LAKE.x, LAKE.z], radius: 62, eager: true, label: 'Crust crossing' }, async (site) => {

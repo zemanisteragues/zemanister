@@ -16,6 +16,7 @@ import { createPlants } from '../../world/life/plants';
 import { EARTH_PLANTS } from '../../world/life/plants/worlds/earth';
 import { waterReady } from '../../world/water';
 import { declareFootball } from './pack/football';
+import { createEarthExhibit } from './pack/exhibit';
 import { CX, CZ, KEEP, MEADOW, PASTURE, WOODS_FROM, at, fromCentre, fromMeadow } from './pack/layout';
 import { createLighthouse, declareLookout, declareWalls } from './pack/lookout';
 import { SHEEP, visitors } from './pack/people';
@@ -30,9 +31,9 @@ const WORLD = 'earth';
 
 const pack: WorldPack = {
   // The shapes, the sea, the dressing, the beings, the village's mast, the plants, the
-  // lighthouse, the shoreline and the wave; then the port's pad, its boards, its yard, its
+  // lighthouse, the shoreline and the wave; then the port's pad, its boards, training gear, yard, its
   // notice board and its beach.
-  steps: 14,
+  steps: 15,
   async build(host) {
     const world = host.world as FieldWorldDef;
     const rim = world.rim as Extract<RimDef, { kind: 'shore' }>;
@@ -142,7 +143,10 @@ const pack: WorldPack = {
     // The port, with the beach the ramp looks down to: built with the world.
     host.site({ id: world.port, center: [CX, CZ + 91.5], radius: 52 }, async (site) => {
       const pad = await site.install('earth:port', 'Marking out the pad at Home Shore', createPad);
-      if (pad) await site.install('earth:chapter', 'Standing the chapter boards', (ctx) => createBoards(ctx, pad.port));
+      if (pad) {
+        const boards = await site.install('earth:chapter', 'Standing the chapter boards', (ctx) => createBoards(ctx, pad.port));
+        if (boards) await site.install('earth:exhibit', 'Setting out the training gear', (ctx) => createEarthExhibit(ctx, pad.port, boards));
+      }
       await site.install('earth:yard', 'Painting the changing huts', (ctx) => createYard(ctx, pad ? pad.port : null));
       await site.install('earth:waysign', 'Pinning up the notice', (ctx) => createWaySign(ctx, pad ? pad.port : null));
       await site.install('earth:beach', 'Putting out the deck chairs', (ctx) => createBeach(ctx, beings, bathers, shore));

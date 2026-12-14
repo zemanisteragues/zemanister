@@ -40,6 +40,7 @@ import { makeFence } from '../../world/life/fence';
 import { createPlants } from '../../world/life/plants';
 import { WHEEL_PLANTS } from '../../world/life/plants/worlds/wheel';
 import { createGround } from './pack/ground';
+import { createWheelExhibit } from './pack/exhibit';
 import { createHull } from './pack/hull';
 import { createLand } from './pack/land';
 import { createLap } from './pack/lap';
@@ -52,8 +53,8 @@ import { GATES, LOOP, SPUR, at } from './places';
 const MOUTH = { center: at(SPUR[SPUR.length - 1][0], SPUR[SPUR.length - 1][1]), radius: 16 };
 
 const pack: WorldPack = {
-  // The ground, the hull, the land, the dressing, the Turners, the plants and the spin; the port's three; the lap's one.
-  steps: 11,
+  // The ground, the hull, the land, the dressing, the Turners, the plants and the spin; the port's four; the lap's one.
+  steps: 12,
   async build(host) {
     const breath = (label?: string): Promise<void> => host.breath(label);
     // The ground FIRST: nothing can be placed on the Wheel before the terrain has it.
@@ -92,7 +93,8 @@ const pack: WorldPack = {
       // nearer their reader than the kit's rule puts them, for the same road, which passes behind them.
       const port = await site.install('wheel:pad', 'Marking the pad', (ctx) => makePort(ctx, WORLD, { lights: LIGHT, marker: false }));
       if (!port) return;
-      await site.install('wheel:chapter', 'Standing the chapter boards', (ctx) => makeChapterBoards(ctx, WORLD, { ...port.spots.boards, radius: 6 }));
+      const boards = await site.install('wheel:chapter', 'Standing the chapter boards', (ctx) => makeChapterBoards(ctx, WORLD, { ...port.spots.boards, radius: 6 }));
+      if (boards) await site.install('wheel:exhibit', 'Closing the loop', (ctx) => createWheelExhibit(ctx, port, boards));
       await site.install('wheel:roundhouse', 'Setting the Weigh pad', (ctx) => createRoundhouse(ctx, port));
     });
 
