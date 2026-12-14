@@ -281,7 +281,7 @@ export function buildCamp(ctx: GameContext, props: PropSet, batch: CampBatch): C
   /* ------------------------------------------------------ street furniture */
 
   // Lamp posts at the gate and along the apron: one instanced row.
-  props.row(
+  const lamps = props.row(
     () => makeLampPost({ height: 4, color, pool: false, halo: false }),
     [
       { x: GATE.x - 2, z: GATE.z - 6.8 },
@@ -301,7 +301,7 @@ export function buildCamp(ctx: GameContext, props: PropSet, batch: CampBatch): C
     { x: GATE.x + 4, z: GATE.z - 6 },
     { x: GATE.x + 4, z: GATE.z + 6 },
   ];
-  props.row(() => makeCone({ color: PALETTE.accent }), cones);
+  const pylons = props.row(() => makeCone({ color: PALETTE.accent }), cones);
 
   // A light fence carries the line of the gate north and south.
   const pylon = GATE.span / 2 + 1.5;
@@ -310,7 +310,7 @@ export function buildCamp(ctx: GameContext, props: PropSet, batch: CampBatch): C
     { x: GATE.x, z: GATE.z + pylon + 1.75, heading: Math.PI / 2 },
     { x: GATE.x, z: GATE.z + pylon + 4.95, heading: Math.PI / 2 },
   ];
-  props.row(() => makeBarrier({ style: 'rail', length: 3 }), rails);
+  const fence = props.row(() => makeBarrier({ style: 'rail', length: 3 }), rails);
 
   const flag = props.place(makeFlag({ height: 5, color, label: ctx.content.owner.initials }), { ...SPOT.flag, heading: 0 });
   // The staff throws a shadow, the cloth does not (one draw call less in the shadow pass).
@@ -347,6 +347,17 @@ export function buildCamp(ctx: GameContext, props: PropSet, batch: CampBatch): C
   const SOCK_HEADING = -0.35;
   props.place(sock, { ...SPOT.windsock, heading: SOCK_HEADING });
 
+  // The low sun puts these five rows and posts in the shadow pass even at Touchdown
+  // Base, behind the camera. On medium keep their shadows within half the chase shadow
+  // span (55 m). The buildings still cast at all distances. Only switch at the boundary.
+  const smallCasters: THREE.Object3D[] = [];
+  for (const object of [lamps.object, pylons.object, fence.object, flag.object, sock]) {
+    object.traverse((node) => {
+      if (node.castShadow) smallCasters.push(node);
+    });
+  }
+  let shadows = true;
+
   /* ------------------------------------------------------------------ state */
 
   const tint = new THREE.Color(color);
@@ -361,6 +372,13 @@ export function buildCamp(ctx: GameContext, props: PropSet, batch: CampBatch): C
     log,
     setPlate,
     update(_dt, elapsed) {
+      const eye = ctx.camera.position;
+      const range = shadows ? 55 : 50;
+      const near = ctx.quality.settings.tier !== 'medium' || (eye.x - CAMP.x) ** 2 + (eye.z - CAMP.z) ** 2 <= range * range;
+      if (near !== shadows) {
+        shadows = near;
+        for (let i = 0; i < smallCasters.length; i++) smallCasters[i].castShadow = near;
+      }
       const beat = still ? 0.5 : 0.5 + 0.5 * Math.sin(elapsed * (plate === 'open' ? 6 : 2));
       if (plate === 'open') {
         lightMaterial.color.copy(tint).multiplyScalar(1.7 + 0.9 * beat);

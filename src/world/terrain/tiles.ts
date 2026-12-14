@@ -2,7 +2,7 @@
  * The tile cutter: turns a world's height grid into the geometries its visible ground is
  * drawn with (surface.ts), one a tile.
  *
- * The grid is cut into square tiles of TILE_CELLS cells, so that the ground out of view can
+ * The grid is cut into square tiles of 48 or 96 cells, so that the ground out of view can
  * be culled, and inside a tile every plane is drawn with as few triangles as it takes: most
  * of a grid's triangles lie in the same plane as their neighbours. How a tile is cut, and
  * what changes on a world that ends in its own curve, is told at `createTileCutter`.
@@ -33,7 +33,7 @@
  *    a geometry gets compact copies of its own. The leaf arrays of the whole grid are held
  *    only while `all` runs; `again` has a scratch of its own, for four tiles, made at the
  *    first dig.
- *  - A vertex's number in its tile is kept by its place IN THE TILE (49 × 49), not in the
+ *  - A vertex's number in its tile is kept by its place IN THE TILE (49 × 49 or 97 × 97), not in the
  *    grid: the numbers come out as they always did, and the two tables are a tile's size.
  *  - Marks in `used` are only ever added. One left from a finer cut is a vertex on a plane:
  *    it changes no picture.
@@ -49,8 +49,6 @@ import { worldDrop } from '../../contract/edge';
 
 /** The largest triangle drawn has legs this many grid cells long: the biggest facet the field makes. */
 const BLOCK = 4;
-/** Grid cells along the side of a tile (a multiple of BLOCK): tiles of 82.5 m, 8 × 8 of them on the moon. */
-const TILE_CELLS = 48;
 /**
  * Grid triangles count as one plane if merging them moves no vertex by more than this, metres.
  * Enough to take in the faint outer skirts of craters and road shoulders; far too little for
@@ -74,7 +72,7 @@ const NO_SHAPES = new Uint8Array(0);
 
 /** What a cutter needs of a field: never the field itself (its paint arrays must be free to go). */
 export interface TileGrid {
-  /** Vertices per side (cells + 1), grid cells per side (a multiple of TILE_CELLS), metres per cell and per side. */
+  /** Vertices per side (cells + 1), grid cells per side (a multiple of 48), metres per cell and per side. */
   readonly verts: number;
   readonly cells: number;
   readonly cellSize: number;
@@ -86,7 +84,7 @@ export interface TileGrid {
 }
 
 export interface TileCutter {
-  /** Tiles a side (cells / TILE_CELLS). A tile's number is tz × side + tx. */
+  /** Tiles a side (cells / tileCells). A tile's number is tz × side + tx. */
   readonly side: number;
   /**
    * Every tile of the grid: pass 1 for ALL of them, then one geometry for each tile that draws
@@ -131,7 +129,10 @@ export interface TileCutter {
 export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCutter {
   const { verts, cells, cellSize, size } = grid;
   const half = size / 2;
-  const tilesPerSide = cells / TILE_CELLS;
+  // The 288-cell worlds show most of their ground from the landing place. Submit it
+  // in nine tiles instead of 36, retaining the same four-cell blocks and grid heights.
+  const tileCells = cells === 288 ? 96 : 48;
+  const tilesPerSide = cells / tileCells;
   const endSq = grid.rimEnd * grid.rimEnd;
   /** The world ends in its own curve (TerrainField.edge): its radius and the fall of its rim; null on any other. */
   const curve = grid.edge;
@@ -213,9 +214,9 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
 
   /** Pass 1 for the tile at (tx, tz): its leaves are added to those in hand, their vertices marked in `used`. */
   const cutTile = (tx: number, tz: number): void => {
-    for (let z = tz * TILE_CELLS; z < (tz + 1) * TILE_CELLS; z += BLOCK) {
+    for (let z = tz * tileCells; z < (tz + 1) * tileCells; z += BLOCK) {
       const nearZ = Math.min(Math.abs(z * cellSize - half), Math.abs((z + BLOCK) * cellSize - half));
-      for (let x = tx * TILE_CELLS; x < (tx + 1) * TILE_CELLS; x += BLOCK) {
+      for (let x = tx * tileCells; x < (tx + 1) * tileCells; x += BLOCK) {
         const nearX = Math.min(Math.abs(x * cellSize - half), Math.abs((x + BLOCK) * cellSize - half));
         // Blocks wholly past the end of the range are black, level and never seen: leave them out.
         if (nearX * nearX + nearZ * nearZ > endSq) continue;
@@ -226,13 +227,13 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
   };
 
   // Pass 2: one geometry per tile, with its own compact vertex list.
-  const tileSide = TILE_CELLS + 1;
+  const tileSide = tileCells + 1;
   const tileVerts = tileSide * tileSide;
   const positions = new Float32Array(tileVerts * 3);
   const normals = new Int8Array(tileVerts * 3);
-  const indices = new Uint16Array(TILE_CELLS * TILE_CELLS * 6);
+  const indices = new Uint16Array(tileCells * tileCells * 6);
   // A vertex's number in the tile in hand, and the tile it was given for (`tileStamp`), both
-  // kept by the vertex's place in the tile (49 × 49): a tile's leaves use no vertex outside it.
+  // kept by the vertex's place in the tile. A tile's leaves use no vertex outside it.
   const localOf = new Uint16Array(tileVerts);
   const stamp = new Uint16Array(tileVerts);
   // Outline of the triangle in hand: its corners plus the used vertices along its edges.
@@ -346,8 +347,8 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
       stamp.fill(0);
       tileStamp = 1;
     }
-    originX = (tile % tilesPerSide) * TILE_CELLS;
-    originZ = Math.floor(tile / tilesPerSide) * TILE_CELLS;
+    originX = (tile % tilesPerSide) * tileCells;
+    originZ = Math.floor(tile / tilesPerSide) * tileCells;
     vertexCount = 0;
     indexCount = 0;
     minY = Infinity;
@@ -360,9 +361,9 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
     geometry.setAttribute('position', new THREE.BufferAttribute(positions.slice(0, vertexCount * 3), 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(normals.slice(0, vertexCount * 3), 3, true));
     geometry.setIndex(new THREE.BufferAttribute(indices.slice(0, indexCount), 1));
-    const x0 = (tile % tilesPerSide) * TILE_CELLS * cellSize - half;
-    const z0 = Math.floor(tile / tilesPerSide) * TILE_CELLS * cellSize - half;
-    const span = TILE_CELLS * cellSize;
+    const x0 = (tile % tilesPerSide) * tileCells * cellSize - half;
+    const z0 = Math.floor(tile / tilesPerSide) * tileCells * cellSize - half;
+    const span = tileCells * cellSize;
     // Three culls a tile on this box (on the sphere round it), as the tile stands. The bend
     // draws it lower, never higher, so on a curve world the box of a tile that reaches past
     // the radius runs down to the lowest the world's own curve draws any of its vertices
@@ -422,14 +423,14 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
       // A changed height can refine the block it lies in (BLOCK cells either way), and a finer
       // block can put a new vertex on the border it shares with the next tile, whose outlines
       // then differ: so every tile whose cells, borders included, come within BLOCK of the window.
-      const tx0 = Math.max(0, Math.ceil((ix0 - BLOCK) / TILE_CELLS) - 1);
-      const tx1 = Math.min(tilesPerSide - 1, Math.floor((ix1 + BLOCK) / TILE_CELLS));
-      const tz0 = Math.max(0, Math.ceil((iz0 - BLOCK) / TILE_CELLS) - 1);
-      const tz1 = Math.min(tilesPerSide - 1, Math.floor((iz1 + BLOCK) / TILE_CELLS));
+      const tx0 = Math.max(0, Math.ceil((ix0 - BLOCK) / tileCells) - 1);
+      const tx1 = Math.min(tilesPerSide - 1, Math.floor((ix1 + BLOCK) / tileCells));
+      const tz0 = Math.max(0, Math.ceil((iz0 - BLOCK) / tileCells) - 1);
+      const tz1 = Math.min(tilesPerSide - 1, Math.floor((iz1 + BLOCK) / tileCells));
       if (tx1 < tx0 || tz1 < tz0) return;
-      const room = (tx1 - tx0 + 1) * (tz1 - tz0 + 1) * TILE_CELLS * TILE_CELLS * 2;
+      const room = (tx1 - tx0 + 1) * (tz1 - tz0 + 1) * tileCells * tileCells * 2;
       if (scratchX.length < room) {
-        const size = Math.max(room, 4 * TILE_CELLS * TILE_CELLS * 2);
+        const size = Math.max(room, 4 * tileCells * tileCells * 2);
         scratchX = new Uint16Array(size);
         scratchZ = new Uint16Array(size);
         scratchShape = new Uint8Array(size);
