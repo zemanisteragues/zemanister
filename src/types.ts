@@ -1341,6 +1341,8 @@ export interface Interactable {
   /** Shown by the UI while focused. */
   card?: CardData;
   inspectSound?: InspectSound;
+  /** Optional local action in addition to the primary prompt, for tools at a stand. */
+  secondary?: { label: string; activate(): void };
   /** Opened in a new tab on activate when no `onActivate` is given. */
   href?: string;
   onFocus?(): void;
@@ -2337,6 +2339,7 @@ export interface GameEvents extends Record<string, unknown> {
   'ui:mark': { label: string; fine: string; x: number; y: number; inside: boolean };
   /** Ask the UI to open its full-page view (the written portfolio). */
   'ui:page': void;
+  'ui:tool': { id: string; detail?: string };
   /**
    * Ask the UI to open its full-page view at one world's chapter (the black hole: the Now
    * section), scrolled so that its heading is at the top. What a chapter board's "read more"

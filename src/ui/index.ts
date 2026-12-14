@@ -95,12 +95,13 @@ import { createRecordsDialog } from './records';
 import { SEAT_WAITS, SEAT_WORDS, createSeatMarks, type SeatMarksDebug } from './seat';
 import { createStartScreen } from './start';
 import { applyTheme } from './theme';
+import { createTools } from './tools';
 import { createToasts } from './toasts';
 import { createTourHud } from './tour';
 import type { CodeFetch } from './worlds';
 import { placeName, worldInSentence, worldShortName } from './zone-info';
 
-type DialogName = 'pause' | 'map' | 'records' | 'chooser' | 'passport';
+type DialogName = 'pause' | 'map' | 'records' | 'chooser' | 'passport' | 'tools';
 
 const NEXT_TIER: Record<QualityTier, QualityTier> = { low: 'medium', medium: 'high', high: 'low' };
 /** What a change of the score's level is called aloud. */
@@ -527,11 +528,18 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
   });
   d.add(() => photo.dispose());
 
+  const tools = createTools(ctx, { close: closeDialog, announce, photo() { closeDialog(); photo.open(); } });
+  d.add(tools.dispose);
+  function showTools(id = '', detail = '') {
+    if (openDialog('tools') && id) tools.show(id, detail);
+  }
+
   const pause = createPauseMenu({
     worldName: content.site.worldName,
     pageHref: viewUrl(true),
     activities: ctx.activities,
     onResume: closeDialog,
+    onTools: () => showTools(),
     onMute: toggleMute,
     onMusic: setMusic,
     // The View row: the view named (the rig keeps the choice and answers with 'view:change').
@@ -593,6 +601,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
     },
   });
   const modals: Record<DialogName, Modal> = {
+    tools: tools.modal,
     pause: pause.modal,
     map: mapDialog.modal,
     records: records.modal,
@@ -600,7 +609,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
     passport: passportDialog.modal,
   };
 
-  const overlay = h('div', 'overlay', pause.modal.el, mapDialog.modal.el, records.modal.el, chooser.modal.el, passportDialog.modal.el);
+  const overlay = h('div', 'overlay', pause.modal.el, mapDialog.modal.el, records.modal.el, chooser.modal.el, passportDialog.modal.el, tools.modal.el);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) closeDialog();
   });
@@ -669,6 +678,10 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
   /** `opening` also resets what the dialog shows by default (e.g. controls for the device in use). */
   function refreshDialog(name: DialogName, opening = false): void {
     const world = ctx.worlds.current.id;
+    if (name === 'tools') {
+      if (opening) tools.show();
+      return;
+    }
     if (name === 'pause') {
       pause.sync({
         muted,
@@ -805,6 +818,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
 
   /** Escape in a dialog: out of the question it is asking, else to the dialog it was opened from, else to the world. */
   function stepBack(): void {
+    if (flags.dialog === 'tools' && tools.toMenu()) return;
     if (flags.dialog === 'records' && records.cancelAsk()) return;
     if (flags.dialog === 'passport' && passportDialog.cancelAsk()) return;
     if (flags.dialog === 'map' && mapDialog.back()) return;
@@ -1300,7 +1314,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
     card.show(item);
     syncCard();
     // Not during a run: the rover crosses start pads on its way, and the run has the floor.
-    if (flags.started && !activity.active) announce(item.card ? `${item.card.title}. ${item.prompt}.` : `${item.prompt}.`);
+    if (flags.started && !activity.active) announce((item.card ? `${item.card.title}. ${item.prompt}.` : `${item.prompt}.`) + (item.secondary ? ` ${item.secondary.label}.` : ''));
   }
 
   function hideCard(item: Interactable): void {
@@ -1400,6 +1414,13 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
       return;
     }
 
+    if (flags.dialog === 'tools' && code !== 'Escape' && code !== 'Tab' && event.target instanceof HTMLElement &&
+        (event.target.isContentEditable || event.target.matches('input, textarea, select'))) return;
+    if (tap && code === 'KeyT' && !flags.dialog && !photo.on && flags.started && !flags.page) {
+      claim(event);
+      showTools();
+      return;
+    }
     // M is the map and N the sound, wherever the visitor is. Both presses end here: the
     // input system must not act on them as well.
     if (plain && (code === 'KeyM' || code === 'KeyN')) {
@@ -1681,6 +1702,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
       if (!restart) runEndedAt = frame;
     }),
   );
+  d.add(events.on('ui:tool', ({ id, detail }) => showTools(id, detail)));
   d.add(events.on('ui:page', () => openPage()));
   d.add(events.on('ui:chapter', ({ world }) => openPage('visitor', world)));
   d.add(events.on('ui:travel', ({ id }) => travel(id)));

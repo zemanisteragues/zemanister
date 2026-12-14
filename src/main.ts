@@ -12,6 +12,7 @@ import { createTour } from './core/tour';
 import { createInput } from './input/input';
 import { createAudio } from './audio/audio';
 import { createPostFX } from './render/postfx';
+import { createProjectDemos } from './ui/projectDemos';
 import { createUI, showUnsupported } from './ui';
 import { createRover } from './vehicle/rover';
 import { createCompanion } from './world/companion';
@@ -106,6 +107,8 @@ async function boot(): Promise<void> {
   await game.install('outfit', 'Painting the rover', createOutfit);
   // The Grand Tour: one clock over every landing place. After the rover it watches and the audio it sounds through; it draws nothing until a tour is armed.
   await game.install('tour', 'Winding the tour clock', createTour);
+  // Tool registration is cheap. Screens, photo exports and the storm cloud are built on demand.
+  game.add('demos', createProjectDemos(ctx));
   // Review aids: ?gallery=1 lays out every prop from the kit next to the landing pad;
   // ?rocketlab=1 stands a Moon lander on the moon pad (?rocketlab=mars: on Mars's, which is loaded for it).
   if (params.has('gallery')) await game.install('gallery', 'Unpacking the prop kit', createPropGallery, home);

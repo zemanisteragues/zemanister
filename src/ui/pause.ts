@@ -61,6 +61,7 @@ export interface PauseOptions {
   onMap(): void;
   /** Open the world picker. */
   onWorlds(): void;
+  onTools(): void;
   onRecords(): void;
   /** Open the passport: the way to it for a pad, which cannot reach the HUD's toolbar. */
   onPassport(): void;
@@ -304,7 +305,10 @@ export function createPauseMenu(options: PauseOptions): PauseMenu {
     event.preventDefault();
     options.onPage();
   });
-  modal.foot.append(recall, map, records, passport, page);
+  const tools = h('button', { class: 'btn btn-ghost', attrs: { type: 'button', id: 'open-tools', 'aria-keyshortcuts': 'T' } },
+    h('span', { class: 'ico', html: ICONS.world }), 'Tools', h('kbd', { class: 'kbd for-keyboard', text: 'T' }));
+  tools.onclick = options.onTools;
+  modal.foot.append(tools, recall, map, records, passport, page);
 
   return {
     modal,

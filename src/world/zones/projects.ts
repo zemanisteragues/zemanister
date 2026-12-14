@@ -13,10 +13,9 @@
  * gives way when the rover rams its mast: it is cut out of the shared meshes for as long as it
  * lies broken, and costs nothing extra while it stands.
  *
- * THE BAY OF THIS VERY SITE (the project WORKSHOP.project) has no page to open while the
- * content gives it no link: its pad offers the quick trip to the workshop on Ceres, the place
- * that shows how the site is built, and leaves word there (WORKSHOP_CALL) so that the visitor
- * is pointed at it on arrival. A link the owner adds to the project wins, as for every project.
+ * Each of the six original bays offers a local demo. The card keeps its links. This site's bay
+ * keeps the quick trip to the workshop on Ceres first and offers the hop simulator alongside.
+ * WORKSHOP_CALL points the visitor at the workshop on arrival.
  *
  * Review aid: `?bays=9` previews the row with nine projects (the owner's list repeated or cut
  * short), `?bays=stress` gives the first bay a very long title and every tag, `?bays=9-stress`
@@ -29,6 +28,7 @@ import { tour } from '../../core/tour';
 import type { Project } from '../../content';
 import { WORKSHOP, WORKSHOP_CALL } from '../../contract/workshop';
 import type { BreakableHandle, CardData, GameContext, System } from '../../types';
+import { hasProjectDemo } from '../../ui/projectDemos';
 import { carveBreakable } from '../breakage';
 import { glow, holo, mat } from '../materials';
 import {
@@ -422,16 +422,19 @@ export function createProjectsZone(ctx: GameContext): System {
     const slot = layout.slots[i];
     const accent = project.accent || zone.color;
     const primary = project.links[0];
+    const workshop = project.id === WORKSHOP.project && !primary;
+    const demo = hasProjectDemo(project.id) ? () => ctx.events.emit('ui:tool', { id: 'demos', detail: project.id }) : undefined;
     const pad = props.beacon(
       {
         id: `projects-${project.id}`,
         position: new THREE.Vector3(slot.padX, ground, slot.padZ),
         radius: layout.padReach,
-        prompt: primary ? 'Open project' : project.id === WORKSHOP.project ? 'Quick trip: the Workshop on Ceres' : 'Read the full story',
+        prompt: workshop ? 'Quick trip: the Workshop on Ceres' : demo ? 'Try demo' : primary ? 'Open project' : 'Read the full story',
         card: cardFor(project, i),
-        href: primary?.href,
-        // A project with no page of its own still answers: its pad opens the written portfolio (this site's own: the trip to its workshop).
-        onActivate: primary ? undefined : project.id === WORKSHOP.project ? toWorkshop : () => ctx.events.emit('ui:page'),
+        href: demo ? undefined : primary?.href,
+        onActivate: workshop ? toWorkshop : demo ?? (primary ? undefined : () => ctx.events.emit('ui:page')),
+        secondary: workshop && demo ? { label: 'Try demo', activate: demo } :
+          demo && !primary ? { label: 'Read the full story', activate: () => ctx.events.emit('ui:page') } : undefined,
         onFocus: () => {
           focusBay = i;
           focusTarget = 1;

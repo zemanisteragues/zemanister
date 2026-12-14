@@ -1,0 +1,104 @@
+/* The tool selector uses the same labelled dialog, typography and safe areas as the map. */
+#tools {
+  width: min(100%, 944px);
+}
+#tools .modal-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#tools .modal-foot {
+  display: none;
+}
+#tools .modal-body {
+  scrollbar-gutter: stable;
+}
+#tools .modal-body input,
+#tools textarea {
+  user-select: text;
+}
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ui .tool-tile {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px;
+  text-align: left;
+  border: 1px solid var(--line);
+  background: var(--raise);
+  border-radius: 16px;
+}
+.tool-tile:first-child {
+  grid-column: 1/-1;
+  background: linear-gradient(105deg, color-mix(in srgb, var(--accent) 16%, transparent), var(--raise));
+}
+.tool-tile .ico {
+  width: 38px;
+  height: 38px;
+  color: var(--accent-2);
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--raise);
+}
+.tool-tile:nth-child(odd) .ico {
+  color: var(--accent);
+}
+.tool-tile strong {
+  font-size: 17px;
+}
+.tool-tile small {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+.ui .tool-tile:is(:hover, :focus-visible) {
+  border-color: var(--accent-2);
+  background: var(--raise-2);
+}
+.ui .card-secondary {
+  padding: 6px 10px;
+  color: var(--ink);
+  border-radius: 10px;
+  font-size: 13px;
+  background: var(--raise-2);
+  min-height: 38px;
+}
+.ui .card-secondary:hover {
+  color: var(--accent-2);
+}
+@media (max-width: 650px) {
+  .tool-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .ui .tool-tile {
+    padding: 12px;
+    gap: 10px;
+  }
+  #tools .modal-head {
+    gap: 5px;
+  }
+  #tools .modal-title {
+    font-size: 19px;
+    line-height: 1.15;
+  }
+  #tools .modal-kicker {
+    font-size: 9px;
+  }
+  #tools .modal-action {
+    gap: 4px;
+  }
+  #tools .modal-action .btn {
+    padding: 8px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  #tools .modal-body {
+    padding: 14px;
+  }
+}

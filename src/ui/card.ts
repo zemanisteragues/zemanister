@@ -51,7 +51,9 @@ export function createCard(onActivate: () => void): CardView {
     releasePointerFocus(go);
   });
   const links = h('nav', { class: 'card-links', attrs: { 'aria-label': 'Links' } });
-  const foot = h('div', 'card-foot', go, links);
+  const extra = h('button', { class: 'card-secondary', attrs: { type: 'button', hidden: true } });
+  extra.onclick = () => current?.secondary?.activate();
+  const foot = h('div', 'card-foot', go, extra, links);
 
   const el = h('aside', { class: 'card glass', attrs: { 'aria-label': 'Nearby' } }, body, foot);
   let current: Interactable | null = null;
@@ -97,6 +99,8 @@ export function createCard(onActivate: () => void): CardView {
     const accent = current.card?.accent;
     if (accent && HEX.test(accent)) el.style.setProperty('--card-accent', accent);
     else el.style.removeProperty('--card-accent');
+    extra.hidden = !current.secondary || compact;
+    extra.textContent = current.secondary?.label ?? '';
     promptText.textContent = current.prompt || 'Use';
     text.scrollTop = 0;
     // Long text scrolls inside its own box; only then does it take the wheel and the finger.
