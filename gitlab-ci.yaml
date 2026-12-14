@@ -1,0 +1,48 @@
+# Validate the game data before building the static site. Both jobs use the lockfile.
+stages:
+  - validate
+  - build
+
+default:
+  image: node:22-bookworm-slim
+  interruptible: true
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - .npm/_cacache/
+  before_script:
+    - npm ci --cache .npm --prefer-offline --no-audit --no-fund
+
+validate:
+  stage: validate
+  script:
+    # The TypeScript project covers src/ only.
+    - |
+      for file in scripts/*.mjs; do
+        node --check "$file" || exit 1
+      done
+    # Run the game's boot checks without a browser and fail on any world data warning.
+    - |
+      node --input-type=module <<'NODE'
+      import { runnerImport } from 'vite';
+      const { module: worlds } = await runnerImport('./src/worlds/check.ts', { configFile: false });
+      const issues = worlds.checkWorlds();
+      if (issues.length) {
+        console.error(issues.join('\n'));
+        process.exitCode = 1;
+      }
+      NODE
+
+build:
+  stage: build
+  script:
+    # npm run build type-checks the game before running Vite.
+    - npm run build
+    - test -s dist/index.html
+  artifacts:
+    name: "zemanister-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - dist/
+    expire_in: 7 days
