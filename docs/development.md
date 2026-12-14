@@ -105,11 +105,11 @@ All commands are the `scripts` of `package.json`.
 | `npm run build` | `tsc --noEmit && vite build` | Type-checks, then builds the site into `dist/`. A type error stops the build |
 | `npm run preview` | `vite preview` | Serves the built `dist/` to check the production build |
 | `npm run typecheck` | `tsc --noEmit` | Type-checks `src/` only (`include` in `tsconfig.json`). Nothing is emitted |
+| `npm test` | Node's built-in test runner | Checks gameplay, world data and exhibits without starting a browser or server |
 | `npm run shot` | `node scripts/shot.mjs` | The screenshot and scripted-drive harness (section 4). Pass its options after `--` |
 
-There is no unit-test runner and no linter in `package.json`. What stands in for them is the
-type checker (the compiler options are `strict`), the checks the game runs on itself
-(section 5) and the scripts in `scripts/` (section 4).
+GitLab runs `npm test` during validation. The production build runs the strict TypeScript
+checker. The game also runs checks of its own (section 5).
 
 ### What `vite.config.ts` does
 
@@ -595,6 +595,14 @@ with `rocket=<count>` (section 2) for that.
 
 ## 4. The scripts in `scripts/`
 
+Run `npm test` for fast feedback first. The files in `tests/` use `node:test` and Vite's
+`runnerImport` to load the game's TypeScript directly. They exercise activity results,
+ghost recording and replay, Grand Tour routes and saves, focus and activation, vehicle
+tuning, world boundaries, streamed cells and the boot validator. The exhibit tests build
+the real Three.js meshes and query Rapier colliders on flat test ground. Use
+`node --test tests/exhibits.test.mjs` to run that file alone. For placement on the actual
+terrain, use `scripts/exhibits.mjs` with a test server.
+
 Twenty-eight Node scripts drive the game from outside. Three of them are general tools,
 `scripts/shot.mjs` (screenshots and scripted drives), `scripts/perf.mjs` (the performance lap)
 and `scripts/seam.mjs` (the carry round a world's edge). The other twenty-five check one or
@@ -847,10 +855,10 @@ They share one shape, which the header of each states in full:
 | `scripts/checklist.mjs` | The reader's checklist on the college link, and that an ordinary visitor sees nothing of it | `systems['ceres:checklist'].debug`, `systems['ceres:checklist-board'].debug` | `--only`: `plain`, `first`, `read`, `pointer`, `whole`, `away`, `calm`, `page`, `budget`, `layouts`, `words` | sets `for=college`, `checklist=drafts`, `motion=reduced`, `view=page` where a group needs them |
 | `scripts/mark.mjs` | The planting: the offer, what is kept and how it grows, when a planted thing gives way, digging up, what it costs | `systems.mark.debug` | `--only`: `offer`, `law`, `firm`, `tender`, `many`, `no`, `dig`, `worlds`, `budget`, `wild`, `carry`, `back`, `store`, `moved`, `calm`, `ui`, `off`, `view`, `ship`, `places`, `spurt`, `others` | sets `companion`; the Moon's bound on draw calls is the tier's |
 | `scripts/exhibits.mjs` | Chapter exhibits, physical contact, HUD and spoken text, sound, page focus and removal | `systems['<world>:exhibit'].debug`, `drive`, `step`, `unload` | `--only mars,earth` selects worlds | `--reduced` requests reduced motion and `--out` saves each HUD view |
-| `scripts/demos.mjs` | Six Hangar Row demos, project links and menu access | `teleport`, project pads, tool controls | All bays | `--mobile`, `--reduced`, `--out` for screenshots |
-| `scripts/travel.mjs` | Mercury's photo missions, saved photos, postcards and travel journal | `systems.album.debug`, photo mode | All | `--out` for pictures and downloads |
-| `scripts/garage.mjs` | Rover customisation, suspension and saved setup | `systems.garage.debug`, fitted meshes and springs | Garage | `--quality`, `--reduced`, `--out` |
-| `scripts/tools.mjs` | Sound studio, portfolio tour, passing weather, signal hunt and developer room | The `studio`, `route`, `weather`, `hunt` and `moon:lab` systems | Rover tools | See script header |
+| `scripts/demos.mjs` | Six Hangar Row demos, puzzle completion, project links and menu access | `teleport`, project pads, tool controls | All bays | `--mobile`, `--reduced`, `--out` for screenshots |
+| `scripts/travel.mjs` | Mercury's photo missions, framing, failed saves and retries, postcards and travel journal | `systems.album.debug`, photo mode | All | `--out` for pictures and downloads |
+| `scripts/garage.mjs` | Rover customisation, suspension across worlds and saved setup | `systems.garage.debug`, fitted meshes and springs | Garage | `--quality`, `--reduced`, `--out` |
+| `scripts/tools.mjs` | Sound studio, portfolio tour, weather, signal hunt, developer room and damaged save recovery | The `studio`, `route`, `weather`, `hunt` and `moon:lab` systems | `--only route,studio,weather,hunt,saves` | `--recruiter`, `--full`, `--quality`, `--reduced`, `--out` |
 | `scripts/workshop.mjs` | The workshop on Ceres: the yard and its pads, the warm-up, the six levers, the breaker, the seed dial, what it costs | `systems['ceres:workshop'].debug` | `--only`: `built`, `budget`, `warm`, `wire`, `leave`, `shapes`, `meters`, `bend`, `cells`, `glow`, `low`, `seed`, `away`, `tier`, `calm`, `mobile`, `unload`, `ships`, `college`, `moon`, `hop`, `serial` | `--quality` also takes `all`; `--base <file>` (earlier measurements, printed beside, not judged) |
 
 The diagram groups the scripts by subject and shows which feature checks hand a lap or a

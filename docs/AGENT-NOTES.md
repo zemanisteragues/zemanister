@@ -129,6 +129,7 @@ them as requirements.
 
 ```sh
 npx tsc --noEmit                                   # always, after every change
+npm test                                           # gameplay, world data and exhibit checks without a browser
 OUTPOST_PORT=5191 npm run dev:test                 # your own server: fixed port, no hot reload
 node scripts/shot.mjs --url "http://localhost:5191/?autostart=1&mute=1&q=high" --out shot.png
 node scripts/perf.mjs --url "http://localhost:5191/" --worlds moon,blackhole --quality high

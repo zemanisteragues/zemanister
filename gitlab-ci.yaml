@@ -1,4 +1,4 @@
-# Validate the game data before building the static site. Both jobs use the lockfile.
+# Run gameplay tests and validate the worlds before building the static site.
 stages:
   - validate
   - build
@@ -23,17 +23,8 @@ validate:
       for file in scripts/*.mjs; do
         node --check "$file" || exit 1
       done
-    # Run the game's boot checks without a browser and fail on any world data warning.
-    - |
-      node --input-type=module <<'NODE'
-      import { runnerImport } from 'vite';
-      const { module: worlds } = await runnerImport('./src/worlds/check.ts', { configFile: false });
-      const issues = worlds.checkWorlds();
-      if (issues.length) {
-        console.error(issues.join('\n'));
-        process.exitCode = 1;
-      }
-      NODE
+    # Includes the same boot-time world validation as a local run.
+    - npm test
 
 build:
   stage: build
