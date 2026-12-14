@@ -1,18 +1,53 @@
 /**
  * The page view: everything in the content file as an ordinary, semantic, scrollable page.
  * It is the accessible alternative to driving and the fallback when WebGL is unavailable,
- * so it depends on nothing but the content and the list of places.
+ * so it depends on nothing but the content and the worlds' data.
+ *
+ * It is headed by the Now block (what has all of the owner's time: the black hole, read
+ * without driving), and after the work itself it goes through the worlds outward from the sun:
+ * each world's chapter about the owner beside what its places hold. A chapter they have not
+ * written yet is printed as what it is, a marked placeholder, and nothing is filled in for them.
+ *
+ * On the college link it leads with the application (college.ts), and what is read here counts
+ * on the reader's checklist too (checklist.ts: a list under the welcome's words, a "Mark as
+ * seen" button on every counted card, one reading head). That piece finds its cards by what
+ * this page already names; nothing here is tagged for it, and it is told only when the page
+ * comes up and goes away.
  */
-import { WORLD_LIST, zoneById, type ZoneDef } from '../config';
+import {
+  HOME_WORLD,
+  PLACEHOLDER_LABEL,
+  WORLDS,
+  WORLD_LIST,
+  chapterCards,
+  chapterOf,
+  nowCards,
+  zoneById,
+  type WorldDef,
+  type ZoneDef,
+} from '../config';
 import type { ContactIcon, PortfolioContent, Project } from '../content';
+import { passport } from '../core/passport';
+import type { CardData, WorldId } from '../types';
+import { createPageChecklist } from './checklist';
+import { applicationBlock } from './college';
 import { h } from './dom';
 import { ICONS } from './icons';
-import { sentenceList, worldInSentence, zoneBlurb } from './zone-info';
+import { planetSvg } from './planet';
+import { sameLine, worldInSentence, worldTagline, zoneBlurb } from './zone-info';
+
+/** The world whose chapter is the Now page (see "chapters" in contract/words.ts). */
+const NOW_WORLD: WorldId = 'blackhole';
 
 export interface PageView {
   readonly el: HTMLElement;
-  /** `fromWorld`: the visitor came here out of the running 3D world, so the way out is a way back. */
-  open(fromWorld?: boolean): void;
+  /**
+   * `fromWorld`: the visitor came here out of the running 3D world, so the way out is a way back.
+   * `chapter`: open at that world's chapter (the black hole's is the Now block) instead of at the top.
+   */
+  open(fromWorld?: boolean, chapter?: WorldId): void;
+  /** Bring a world's chapter to the top of the open page and put the focus on its heading. False if the page has none for it. */
+  showChapter(world: WorldId): boolean;
   close(): void;
 }
 
@@ -24,6 +59,8 @@ export interface PageOptions {
   /** When given, the page offers a way (back) into the 3D world. */
   onEnterWorld?: () => void;
   reducedMotion?: boolean;
+  /** The college link: the page leads with the application, before everything else (college.ts). */
+  college?: boolean;
 }
 
 const HEX = /^#[0-9a-f]{3,8}$/i;
@@ -95,22 +132,103 @@ function projectCard(project: Project): HTMLElement {
   return card;
 }
 
+/** The mark of a chapter or a Now page the owner has not written yet. */
+function placeholderTag(): HTMLElement {
+  return h('span', { class: 'tag-placeholder', text: PLACEHOLDER_LABEL });
+}
+
+/**
+ * A card's small line. A placeholder's begins with PLACEHOLDER_LABEL (the shared helpers put
+ * it there, as in the world): that word is printed as the tag and the rest as the line.
+ */
+function kickerLine(kicker: string | undefined, className: string): HTMLElement | false {
+  if (!kicker) return false;
+  const lead = `${PLACEHOLDER_LABEL} · `;
+  if (!kicker.startsWith(lead)) return h('p', { class: className, text: kicker });
+  return h('p', className, placeholderTag(), h('span', { text: kicker.slice(lead.length) }));
+}
+
+/** One card of a chapter or of the Now page, as the world shows it on a board. */
+function storyCard(card: CardData, heading: 'h3' | 'h4', className: string): HTMLElement {
+  const links = h('p', 'pg-links');
+  for (const item of card.links ?? []) {
+    links.append(
+      h(
+        'a',
+        { class: 'pg-link', attrs: externalAttrs(item.href) },
+        h('span', { text: item.label }),
+        h('span', { class: 'ico', html: ICONS.external }),
+        newTabNote(item.href),
+      ),
+    );
+  }
+  return h(
+    'li',
+    className,
+    kickerLine(card.kicker, 'pg-story-kicker'),
+    h(heading, { class: 'pg-story-title', text: card.title }),
+    card.body ? h('p', { class: 'pg-summary', text: card.body }) : false,
+    links.childElementCount > 0 && links,
+  );
+}
+
+/** What has all of the owner's time, at the head of the page. */
+function nowBlock(content: PortfolioContent): HTMLElement {
+  const now = content.now;
+  const cards = h('ul', 'pg-now-cards');
+  for (const card of nowCards(content)) cards.append(storyCard(card, 'h3', 'pg-now-card'));
+  const block = h(
+    'section',
+    { class: 'pg-now', attrs: { id: 'pg-now', 'aria-labelledby': 'pg-now-title' } },
+    h(
+      'p',
+      'pg-now-kicker',
+      h('span', { class: 'pg-now-glyph', html: planetSvg(WORLDS[NOW_WORLD].words.glyph), attrs: { 'aria-hidden': true } }),
+      h('span', { text: 'Now' }),
+      now.placeholder && placeholderTag(),
+    ),
+    h('h2', { class: 'pg-now-h', text: now.headline, attrs: { id: 'pg-now-title', tabindex: -1 } }),
+    now.summary ? h('p', { class: 'pg-now-summary', text: now.summary }) : false,
+    // Dated only once the owner has dated it.
+    now.updated ? h('p', { class: 'pg-now-asof', text: `As of ${now.updated}` }) : false,
+    now.cards.length > 0 && cards,
+  );
+  if (now.placeholder) block.classList.add('is-placeholder');
+  return block;
+}
+
 export function createPageView(content: PortfolioContent, options: PageOptions = {}): PageView {
   const { owner } = content;
   const sections: { id: string; title: string; node: HTMLElement }[] = [];
+  /** Where each world's chapter is: what goes to the top of the view, and the heading that takes the focus. */
+  const chapters = new Map<WorldId, { top: HTMLElement; head: HTMLElement }>();
 
-  /* About */
+  /* About, with the Now block beside it at the head of the page. */
+  const bio = h('div', 'pg-bio');
+  for (const paragraph of owner.bio) bio.append(h('p', { text: paragraph }));
   const hero = h(
     'section',
     { class: 'pg-hero', attrs: { 'aria-labelledby': 'pg-name' } },
-    h('p', { class: 'pg-kicker', text: [owner.role, owner.location].filter(Boolean).join(' / ') }),
-    h('h1', { class: 'pg-h1', text: owner.name, attrs: { id: 'pg-name', tabindex: -1 } }),
-    h('p', { class: 'pg-tagline', text: owner.tagline }),
-    owner.status && h('p', 'pg-status', h('i', { attrs: { 'aria-hidden': true } }), h('span', { text: owner.status })),
+    h(
+      'div',
+      'pg-hero-id',
+      h('p', { class: 'pg-kicker', text: [owner.role, owner.location].filter(Boolean).join(' / ') }),
+      h('h1', { class: 'pg-h1', text: owner.name, attrs: { id: 'pg-name', tabindex: -1 } }),
+      h('p', { class: 'pg-tagline', text: owner.tagline }),
+      // The status line says what the Now block's headline says, unless the owner made them differ.
+      owner.status &&
+        owner.status !== content.now.headline &&
+        h('p', 'pg-status', h('i', { attrs: { 'aria-hidden': true } }), h('span', { text: owner.status })),
+    ),
+    nowBlock(content),
+    bio,
   );
-  const bio = h('div', 'pg-bio');
-  for (const paragraph of owner.bio) bio.append(h('p', { text: paragraph }));
-  hero.append(bio);
+  {
+    // The black hole's chapter is the Now block: its headline is that chapter's heading.
+    const block = hero.querySelector<HTMLElement>('#pg-now');
+    const head = hero.querySelector<HTMLElement>('#pg-now-title');
+    if (block && head) chapters.set(NOW_WORLD, { top: block, head });
+  }
 
   /* Projects */
   if (content.projects.length > 0) {
@@ -157,50 +275,108 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
     sections.push({ id: 'experience', title: 'Experience', node: list });
   }
 
-  /* Off duty: the places to play at, so the page tells the same story as the world. */
-  const placeList = (zones: readonly ZoneDef[], heading: 'h3' | 'h4'): HTMLElement => {
+  /* The worlds, outward from the sun: each one's chapter beside what its places hold. */
+  const placeList = (zones: readonly ZoneDef[]): HTMLElement => {
     const list = h('ul', 'pg-places');
     for (const zone of zones) {
       const item = h(
         'li',
         'pg-place',
         h('p', { class: 'pg-place-kind', text: zone.subtitle }),
-        h(heading, { class: 'pg-h3', text: zone.name }),
-        h('p', { class: 'pg-summary', text: zoneBlurb(zone.id, content) }),
+        h('h4', { class: 'pg-place-name', text: zone.name }),
+        h('p', { class: 'pg-summary', text: zoneBlurb(zone, content) }),
       );
       item.style.setProperty('--accent-here', zone.color);
       list.append(item);
     }
     return list;
   };
-  // Every visit starts on the first world; the others are a rocket flight away.
-  const [homeWorld, ...farWorlds] = WORLD_LIST;
-  const playgrounds = homeWorld.zones.filter((zone) => zone.kind === 'activity');
-  if (playgrounds.length > 0) {
-    const offduty = h(
+
+  const worldBlock = (world: WorldDef): HTMLElement => {
+    const chapter = chapterOf(content, world.id);
+    const tagline = worldTagline(world, content);
+    const cards = h('ul', 'pg-chapter-cards');
+    chapterCards(content, world.id).forEach((card, index) => {
+      // The chapter's opening may be the world's own line, printed just above it: once is enough.
+      const said = index === 0 && card.body !== undefined && sameLine(card.body, tagline);
+      cards.append(storyCard(said ? { ...card, body: undefined } : card, 'h4', 'pg-chapter-card'));
+    });
+    const story = h(
       'div',
-      'pg-offduty',
+      { class: 'pg-chapter', attrs: { role: 'group', 'aria-label': `Chapter: ${chapter.title}` } },
+      cards,
+    );
+    if (chapter.placeholder) story.classList.add('is-placeholder');
+    if (world.id === NOW_WORLD) {
+      // This chapter is the Now page, which heads this page: point there, do not print it twice.
+      const up = h('a', { class: 'pg-link', attrs: { href: '#pg-now' } }, h('span', { text: 'Read it at the top of this page' }));
+      up.addEventListener('click', (event) => {
+        const target = document.getElementById('pg-now-title');
+        if (target) jump(event, target);
+      });
+      story.append(h('p', 'pg-links', up));
+    }
+    const life = world.life;
+    const name = h(
+      'h3',
+      { class: 'pg-h3', attrs: { id: `pg-world-${world.id}`, tabindex: -1 } },
+      h('span', { text: world.name }),
+      world.words.badge ? h('span', { class: 'pg-world-badge', text: world.words.badge }) : false,
+    );
+    const block = h(
+      'article',
+      { class: 'pg-world', attrs: { 'aria-labelledby': `pg-world-${world.id}` } },
+      h(
+        'header',
+        'pg-world-head',
+        h('span', { class: 'pg-world-glyph', html: planetSvg(world.words.glyph), attrs: { 'aria-hidden': true } }),
+        h('div', 'pg-world-titles', name, h('p', { class: 'pg-world-tagline', text: tagline })),
+      ),
+      h(
+        'div',
+        'pg-world-body',
+        story,
+        h(
+          'div',
+          'pg-world-places',
+          placeList(world.zones),
+          h(
+            'p',
+            'pg-world-life',
+            h('span', { class: 'pg-world-life-k', text: 'Lives here' }),
+            h('span', { text: life.people.name }),
+            life.plants.length > 0 && h('span', { class: 'pg-world-life-k', text: 'Grows here' }),
+            // Commas only: a species' own name may hold an "and" ("Oaks and pines").
+            life.plants.length > 0 && h('span', { text: life.plants.map((plant) => plant.name).join(', ') }),
+          ),
+        ),
+      ),
+    );
+    block.style.setProperty('--accent-here', world.words.accent);
+    // A world's chapter is read in its block, under the world's name. (The black hole's is the Now block.)
+    if (world.id !== NOW_WORLD) chapters.set(world.id, { top: block, head: name });
+    return block;
+  };
+
+  /** How many worlds' landing places the visitor has stood at (core/passport.ts): written each time the page opens. */
+  const passportLine = h('p', 'pg-passport');
+  {
+    const home = WORLDS[HOME_WORLD];
+    const port = zoneById(home.port);
+    const further = WORLD_LIST.length - 1;
+    const list = h('ol', 'pg-worlds');
+    for (const world of WORLD_LIST) list.append(h('li', null, worldBlock(world)));
+    const worlds = h(
+      'div',
+      'pg-worlds-wrap',
       h('p', {
         class: 'pg-lede',
-        text: `${content.site.worldName} is not all work. Around its edge are places to play, each with a short challenge and a best result to beat in the 3D world.`,
+        text: `${content.site.worldName} is not all work. It stands on ${worldInSentence(home)}, and at the ${port.name} a lander waits to be stacked, section by section; it meets the ship that flies to ${further} more worlds. Each world has a landing place, something to play at with a best result to beat in the 3D world, and one chapter of the story. Here they are in order, outward from the sun.`,
       }),
-      placeList(playgrounds, 'h3'),
+      passportLine,
+      list,
     );
-    // Further out: where the rocket is built, and the places it flies to.
-    const port = zoneById(homeWorld.port);
-    const beyond = farWorlds.flatMap((world) => world.zones);
-    if (beyond.length > 0) {
-      const names = sentenceList(farWorlds.map(worldInSentence));
-      offduty.append(
-        h('h3', { class: 'pg-h3 pg-further', text: 'Further out' }),
-        h('p', {
-          class: 'pg-lede',
-          text: `And ${worldInSentence(homeWorld)} is not the end of the road. At the ${port.name} a rocket waits to be stacked, section by section; it flies to ${names}, where there is more ground to cover.`,
-        }),
-        placeList([port, ...beyond], 'h4'),
-      );
-    }
-    sections.push({ id: 'offduty', title: 'Off duty', node: offduty });
+    sections.push({ id: 'worlds', title: 'Worlds', node: worlds });
   }
 
   /* Contact */
@@ -240,6 +416,19 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
     target.focus({ preventScroll: true });
   }
 
+  /**
+   * A world's chapter at the top of the view, under the bar that stays there, with the focus
+   * on its heading. `glide`: the page was already being read, so it scrolls there (where
+   * motion is welcome); a page that is only now coming up is simply shown at that place.
+   */
+  function showChapter(world: WorldId, glide: boolean): boolean {
+    const place = chapters.get(world);
+    if (!place) return false;
+    place.top.scrollIntoView({ behavior: glide && smooth ? 'smooth' : 'instant', block: 'start' });
+    place.head.focus({ preventScroll: true });
+    return true;
+  }
+
   const enterLabels: HTMLElement[] = [];
   const enterButton = (className: string): HTMLButtonElement | false => {
     if (!options.onEnterWorld) return false;
@@ -267,8 +456,18 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
       ),
     );
   }
+  const apply = options.college ? applicationBlock(content, storyCard) : null;
+  if (apply) main.append(apply);
   main.append(hero);
 
+  {
+    const anchor = h('a', { text: 'Now', attrs: { href: '#pg-now' } });
+    anchor.addEventListener('click', (event) => {
+      const target = hero.querySelector<HTMLElement>('#pg-now-title');
+      if (target) jump(event, target);
+    });
+    nav.append(anchor);
+  }
   sections.forEach((section, i) => {
     const head = sectionHead(i + 1, `pg-${section.id}`, section.title);
     main.append(
@@ -283,6 +482,9 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
     anchor.addEventListener('click', (event) => jump(event, head));
     nav.append(anchor);
   });
+
+  // The college link: what is read on this page counts on the reader's checklist too (checklist.ts).
+  const reading = apply ? createPageChecklist(content, { main, apply, scroller, jump }) : null;
 
   const skip = h('a', { class: 'pg-skip', text: 'Skip to content', attrs: { href: '#page-main' } });
   skip.addEventListener('click', (event) => jump(event, main));
@@ -320,7 +522,7 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
           h('strong', { text: content.site.worldName }),
           h('span', {
             text: options.onEnterWorld
-              ? ' is also a small moon you can drive around: the same content, laid out as places. To try an activity there, drive onto its start pad and press Enter (or tap Use).'
+              ? ' is also a small solar system you can drive around: the same content, laid out as places. To try an activity there, drive onto its start pad and press Enter (or tap Use).'
               : ` is ${owner.name}'s portfolio. ${content.site.description}`,
           }),
         ),
@@ -331,14 +533,22 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
 
   return {
     el: scroller,
-    open(fromWorld = false) {
+    open(fromWorld = false, chapter) {
       for (const label of enterLabels) label.textContent = fromWorld ? BACK_TO_WORLD : ENTER_WORLD;
       scroller.classList.add('is-on');
+      reading?.open();
+      // Nothing to count where the world was never driven (this page is also the fallback without it).
+      passportLine.hidden = passport.count === 0;
+      passportLine.textContent = `Passport: ${passport.count} of ${passport.total} worlds stamped in this browser.`;
+      // Asked for a chapter: the page comes up at it, as a link to a heading would.
+      if (chapter && showChapter(chapter, false)) return;
       scroller.scrollTop = 0;
       // Start at the top like any freshly loaded page: the first Tab reaches the skip link.
       scroller.focus({ preventScroll: true });
     },
+    showChapter: (world) => showChapter(world, true),
     close() {
+      reading?.close();
       scroller.classList.remove('is-on');
     },
   };

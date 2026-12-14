@@ -1,7 +1,9 @@
 /**
  * The activity HUD: countdown numerals, the run panel (clock or score, status, splits) and
  * the result. It follows the `activity:*` events and reads `activities.current`; nothing here
- * knows what a particular activity is.
+ * knows what a particular activity is. A scored run whose definition says how long it lasts
+ * (`ActivityDef.limit`) shows the time left, small, beside its score; every other run is as
+ * it was.
  *
  * One panel serves every state (countdown, running, result, ended) so it changes in place
  * instead of one box leaving while another arrives. It takes no pointer input and no focus:
@@ -35,10 +37,13 @@ export interface ActivityHudOptions {
   announce(text: string): void;
   /** `active` or `visible` changed. */
   onChange(): void;
+  /** What the panel shows for a run ended by going aboard a ship or by the rover lifting off (the reason itself, 'Boarded the rocket', is what eleven activities compare and stays). */
+  boarded?(): string;
 }
 
 type State = 'idle' | 'countdown' | 'running' | 'result' | 'ended';
-type Line = 'status' | 'split' | 'verdict' | 'last';
+/** 'both': the status has the line back, with the split's gap to the best run kept beside it. */
+type Line = 'status' | 'split' | 'both' | 'verdict' | 'last';
 
 const RESULT_MS = 7000;
 const ENDED_MS = 2800;
@@ -62,6 +67,18 @@ const COUNT_CLEAR_EM = 0.1;
 const COUNT_ROOM_EM = 1.1;
 
 const POP_EASING = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+
+/** The numbers in a status, a clock time or a decimal as one. */
+const NUMBERS = /\d+(?:[.,:]\d+)*/g;
+
+/**
+ * A status without its numbers: what it says, apart from what it counts. "Checkpoint 4 / 9"
+ * and "Checkpoint 5 / 9" are one wording; "Fin 2 of 8 · clear: go" and "Fin 2 of 8 · GUST"
+ * are two.
+ */
+function wording(text: string): string {
+  return text.replace(NUMBERS, '0');
+}
 
 const TWO_DIGITS: string[] = Array.from({ length: 100 }, (_, i) => String(i).padStart(2, '0'));
 const MAX_MINUTES = 99;
@@ -138,7 +155,11 @@ export function createActivityHud(options: ActivityHudOptions): ActivityHud {
   const figureNode = document.createTextNode('0');
   const figure = h('span', 'run-figure', figureNode);
   const unit = h('span', 'run-unit');
-  const main = h('p', 'run-main', clock, figure, unit);
+  // The time left of a scored run that its place ends on the clock (ActivityDef.limit): whole seconds, beside the figure.
+  const leftMinutes = document.createTextNode('0');
+  const leftSeconds = document.createTextNode('00');
+  const left = h('span', { class: 'run-left', attrs: { role: 'timer', 'aria-label': 'Time left' } }, leftMinutes, ':', leftSeconds);
+  const main = h('p', 'run-main', clock, figure, unit, left);
 
   const status = h('span', 'run-status');
   const splitLabel = h('span', 'split-label');
@@ -172,9 +193,18 @@ export function createActivityHud(options: ActivityHudOptions): ActivityHud {
   let stackWatch: ResizeObserver | null = null;
   let shownCentis = -1;
   let shownScore = Number.NaN;
+  let shownLeft = -1;
   let shownUnit = '';
   let shownStatus: string | null = null;
   let statusSaidAt = -Infinity;
+  /** What the line is showing. */
+  let lineNow: Line = 'status';
+  /**
+   * The status a split is holding the line over, and its wording. Null until the first frame
+   * after the split: the status its place set in the same step came with it and is no news.
+   */
+  let underText: string | null = null;
+  let underWording = '';
   /** The line has grown to two rows for a long status, and stays so until this run (or chain of runs) is over. */
   let tall = false;
   // The run that ended in this turn of the event loop. A start of the same activity before
@@ -203,6 +233,7 @@ export function createActivityHud(options: ActivityHudOptions): ActivityHud {
   }
 
   function setLine(next: Line): void {
+    lineNow = next;
     el.dataset.line = next;
   }
 
@@ -245,16 +276,53 @@ export function createActivityHud(options: ActivityHudOptions): ActivityHud {
     showFigure(def, score);
   }
 
+  /** The time left, in whole seconds rounded up: written only when the second changes. */
+  function showLeft(seconds: number): void {
+    const whole = Math.min(Math.max(0, Math.ceil(seconds - 1e-6)), MAX_MINUTES * 60 + 59);
+    if (whole === shownLeft) return;
+    shownLeft = whole;
+    leftMinutes.data = MINUTES[Math.floor(whole / 60)];
+    leftSeconds.data = TWO_DIGITS[whole % 60];
+    el.classList.toggle('is-ending', whole <= 10);
+  }
+
+  /**
+   * The line grows to two rows the first time the status needs them and then stays that
+   * tall: one step in a run, not a jump on every change.
+   */
+  function fitStatus(): void {
+    if (tall || status.offsetHeight <= STATUS_LINE_PX * 1.5) return;
+    tall = true;
+    el.classList.add('is-tall');
+  }
+
   function showStatus(text: string): void {
     if (text === shownStatus) return;
     shownStatus = text;
     status.textContent = text;
-    // The line grows to two rows the first time a status needs them and then stays that
-    // tall: one step in a run, not a jump on every change.
-    if (!tall && text.length >= MAYBE_TWO_LINES && status.offsetHeight > STATUS_LINE_PX * 1.5) {
-      tall = true;
-      el.classList.add('is-tall');
+    if (text.length >= MAYBE_TWO_LINES) fitStatus();
+  }
+
+  /**
+   * A split has the line for its moment, whatever a counter does under it. A status that says
+   * something new meanwhile (a gust warning, "off the course") is not kept waiting: it takes
+   * the line back at once, and the split keeps its gap to the best run beside it.
+   */
+  function watchSplit(text: string): void {
+    if (text === underText) return;
+    const now = wording(text);
+    const news = underText !== null && now !== underWording;
+    underText = text;
+    underWording = now;
+    if (!news) return;
+    if (!splitDelta.textContent) {
+      // Nothing to compare with yet: the split has nothing that must stay.
+      setLine('status');
+      return;
     }
+    setLine('both');
+    // Beside the split the status has less room than it was measured in.
+    fitStatus();
   }
 
   /**
@@ -270,6 +338,15 @@ export function createActivityHud(options: ActivityHudOptions): ActivityHud {
     el.style.setProperty('--zone', color);
     count.style.setProperty('--zone', color);
     el.dataset.show = next.kind === 'time' ? 'clock' : 'figure';
+    const limit = next.kind === 'score' ? next.limit : undefined;
+    if (limit !== undefined && limit > 0) {
+      el.dataset.left = 'on';
+      shownLeft = -1;
+      showLeft(limit);
+    } else {
+      delete el.dataset.left;
+      el.classList.remove('is-ending');
+    }
     if (!chained) {
       tall = false;
       el.classList.remove('is-tall', 'is-best');
@@ -427,6 +504,7 @@ export function createActivityHud(options: ActivityHudOptions): ActivityHud {
       splitDelta.textContent = delta === null ? '' : deltaText(delta);
       splitDelta.dataset.sign = delta === null || delta === 0 ? 'none' : delta > 0 ? 'slower' : 'faster';
       holdLine('split', SPLIT_MS);
+      underText = null;
       const versus =
         delta === null || delta === 0 ? '' : `, ${Math.abs(delta).toFixed(2)} seconds ${delta > 0 ? 'slower' : 'faster'}`;
       announce(`${label}: ${clockText(time)}${versus}.`);
@@ -444,6 +522,9 @@ export function createActivityHud(options: ActivityHudOptions): ActivityHud {
       const value = formatResult(finished, result.value);
       // The result reuses the big figure: a time is shown the way the records list shows it.
       el.dataset.show = 'figure';
+      // The result has the figure to itself.
+      delete el.dataset.left;
+      el.classList.remove('is-ending');
       shownScore = Number.NaN;
       showFigure(finished, result.value);
       // Under a minute a time is a bare number of seconds: say so.
@@ -490,7 +571,8 @@ export function createActivityHud(options: ActivityHudOptions): ActivityHud {
       if (!def || (state !== 'countdown' && state !== 'running')) return;
       window.clearTimeout(lineTimer);
       pop?.cancel();
-      const text = reason ? `Run ended: ${reason}` : 'Run ended';
+      const said = reason === 'Boarded the rocket' && options.boarded ? options.boarded() : reason;
+      const text = said ? `Run ended: ${said}` : 'Run ended';
       shownStatus = null;
       showStatus(text);
       setLine('status');
@@ -542,8 +624,13 @@ export function createActivityHud(options: ActivityHudOptions): ActivityHud {
         }
       }
       if (state !== 'running') return;
+      if (lineNow === 'split') watchSplit(text);
       if (run.def.kind === 'time') showClock(run.time);
-      else showScore(run.score);
+      else {
+        showScore(run.score);
+        const limit = run.def.limit;
+        if (limit !== undefined && limit > 0) showLeft(limit - run.time);
+      }
     },
     dispose() {
       d.dispose();

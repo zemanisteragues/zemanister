@@ -96,6 +96,17 @@ export class NoteQueue {
     this.sent.fill(0);
   }
 
+  /**
+   * Forget every note that is still waiting. For when nobody is left to hear the rest of a
+   * figure (the rover has gone to another world, where this clock does not run): the notes
+   * would otherwise sound, out of nowhere, on the first frame after the visitor's return.
+   */
+  clear(): void {
+    this.due.fill(-1);
+    this.sent.fill(0);
+    this.waiting = 0;
+  }
+
   /** The game runs again: the clock picks up where the frames left it. */
   resumed(): void {
     this.skew = wall() - this.frames;

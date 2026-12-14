@@ -4,8 +4,11 @@
  *
  * Everything here is poured into three merged geometries (lit structures, lit ground markings,
  * self-lit lamps) plus two lists the animated parts are instanced from: the signal lights and
- * the dishes. Collision shapes are collected alongside, in the same coordinates.
+ * the dishes. Collision shapes are collected alongside, in the same coordinates. The still
+ * parts of the kit props that stand in the array (the solar array, the plates of the beacon
+ * pads) end up in the same three geometries: see `absorb`.
  */
+import * as THREE from 'three';
 import { PALETTE } from '../../../config';
 import { PLINTH_HALF, STATION_BACK, type Layout, type Station } from './layout';
 import { HALF_PI, Sculpt, Solids, TAU, fromFrame, hdr, type Frame, type V3 } from './sculpt';
@@ -58,11 +61,18 @@ export interface DishSpec {
   station: number;
 }
 
+/** A lantern as built, in the zone frame: where its light is, what it stands on and how high its cap is. */
 export interface Lamp {
   x: number;
   y: number;
   z: number;
+  /** Height of whatever it stands on (a joint post, the mast plinth), and of its cap. */
+  foot: number;
+  top: number;
 }
+
+/** A lantern in numbers: radius of the collider that stands for it, and the height of the little plinth that stays when it is knocked off. */
+export const LANTERN = { radius: 0.12, plinth: 0.1, finial: 0.4 } as const;
 
 export interface Build {
   structure: Sculpt;
@@ -87,6 +97,61 @@ export function createBuild(detail: number): Build {
     lamps: [],
     lod: detail >= 0.9 ? 2 : detail >= 0.6 ? 1 : 0,
   };
+}
+
+/* ------------------------------------------------------- the kit's own parts */
+
+const _into = new THREE.Matrix4();
+
+/**
+ * Whether a kit part can live in the merged meshes as it is: the kit's lit paint (the same
+ * recipe as the array's own, `mat()` with per-vertex colour) or a plain lamp of one colour.
+ * Anything with a texture, with transparency, with a decal offset or seen from both sides is
+ * a draw call of its own for a reason, and stays one.
+ */
+function plain(material: THREE.Material | THREE.Material[]): material is THREE.MeshStandardMaterial | THREE.MeshBasicMaterial {
+  if (Array.isArray(material) || material.transparent || material.polygonOffset || material.side !== THREE.FrontSide) return false;
+  if (material instanceof THREE.MeshStandardMaterial) return material.vertexColors && !material.map;
+  return material instanceof THREE.MeshBasicMaterial && !material.map && !material.vertexColors && !material.toneMapped;
+}
+
+/**
+ * Pour the still parts of a kit prop into the array's own merged meshes and take them out of
+ * the prop: a draw call less for each, and two less for a part that casts, which the shadow
+ * pass draws again. Call it once the prop stands where it belongs (`PropSet.place`, `beacon`,
+ * `beacons`) and before the three geometries are built. `toZone` turns world coordinates into
+ * the zone frame.
+ *
+ * Every part goes where it is drawn as it was. A painted part that cast a shadow joins the
+ * structures, which cast; one that did not (a pad's plate) joins the ground markings, which
+ * do not; both receive, as before. A plain lamp joins the lamps with its material's colour
+ * as its vertex colour, which is the same light. What the kit marks as live (`keepLive`: a
+ * pad's ring and marker), what is hidden, its instanced batches and whatever `plain` turns
+ * down (a pad's column and ripple) stay where they are, and so do the prop's colliders: only
+ * meshes move.
+ *
+ * What does change: an absorbed part no longer leaves the picture by itself. Out of view or
+ * far away it is drawn whenever the mesh it joined is, and those three always are (by
+ * core/farcull.ts a pad's plate used to go at 120 m and the solar array at about 230 m on
+ * the high tier. Reckoned, not driven).
+ */
+export function absorb(b: Build, prop: THREE.Object3D, toZone: THREE.Matrix4): void {
+  prop.updateWorldMatrix(true, true);
+  const taken: THREE.Mesh[] = [];
+  const visit = (node: THREE.Object3D): void => {
+    // Live, or hidden by whoever shows it again: it and everything under it is left alone.
+    if (node.userData.live || !node.visible) return;
+    if (node instanceof THREE.Mesh && !(node instanceof THREE.InstancedMesh) && plain(node.material)) taken.push(node);
+    for (const child of node.children) visit(child);
+  };
+  visit(prop);
+  for (const mesh of taken) {
+    const material = mesh.material as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
+    _into.multiplyMatrices(toZone, mesh.matrixWorld);
+    if (material instanceof THREE.MeshStandardMaterial) (mesh.castShadow ? b.structure : b.ground).merge(mesh.geometry, null, _into);
+    else b.glow.merge(mesh.geometry, material.color, _into);
+    mesh.removeFromParent();
+  }
 }
 
 /* ------------------------------------------------------------------ dishes */
@@ -480,11 +545,14 @@ export function buildHut(b: Build, frame: Frame): void {
  * A lantern in the kit's pattern, standing on something that is already solid (a joint post, a
  * corner of the mast plinth) rather than on a post of its own: the yard is busy enough without
  * more things to steer round. `foot` is the height it stands on, `top` the height of its cap.
+ * It leaves no collision shape in `solids`: the zone makes one collider per lantern from
+ * `b.lamps`, so that a rover that reaches one (off a hop, or by ramming what it stands on flat
+ * out) can knock it off.
  */
 export function buildLamp(b: Build, x: number, z: number, foot: number, top: number): void {
-  const { structure: s, glow, solids } = b;
+  const { structure: s, glow } = b;
   s.push({ p: [x, 0, z] });
-  s.box(0.3, 0.1, 0.3, C.hull, { p: [0, foot + 0.05, 0] });
+  s.box(0.3, LANTERN.plinth, 0.3, C.hull, { p: [0, foot + LANTERN.plinth / 2, 0] });
   s.cyl(0.06, 0.085, top - foot - 0.5, 6, C.trimLight, { p: [0, foot + (top - foot - 0.5) / 2, 0] });
   s.cyl(0.105, 0.105, 0.14, 6, C.orange, { p: [0, foot + (top - foot) * 0.3, 0] });
   s.cyl(0.13, 0.09, 0.14, 8, C.trim, { p: [0, top - 0.43, 0] });
@@ -493,8 +561,7 @@ export function buildLamp(b: Build, x: number, z: number, foot: number, top: num
   s.cyl(0.015, 0.03, 0.32, 4, C.trim, { p: [0, top + 0.21, 0] });
   s.pop();
   glow.cyl(0.21, 0.16, 0.25, 8, LIT.yellow, { p: [x, top - 0.26, z] });
-  b.lamps.push({ x, y: top - 0.26, z });
-  solids.cyl((top - foot) / 2, 0.12, [x, (top + foot) / 2, z]);
+  b.lamps.push({ x, y: top - 0.26, z, foot, top });
 }
 
 export const NAME_SLAB = { width: 4, height: 1.7, depth: 0.5, faceWidth: 3.7, faceHeight: 1.34, centre: 1.15 } as const;
@@ -627,6 +694,16 @@ export function buildGroundMarks(b: Build, layout: Layout): void {
   ground.pop();
 }
 
+/** How bright a pool is at (x, z): brightest under the nearest lamp that is lit, gone at the rim. */
+function poolLevel(lamps: readonly Lamp[], radius: number, x: number, z: number, out?: readonly boolean[]): number {
+  let nearest = Infinity;
+  for (let i = 0; i < lamps.length; i++) {
+    if (out?.[i]) continue;
+    nearest = Math.min(nearest, Math.hypot(x - lamps[i].x, z - lamps[i].z));
+  }
+  return (1 - Math.min(1, nearest / radius)) ** 2;
+}
+
 /** Soft pools of lamplight on the ground, one additive mesh for all of them. */
 export function buildPools(lamps: readonly Lamp[], radius: number): Sculpt {
   const s = new Sculpt();
@@ -635,11 +712,24 @@ export function buildPools(lamps: readonly Lamp[], radius: number): Sculpt {
     s.sector(0, 0.4, 0, TAU, C.yellow, 0.045, 16).sector(0.4, 1, 0, TAU, C.yellow, 0.045, 16);
     s.pop();
   }
-  // Brightest under the lamp, gone at the rim.
-  s.fade((x, _y, z) => {
-    let nearest = Infinity;
-    for (const lamp of lamps) nearest = Math.min(nearest, Math.hypot(x - lamp.x, z - lamp.z));
-    return (1 - Math.min(1, nearest / radius)) ** 2;
-  });
+  s.fade((x, _y, z) => poolLevel(lamps, radius, x, z));
   return s;
+}
+
+const _pool = new THREE.Color();
+
+/**
+ * Shade the built pools again for the lamps that are still lit (`out[i]` marks lamp `i` as
+ * knocked off): the ground round a lamp that is out goes dark, except where a neighbour's
+ * light reaches. Called when a lantern breaks or is put back, never per frame.
+ */
+export function shadePools(geometry: THREE.BufferGeometry, lamps: readonly Lamp[], radius: number, out: readonly boolean[]): void {
+  const position = geometry.getAttribute('position');
+  const color = geometry.getAttribute('color') as THREE.BufferAttribute;
+  _pool.set(C.yellow);
+  for (let i = 0; i < position.count; i++) {
+    const level = poolLevel(lamps, radius, position.getX(i), position.getZ(i), out);
+    color.setXYZ(i, _pool.r * level, _pool.g * level, _pool.b * level);
+  }
+  color.needsUpdate = true;
 }

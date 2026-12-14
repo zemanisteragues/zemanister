@@ -28,23 +28,40 @@ function hardStanding(stage: Stage, width: number, depth: number): void {
   }
 }
 
-/** A work light on a mast: glow only, like every lamp in the outpost. */
-function lightMast(stage: Stage, x: number, z: number, lean: number): void {
-  const { paint: s, glow: g } = stage;
-  const H = 5.4;
-  s.box(0.5, 0.24, 0.5, C.trim, { p: [x, 0.12, z] });
-  s.cyl(0.07, 0.1, H - 0.24, 6, C.trimLight, { p: [x, 0.24 + (H - 0.24) / 2, z] });
-  s.cyl(0.12, 0.12, 0.14, 6, C.teal, { p: [x, 1.3, z] });
-  s.beam([x, H - 0.1, z], [x + lean * 0.9, H + 0.25, z - 0.5], 0.08, 0.08, C.trimLight);
-  s.box(0.7, 0.12, 0.44, C.trim, { p: [x + lean * 0.95, H + 0.3, z - 0.55] });
-  g.gain = 1.9;
-  g.box(0.56, 0.05, 0.32, C.yellow, { p: [x + lean * 0.95, H + 0.22, z - 0.55] });
-  g.gain = 1;
-  drum(stage, [x, H / 2, z], H / 2, 0.13);
+/**
+ * The work light of a yard: a slim mast with its lamp held out on an arm. Heights are above the
+ * yard's ground; `head` is where the lamp housing hangs from the mast, in the yard's frame.
+ */
+export const WORK_LIGHT = { height: 5.4, foot: 0.24, top: 5.76, head: [0.95, 5.7, -0.55], headHalf: [0.35, 0.06, 0.22] } as const;
+
+/** One work light as built: enough to cut it out of the merged meshes when the rover knocks it down. */
+export interface WorkLight {
+  /** Foot of the mast in the yard's frame. */
+  x: number;
+  z: number;
+  /** Which way along the yard's X the lamp arm reaches: +1 or -1. */
+  lean: number;
+  /** Its collider's place in `stage.solids`. */
+  solid: number;
 }
 
-/** West yard: a horizontal tank on saddles piped to a pump skid, beside the kit's storage tank. */
-export function buildFuelFarm(stage: Stage): void {
+/** A work light on a mast: glow only, like every lamp in the outpost. */
+function lightMast(stage: Stage, x: number, z: number, lean: number): WorkLight {
+  const { paint: s, glow: g } = stage;
+  const { height: H, foot, head } = WORK_LIGHT;
+  s.box(0.5, foot, 0.5, C.trim, { p: [x, foot / 2, z] });
+  s.cyl(0.07, 0.1, H - foot, 6, C.trimLight, { p: [x, foot + (H - foot) / 2, z] });
+  s.cyl(0.12, 0.12, 0.14, 6, C.teal, { p: [x, 1.3, z] });
+  s.beam([x, H - 0.1, z], [x + lean * 0.9, H + 0.25, z - 0.5], 0.08, 0.08, C.trimLight);
+  s.box(0.7, 0.12, 0.44, C.trim, { p: [x + lean * head[0], head[1], z + head[2]] });
+  g.gain = 1.9;
+  g.box(0.56, 0.05, 0.32, C.yellow, { p: [x + lean * head[0], head[1] - 0.08, z + head[2]] });
+  g.gain = 1;
+  return { x, z, lean, solid: drum(stage, [x, H / 2, z], H / 2, 0.13) };
+}
+
+/** West yard: a horizontal tank on saddles piped to a pump skid, beside the kit's storage tank. Returns its work light. */
+export function buildFuelFarm(stage: Stage): WorkLight {
   const { paint: s, glow: g, solids } = stage;
   hardStanding(stage, 8, 6);
 
@@ -87,11 +104,11 @@ export function buildFuelFarm(stage: Stage): void {
   s.box(0.24, 0.24, 0.24, C.orange, { p: [px, 2.75, tz] });
   s.box(0.1, 0.5, 0.1, pipe, { p: [0.2, 2.5, tz] });
 
-  lightMast(stage, 3.5, -2.4, -1);
+  return lightMast(stage, 3.5, -2.4, -1);
 }
 
-/** East yard: a battery container and inverter beside the kit's solar array. */
-export function buildPowerYard(stage: Stage): void {
+/** East yard: a battery container and inverter beside the kit's solar array. Returns its work light. */
+export function buildPowerYard(stage: Stage): WorkLight {
   const { paint: s, glow: g, solids } = stage;
   hardStanding(stage, 8, 6);
 
@@ -119,5 +136,5 @@ export function buildPowerYard(stage: Stage): void {
   s.tube([[0.65, 0.3, -1.5], [0.35, 0.09, -1.45], [0.05, 0.09, -1.35]], 0.06, 5, C.trim);
   solids.push({ kind: 'hull', points: s.corners(0.96, 1.28, 0.76, { p: [1.1, 0.64, -1.5] }) });
 
-  lightMast(stage, -3.5, -2.4, 1);
+  return lightMast(stage, -3.5, -2.4, 1);
 }

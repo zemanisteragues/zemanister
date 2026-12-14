@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 
 const STOCK = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
-const MARK = 'outpostToneKnee';
+const MARK = 'zemanisterToneKnee';
 
 const CURVE = /* glsl */ `vec3 CustomToneMapping( vec3 color ) {
 	const float ${MARK} = 0.78;

@@ -4,12 +4,13 @@
  */
 import * as THREE from 'three';
 import { PALETTE } from '../../../config';
+import type { BreakableHandle } from '../../../types';
 import { glow } from '../../materials';
 import { Sculpt, paintMaterial } from '../../props';
 import { makeLabel } from '../../text';
 import type { Builder } from './build';
 import { STAND, type Seat } from './crowd';
-import { BOARD, GAPS, PITCH } from './frame';
+import { BOARD, GAPS, PITCH, worldX, worldZ } from './frame';
 
 /* ------------------------------------------------------------ floodlights */
 
@@ -157,14 +158,22 @@ export function buildTrophy(b: Builder): void {
 export interface CornerFlags {
   /** @param x Rover position in the stadium frame; the flags lean out of its way. */
   update(dt: number, x: number, z: number): void;
+  /** One per corner: a flag run down at speed is knocked out of the ground. */
+  readonly handles: readonly BreakableHandle[];
   dispose(): void;
 }
 
 const FLAG_REACH = 2.3;
+const FLAG_HEIGHT = 2.3;
+/** Height above its foot of the middle of a flag that has been knocked out: where its falling body has its origin. */
+const FLAG_MIDDLE = 1.2;
 
 /**
  * Corner flags on sprung poles. They have no collider (a rigid pole a metre from the boards is
- * exactly the kind of gap a rover wedges in); they fold away from the rover instead.
+ * exactly the kind of gap a rover wedges in); they fold away from a rover that noses past, and
+ * one that is run down at speed is knocked clean out of the ground: it flies off as a loose
+ * pole, costs the rover next to nothing, and is planted again later (and before every shot of
+ * a shoot-out).
  */
 export function makeCornerFlags(b: Builder): CornerFlags {
   const s = new Sculpt();
@@ -197,11 +206,71 @@ export function makeCornerFlags(b: Builder): CornerFlags {
   mesh.computeBoundingSphere();
   b.root.add(mesh);
 
+  // Knocked out: the instance is hidden and a copy of the flag, standing as that one leant, is
+  // handed to the breakables service to fall.
+  const ctx = b.ctx;
+  const paint = paintMaterial();
+  const down = [false, false, false, false];
+  const rootTurn = new THREE.Quaternion();
+  const handles = corners.map((c, i) =>
+    ctx.breakables.add({
+      // A sprung plastic pole, not a steel post: it goes with a pop and a few chips, like a cone.
+      kind: 'cone',
+      position: { x: worldX(c.x, c.z), y: 0, z: worldZ(c.x, c.z) },
+      radius: 0.12,
+      height: FLAG_HEIGHT,
+      // Nothing solid stands for it: slower than this the rover only folds it over.
+      colliders: [],
+      speed: 5,
+      carry: 0.97,
+      shatter() {
+        down[i] = true;
+        // `q` as `write` left it for this corner: the lean the flag has at this moment.
+        write(i);
+        b.root.updateWorldMatrix(true, false);
+        b.root.getWorldQuaternion(rootTurn);
+        const holder = new THREE.Group();
+        holder.name = 'corner-flag-falling';
+        holder.quaternion.copy(rootTurn).multiply(q);
+        holder.position.set(0, FLAG_MIDDLE, 0).applyQuaternion(holder.quaternion);
+        holder.position.x += worldX(c.x, c.z);
+        holder.position.z += worldZ(c.x, c.z);
+        const copy = new THREE.Mesh(geometry, paint);
+        copy.castShadow = true;
+        copy.position.y = -FLAG_MIDDLE;
+        holder.add(copy);
+        mesh.setMatrixAt(i, m.makeScale(0, 0, 0));
+        mesh.instanceMatrix.needsUpdate = true;
+        const R = ctx.rapier;
+        return [
+          {
+            object: holder,
+            // The pole, and the pennant as a thin slab: it lands on its flat and stops the pole rolling.
+            colliders: [
+              R.ColliderDesc.cuboid(0.04, FLAG_HEIGHT / 2 - 0.05, 0.04).setTranslation(0, FLAG_HEIGHT / 2 - FLAG_MIDDLE, 0),
+              R.ColliderDesc.cuboid(0.38, 0.23, 0.02).setTranslation(0.43, 2.04 - FLAG_MIDDLE, 0),
+            ],
+            mass: 3,
+            impact: 'soft',
+          },
+        ];
+      },
+      restore() {
+        down[i] = false;
+        c.tiltX = c.tiltZ = 0;
+        write(i);
+        mesh.instanceMatrix.needsUpdate = true;
+      },
+    }),
+  );
+
   return {
+    handles,
     update(dt, x, z) {
       const k = 1 - Math.exp(-dt * 10);
       let changed = false;
       for (let i = 0; i < 4; i++) {
+        if (down[i]) continue;
         const c = corners[i];
         const dx = c.x - x;
         const dz = c.z - z;
@@ -219,6 +288,7 @@ export function makeCornerFlags(b: Builder): CornerFlags {
       if (changed) mesh.instanceMatrix.needsUpdate = true;
     },
     dispose() {
+      for (const handle of handles) handle.remove();
       mesh.removeFromParent();
       mesh.dispose();
       geometry.dispose();

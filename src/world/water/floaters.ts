@@ -1,16 +1,22 @@
 /**
  * Buoyancy for loose things: any awake dynamic body that is in a body of water is pushed up
  * towards a float line and slowed by the water, so balls and crates bob at the surface. One made
- * with `buoyant: false` is only slowed, and settles on the bed.
+ * with `buoyant: false` is only slowed, and settles on the bed; so is everything in a body
+ * that is not swimmable (lava), where nothing floats.
  *
  * Only bodies the physics engine has awake are visited, so resting props cost nothing, and a
  * floating body that has settled falls asleep where it floats like anything else at rest.
+ *
+ * The surface a thing floats on is the body's still level and whatever lifts it just now (a
+ * wave: `WaterApi.lift`), so what is afloat rides a wave up and over. A thing asleep on the
+ * bed or the beach is not woken by the water rising over it: whoever lifts the water wakes
+ * what it wants carried.
  */
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { CONFIG } from '../../config';
 import type { GameContext } from '../../types';
+import { poolSurface, type Pool } from './pool';
 
-const GRAVITY = Math.abs(CONFIG.physics.gravity);
 /** Share of a floating body that sits under water. */
 const DRAUGHT = 0.6;
 /** Water drag, 1/s, on a fully submerged body: along the surface, vertically and on its spin. */
@@ -28,6 +34,8 @@ const FALLBACK_HALF = 0.4;
 const TABLE_LIMIT = 256;
 /** Splashes kept back per step until the engine has finished handing out bodies. */
 const SPLASH_QUEUE = 8;
+/** From the rover's centre down to the underside of its hull, roughly: below that it is in. */
+const ROVER_HALF = 0.3;
 
 interface Floater {
   /** Half the body's height in the water, roughly: its colliders' mean half extent. */
@@ -38,10 +46,11 @@ interface Floater {
 }
 
 export interface FloaterHooks {
-  levelAt(x: number, z: number): number;
+  /** The body of water over (x, z), swimmable or not. */
+  poolAt(x: number, z: number): Pool | null;
   splash(x: number, z: number, strength: number): void;
-  /** A quiet ripple on the surface at `level`. */
-  ripple(x: number, level: number, z: number, radius: number, strength: number): void;
+  /** A quiet ripple on the surface of `pool`. */
+  ripple(pool: Pool, x: number, z: number, radius: number, strength: number): void;
 }
 
 export interface Floaters {
@@ -60,6 +69,32 @@ export function createFloaters(ctx: GameContext, hooks: FloaterHooks): Floaters 
   /** x, z, strength for each splash of this step. */
   const pending = new Float32Array(SPLASH_QUEUE * 3);
   let pendingCount = 0;
+  /** The rover is down in a body it cannot swim in. */
+  let roverIn = false;
+
+  function queueSplash(x: number, z: number, strength: number): void {
+    if (pendingCount >= SPLASH_QUEUE) return;
+    pending[pendingCount * 3] = x;
+    pending[pendingCount * 3 + 1] = z;
+    pending[pendingCount * 3 + 2] = strength;
+    pendingCount++;
+  }
+
+  /**
+   * The rover floats, paddles and splashes by itself in water it can swim in. In a body it
+   * cannot (lava) it feels nothing from here: what happens to it is the rule of whoever added
+   * the body. Its plunge still splashes, once, so that rule (and the sound) hears of it.
+   */
+  function visitRover(body: RAPIER.RigidBody): void {
+    const centre = body.worldCom(com);
+    const pool = hooks.poolAt(centre.x, centre.z);
+    const inside = pool !== null && !pool.swimmable && centre.y - ROVER_HALF < poolSurface(pool, centre.x, centre.z);
+    if (inside && !roverIn) {
+      const v = body.linvel(vel);
+      queueSplash(centre.x, centre.z, Math.min(1, 0.3 + Math.hypot(v.x, v.y, v.z) / SPLASH_FULL));
+    }
+    roverIn = inside;
+  }
 
   function measure(body: RAPIER.RigidBody): number {
     let half = 0;
@@ -91,18 +126,24 @@ export function createFloaters(ctx: GameContext, hooks: FloaterHooks): Floaters 
   }
 
   const visit = (body: RAPIER.RigidBody): void => {
-    if (!body.isDynamic() || body === ctx.rover?.body) return;
-    // `buoyant: false` (see DynamicOptions; the physics leaves it on the body): no lift, so it
-    // goes to the bottom, but through water, with a splash and slowly, like anything else.
-    const buoyant = (body.userData as { buoyant?: boolean } | undefined)?.buoyant !== false;
+    if (!body.isDynamic()) return;
+    if (body === ctx.rover?.body) {
+      visitRover(body);
+      return;
+    }
     const centre = body.worldCom(com);
-    const level = hooks.levelAt(centre.x, centre.z);
+    const pool = hooks.poolAt(centre.x, centre.z);
     const handle = body.handle;
     let floater = table.get(handle);
-    if (level === -Infinity) {
+    if (!pool) {
       if (floater) floater.wet = false;
       return;
     }
+    // The surface as it stands here: lifted, where a wave lifts it.
+    const level = poolSurface(pool, centre.x, centre.z);
+    // `buoyant: false` (see DynamicOptions; the physics leaves it on the body): no lift, so it
+    // goes to the bottom, but through water, with a splash and slowly, like anything else.
+    const buoyant = pool.swimmable && (body.userData as { buoyant?: boolean } | undefined)?.buoyant !== false;
     if (!floater) {
       if (table.size >= TABLE_LIMIT) table.clear();
       floater = { half: measure(body), wet: false, wakeX: centre.x, wakeZ: centre.z };
@@ -124,20 +165,15 @@ export function createFloaters(ctx: GameContext, hooks: FloaterHooks): Floaters 
       if (v.y < -SPLASH_FROM) {
         // A pylon makes less of a splash than a crate.
         const weight = Math.min(1, Math.max(0.3, half * 1.7));
-        if (pendingCount < SPLASH_QUEUE) {
-          pending[pendingCount * 3] = centre.x;
-          pending[pendingCount * 3 + 1] = centre.z;
-          pending[pendingCount * 3 + 2] = Math.min(1, (-v.y / SPLASH_FULL) * weight);
-          pendingCount++;
-        }
+        queueSplash(centre.x, centre.z, Math.min(1, (-v.y / SPLASH_FULL) * weight));
       }
     }
 
-    // Lift in proportion to how much is under water, level with gravity at the float line.
+    // Lift in proportion to how much is under water, level with its world's gravity at the float line.
     const along = Math.max(0, 1 - DRAG * sunk * dt);
     v.x *= along;
     v.z *= along;
-    const lift = buoyant ? (GRAVITY * sunk * dt) / DRAUGHT : 0;
+    const lift = buoyant ? (pool.gravity * sunk * dt) / DRAUGHT : 0;
     v.y = (v.y + lift) * Math.max(0, 1 - DRAG_VERTICAL * sunk * dt);
     body.setLinvel(v, false);
     const w = body.angvel(spin);
@@ -154,7 +190,7 @@ export function createFloaters(ctx: GameContext, hooks: FloaterHooks): Floaters 
     if (dx * dx + dz * dz > WAKE_STEP * WAKE_STEP) {
       floater.wakeX = centre.x;
       floater.wakeZ = centre.z;
-      hooks.ripple(centre.x, level, centre.z, half * 1.4 + 0.5, 0.3);
+      hooks.ripple(pool, centre.x, centre.z, half * 1.4 + 0.5, 0.3);
     }
   };
 

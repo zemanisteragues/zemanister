@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { CX, CZ } from './layout';
 
-const STORAGE_KEY = 'outpost.circuit.ghost.v1';
+const STORAGE_KEY = 'zemanister.circuit.ghost.v1';
 /** Samples per second while recording. */
 const RATE = 15;
 /** x, y, z, heading. */

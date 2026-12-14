@@ -1,9 +1,12 @@
 /**
- * Every number that shapes how the rover is built and how it drives.
+ * Every number that shapes how the rover is built and how it drives, on every world alike.
  * Lengths are metres in the chassis frame: origin at the chassis centre, forward -Z, right +X, up +Y.
+ *
+ * What differs from world to world is not here but in that world's data: its gravity and its
+ * `feel` (contract/feel.ts: hop height, tyre grip, steering and engine budgets, and the
+ * optional top speeds, brakes, hill assist, thick air and air steering).
  */
 import { CONFIG } from '../config';
-import type { WorldId } from '../types';
 
 /**
  * Magnitude of the moon's gravity, m/s². The suspension geometry below is laid out for it;
@@ -45,23 +48,23 @@ export const TUNING = {
   },
 
   grip: {
-    /** Traction budget of a tyre relative to the load it carries. */
-    slip: 1.75,
+    /** Side stiffness of a tyre, and of the rear tyres while the handbrake is held. (The traction budgets are the world's: `WorldFeel.slip`, `handbrakeSlip`.) */
     side: 1,
-    /** Rear tyres while the handbrake is held: low enough for the tail to step out. */
-    handbrakeSlip: 1,
     handbrakeSide: 0.7,
+    /** What `RoverApi.setGrip` may scale the two budgets by. */
+    scaleMin: 0.2,
+    scaleMax: 3,
   },
 
   drive: {
+    /** Top speed, and on boost, where a world's feel names none. (The engine's push is the world's: `WorldFeel.accel`, `boostAccel`.) */
     topSpeed: 14,
     boostSpeed: 22,
     reverseSpeed: 6.5,
-    accel: 7.2,
-    boostAccel: 10.5,
     reverseAccel: 5.5,
     /** Speed band below the top speed over which the engine force fades out. */
     fade: 3.2,
+    /** Deceleration of the service brakes, where a world's feel names none. */
     brake: 9.5,
     /** Engine braking with the throttle released. */
     coast: 2.4,
@@ -73,13 +76,13 @@ export const TUNING = {
     /** Contact normal Y below which a tyre starts to lose drive, and where it has none (rim walls). */
     slopeFull: 0.8,
     slopeNone: 0.52,
+    /** Steepest climb the hill assist reckons with, as the sine of the nose's pitch (see `WorldFeel.hillAssist`). */
+    assistPitch: 0.6,
   },
 
   steer: {
-    /** Lock at walking pace, radians. */
+    /** Lock at walking pace, radians. At speed it shrinks to what the world's `WorldFeel.lateralAccel` allows. */
     max: 0.56,
-    /** Lateral acceleration the steering is allowed to ask for; shrinks the lock at speed. */
-    lateralAccel: 10,
     /** Extra lock allowed while the handbrake is held, to throw the tail out. */
     handbrakeBoost: 1.5,
     /** Yaw rate (rad/s) above which a counter-torque reins the spin in, and how hard (1/s). */
@@ -103,12 +106,97 @@ export const TUNING = {
   },
 
   hop: {
-    apex: 2.2,
+    // (How high a hop goes is the world's: `WorldFeel.hopApex`.)
     cooldown: 0.55,
     /** A hop pressed this long before touching down still fires. */
     buffer: 0.14,
     /** ... and one pressed this long after leaving the ground. */
     coyote: 0.1,
+  },
+
+  /** In the air, on a world whose `feel` lets the rover be steered there (`airSteer` 0 … 1 scales all three). */
+  air: {
+    /** Yaw rate at full lock and full `airSteer`, rad/s, and how firmly it is held to it, 1/s. */
+    yawRate: 1.6,
+    yawResponse: 4,
+    /** How quickly the path comes round to where the nose points: sideways speed is shed at this rate, 1/s. */
+    keel: 2.5,
+  },
+
+  /**
+   * Weightless (`RoverApi.setWeightless`): no gravity, no wheels, the thrusters alone. The
+   * first six are the defaults of a `WeightlessSpec`, which whoever sets the mode may change;
+   * the rest are the rover's own.
+   */
+  weightless: {
+    /** Speed along the nose at full throttle and astern at full reverse, m/s. Slow: it is a place to look round in. */
+    speed: 8,
+    reverse: 5,
+    /** Speed up (hop held) and down (boost held), m/s. */
+    climb: 6,
+    /** Yaw rate at full steer, rad/s. */
+    turn: 1.4,
+    /** How quickly the velocity comes to what is asked, 1/s: let go at full speed, it drifts 5 m. */
+    response: 1.6,
+    /** Spin (WeightlessSpec.spin), rad/s² at full steer. 0: the steering sets the yaw rate. Above 0 it changes the rate, and the rate is kept. */
+    spin: 0,
+    /** How firmly the yaw rate is held to what the steering asks, 1/s: the nose stops turning almost as the stick is let go. */
+    yawResponse: 6,
+    /** The brake, or a hold, brings it to rest this many times as fast as letting go does. */
+    stop: 3,
+    /**
+     * Sinking onto a floor. The wheels are only drawn there, and they hang a good third of a
+     * metre under the hull: left to the hull, a rover that sank onto something would lie on
+     * its belly with its tyres in it. So over anything solid the thrusters stop the descent
+     * this far above the height it rides at on its wheels, metres (the tyres hang a little
+     * lower with no weight on them), as if it had settled on them. They see the floor from
+     * `settleFrom` metres above that and allow a sink rate of `settleRate` (1/s)
+     * times what is left, which from that height is the full sink speed and at the floor
+     * nothing; and while that rule is what holds the rover, the vertical thrust answers at
+     * `settleResponse` (1/s), or it would arrive late.
+     */
+    clear: 0.05,
+    settleFrom: 1.5,
+    settleRate: 4,
+    settleResponse: 12,
+  },
+
+  /** Winds and pulls (see `RoverApi.addPush`). */
+  push: {
+    /** Cap on the sum of all pushes, m/s². */
+    max: 40,
+    /**
+     * A push with a lever swings the nose like a weathervane. In the air nothing else damps
+     * that swing, so it is damped here, as a share of critical.
+     */
+    vaneDamping: 0.7,
+    /** `RoverPush.steer`: the turn is reckoned as at no less than this speed, m/s; the wheels are turned at most this far by it, radians; and it comes on between these two speeds, so a rover at rest is not steered. */
+    steerFloor: 3.5,
+    steerMax: 0.16,
+    steerFrom: 0.6,
+    steerFull: 1.6,
+    /** `RoverPush.whip`: the furthest the whip hangs to a push, radians. */
+    whipMax: 0.8,
+  },
+
+  /** Where the rover last stood safely (worlds whose `recall` is 'last-safe'). */
+  safe: {
+    /** Seconds between two looks, and how many spots are remembered. */
+    every: 0.25,
+    slots: 16,
+    /** The spot it is put back on is this many seconds older than its last moment on the ground: room to try again. */
+    back: 1.5,
+    /** There is ground this far round a safe spot, metres, and no step in it taller than `step`. */
+    clear: 2.2,
+    step: 1.1,
+    /** The wheels stand on the ground itself: its height and theirs agree to this. */
+    onGround: 0.45,
+    /** All four wheels down and the roof this near to straight up. */
+    upright: 0.94,
+    /** Not while rising or falling faster than this, m/s. */
+    maxClimb: 2,
+    /** Nothing solid may stand over the spot within this height when the rover is put back. */
+    headroom: 3.5,
   },
 
   attitude: {
@@ -144,11 +232,49 @@ export const TUNING = {
      * Seconds the rover may spend beyond the drivable radius before it is recalled. The rim wall
      * stops it some 10 m short of the recall radius, so distance alone would leave it parked
      * against the rock with a weak signal for ever; the signal fades with time out there as well.
+     * (Not on a world that ends in its own curve: nothing fades there and no time is counted.
+     * Its rover is carried round, and the distances of that are not tuning of the rover's but
+     * part of what the ground, the picture and the carry agree on: EDGE in src/contract/edge.ts.)
      */
     dwell: 6,
     /** The chassis centre this far under the ground, for this many seconds, and the rover is recalled too. */
     buried: 0.1,
     buriedDwell: 1,
+    /**
+     * On a world of decks, a chassis centre more than this far under a deck's underside is not
+     * wedged in the slab but falling past it: that is a fall, and it is not cut short here.
+     */
+    buriedBelow: 2.5,
+    /**
+     * Hung up for this many seconds, the rover is put back as its world recalls it (on a
+     * world of decks, where it last stood). It could not have driven off. Hung up means no
+     * wheel on anything and moving slower than `strandedSpeed` (m/s, and rad/s of spin), on
+     * any world; or, on a world of decks, not all four wheels
+     * on the ground, part of the rover (within `edgeReach` metres of its centre) over the
+     * void, the chassis more than `sunk` metres below its ride height over the deck beside
+     * it (its belly is on the edge) and moving slower than `hungSpeed`.
+     */
+    stranded: 2.5,
+    strandedSpeed: 0.4,
+    /**
+     * On open ground the first of those rules asks for this much downward pull (m/s²) left
+     * over once every push is counted: with less, a rover in the air could keep that still
+     * without lying on anything.
+     */
+    strandedDrop: 1,
+    /**
+     * On a world of decks, a third way of being hung up: not all four wheels on the ground,
+     * part of the rover over the void, slower than `strandedSpeed`, for `stranded` seconds
+     * of being asked to drive with more than `wedgedAsk` of the throttle, of which at least
+     * `wedgedEach` seconds ahead and as many back (a rover that can still reverse out stays),
+     * all within `wedgedRoom` metres of where that began.
+     */
+    wedgedAsk: 0.5,
+    wedgedEach: 0.8,
+    wedgedRoom: 1,
+    hungSpeed: 1,
+    edgeReach: 1.3,
+    sunk: 0.4,
   },
 
   /** Afloat. Depths are measured from the still surface down to the tyre bottoms of a level rover. */
@@ -241,9 +367,6 @@ export const TUNING = {
     /** The box over the deck: half extents and centre in the chassis frame. */
     deck: { halfX: 0.5, halfY: 0.21, halfZ: 0.66, y: 0.49, z: 0.18 },
   },
-
-  /** Below this height the rover has fallen out of the world. */
-  fallY: -20,
 } as const;
 
 export interface WheelDef {
@@ -310,39 +433,3 @@ export function suspensionFor(gravity: number): SuspensionRates {
     maxForce: TUNING.mass * gravity * TUNING.suspension.maxForceWeights,
   };
 }
-
-/** The handling numbers that differ from world to world. */
-export interface WorldFeel {
-  /** Height of a hop, metres. */
-  hopApex: number;
-  /** Traction budget of a tyre relative to its load (see `grip`). The load itself grows with gravity. */
-  slip: number;
-  handbrakeSlip: number;
-  /** Lateral acceleration the steering may ask for (see `steer.lateralAccel`). */
-  lateralAccel: number;
-  accel: number;
-  boostAccel: number;
-}
-
-export const WORLD_FEEL: Readonly<Record<WorldId, WorldFeel>> = {
-  moon: {
-    hopApex: TUNING.hop.apex,
-    slip: TUNING.grip.slip,
-    handbrakeSlip: TUNING.grip.handbrakeSlip,
-    lateralAccel: TUNING.steer.lateralAccel,
-    accel: TUNING.drive.accel,
-    boostAccel: TUNING.drive.boostAccel,
-  },
-  // Half as heavy again: a short, quick hop instead of a float, and tyres pressed harder into
-  // the ground. The budget per unit of load comes down so that the extra weight makes the rover
-  // surer (about a fifth more grip than on the moon), not glued: the tail still steps out on the
-  // handbrake. A little more push keeps it eager on the climbs.
-  mars: {
-    hopApex: 1.5,
-    slip: 1.35,
-    handbrakeSlip: 0.72,
-    lateralAccel: 11.5,
-    accel: 8,
-    boostAccel: 11.5,
-  },
-};

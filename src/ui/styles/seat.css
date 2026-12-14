@@ -1,0 +1,210 @@
+/*
+ * The view from the rover's own eye (core/camera/seat.ts), as the interface has it: the view
+ * button's place in the toolbar, and the inside of the rover's head (ui/seat.ts), which is
+ * drawn over the picture while the picture is the seat's.
+ *
+ * WHY HERE. The toolbar's width is counted in hud.css (--hud-tools-w) from the buttons built,
+ * and every breakpoint of the top row (hud.css, passport.css) was reckoned for SIX. The view
+ * button is a seventh, 52 px more. So seven are shown only where the row has room for seven
+ * (a window 1048 px wide or more that is not the touch arrangement); everywhere else Graphics
+ * steps back to its row in the pause menu, the view button has its place, and the width the
+ * rest of the HUD keeps clear of is taken down by one in the same rule. No breakpoint moves,
+ * and the view button is on every phone. (1048: with seven buttons on a desk the stack's
+ * column is 100vw - 2 x (32 + 356), which is a standing readout's 272 px at 1048, as it is at
+ * 944 with six.) The rules of hud.css that go by `:has(.hud-actions > :nth-child(6))` hold
+ * with seven children as with six.
+ *
+ * RULES. No transform, filter or containment on .hud or .hud-stack (hud.css says why): the
+ * layer is a child of .hud and keeps its own. No backdrop-filter and no blur: the picture
+ * behind is redrawn every frame. The marks are a few small boxes, together under a fifth of
+ * the picture, painted once; what moves (the tape, the caret, the level line) moves by a
+ * transform the script writes. The fade is the only motion of the stylesheet's own, and
+ * base.css takes it away under reduced motion. Reckoned, not driven: every size and place.
+ */
+
+/* ----------------------------------------------------------------- toolbar */
+
+.ui.is-top .hud:has(.hud-view) {
+  --hud-tools-w: calc(var(--btn) * (var(--hud-tools) - 1) + var(--gap) * (var(--hud-tools) - 2));
+}
+
+.ui.is-top .hud:has(.hud-view) .hud-quality {
+  display: none;
+}
+
+@media (max-width: 1047px) {
+  .hud:has(.hud-view) {
+    --hud-tools-w: calc(var(--btn) * (var(--hud-tools) - 1) + var(--gap) * (var(--hud-tools) - 2));
+  }
+
+  .hud:has(.hud-view) .hud-quality {
+    display: none;
+  }
+}
+
+/* Pressed while the cockpit view is the one chosen (hud.ts sets aria-pressed). */
+.hud-view[aria-pressed='true'] {
+  border-color: var(--accent-2);
+  background: color-mix(in srgb, var(--accent-2) 16%, var(--glass));
+  color: var(--accent-2);
+}
+
+/* ------------------------------------------------- the inside of the head */
+
+/* The HUD's first child: every panel is drawn over it. Shown while the picture is the seat's
+   (index.ts sets data-seat from 'view:change'); it goes with the HUD in a cinematic and in
+   photo mode. */
+.seat-marks {
+  --seat-dark: color-mix(in srgb, var(--bg) 88%, transparent);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.2s ease,
+    visibility 0s linear 0.2s;
+}
+
+.ui[data-seat] .seat-marks {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 0.2s ease,
+    visibility 0s;
+}
+
+/* The brim: the visor from inside. Dark above an arch that stands 5% of the picture down in
+   the middle and 12% at the corners, soft along its lower edge. (The box is those 12%; the
+   arch is an ellipse about the middle of its lower edge, half the picture wide and 58.4% of
+   the box tall, clear inside.) */
+.seat-brim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 12%;
+  background: radial-gradient(ellipse 50% 58.4% at 50% 100%, transparent 0, transparent 80%, var(--seat-dark) 100%);
+}
+
+/* The cheeks: the ear plates. Down the upper two fifths of each side, 4% of the width, dark
+   at the picture's upper corner and gone by the box's inner and lower edges. */
+.seat-cheek {
+  position: absolute;
+  top: 0;
+  width: 4%;
+  height: 40%;
+}
+
+.seat-cheek.is-left {
+  left: 0;
+  background: radial-gradient(ellipse 100% 100% at 0 0, var(--seat-dark) 0, var(--seat-dark) 40%, transparent 100%);
+}
+
+.seat-cheek.is-right {
+  right: 0;
+  background: radial-gradient(ellipse 100% 100% at 100% 0, var(--seat-dark) 0, var(--seat-dark) 40%, transparent 100%);
+}
+
+/* The level line: the rover's own axle. Two strokes, each 9% of the picture wide with 5%
+   between them (23% in all, of which each stroke is 39.13%), turned about the picture's
+   middle by the script. */
+.seat-level {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 23%;
+  height: 0;
+  margin-left: -11.5%;
+}
+
+.seat-level i {
+  position: absolute;
+  top: -1px;
+  width: 39.13%;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+  opacity: 0.35;
+}
+
+.seat-level i:first-child {
+  left: 0;
+}
+
+.seat-level i:last-child {
+  right: 0;
+}
+
+/* The bearing tape: 80 degrees in 20 em, a quarter of an em to the degree (ui/seat.ts slides
+   the strip by that). It stands in the bottom middle, where the chase view has the rover and
+   the seat has nothing: on a desk over the hints box (58 px over the pad). Its width goes by
+   its font size: 240 px here. */
+.seat-tape {
+  position: absolute;
+  bottom: calc(var(--safe-b) + var(--pad) + 58px);
+  left: 50%;
+  width: 20em;
+  margin-left: -10em;
+  color: var(--ink);
+  font: 600 12px/1 var(--font-mono);
+}
+
+.seat-window {
+  position: relative;
+  height: 1.9em;
+  overflow: hidden;
+}
+
+/* 450 degrees of strip (45 before north and 45 past it again): a tick every 15 degrees along
+   its lower edge, which is its background, and the letters the script stands on it. */
+.seat-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 112.5em;
+  height: 100%;
+  background: repeating-linear-gradient(to right, currentColor 0, currentColor 1px, transparent 1px, transparent 3.75em) left bottom / 100% 0.5em no-repeat;
+  opacity: 0.85;
+}
+
+.seat-strip span {
+  position: absolute;
+  top: 0;
+  letter-spacing: 0.08em;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.85);
+  transform: translateX(-50%);
+}
+
+/* The caret under the tape, where the nose points; turned on its side at the tape's end, as
+   an arrow, when the nose lies beyond it (the script turns it and says which: data-side). */
+.seat-nose {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 0.9em;
+  height: 0.7em;
+  margin: 0.25em 0 0 -0.45em;
+  background: var(--accent);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.seat-nose:not([data-side='on']) {
+  background: var(--accent-2);
+}
+
+/* The touch arrangement: over the stick and the buttons (#touch-controls reach 190 px up),
+   200 px wide. */
+.ui.is-top .seat-tape {
+  bottom: calc(var(--safe-b) + 204px);
+  font-size: 10px;
+}
+
+/* A phone held sideways: between the stick and the buttons, over the one row of hints, 170 px wide. */
+@media (max-height: 500px) {
+  .ui.is-top .seat-tape {
+    bottom: calc(var(--safe-b) + 40px);
+    font-size: 8.5px;
+  }
+}

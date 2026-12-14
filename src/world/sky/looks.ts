@@ -1,18 +1,19 @@
 /**
- * The looks of the sky: one per world, and one for the flight between them.
+ * The looks of the sky: one per world, compiled from that world's data, and the space near
+ * each world for the flights between them.
  *
  * A look is every colour, light level and haze distance the sky owns. The sky shows one look
  * or a blend of two; nothing here is read per frame except through `mixLook`.
  *
  * Colours are in three's linear working space, ready for uniforms and lights; some are scaled
  * above 1 (the sun disc), which is what the bloom pass picks up. The sky itself is drawn
- * without tone mapping, so keep every sky colour under about 0.75 on its largest channel: the
- * bloom threshold is 0.95 and the glow near the sun is added on top.
+ * without tone mapping and held under the bloom threshold (see SKY_CEILING), so only what a
+ * world's data writes above 1 on purpose glows.
  */
 import * as THREE from 'three';
-import { PALETTE, WORLDS } from '../../config';
-import type { SkyLookId } from '../../types';
-import { linear } from './shared';
+import { HOME_PLANET, HOME_WORLD, WORLDS, WORLD_IDS } from '../../config';
+import type { SkyLookDef, WorldId } from '../../types';
+import { skyColor, skyDirection } from './shared';
 
 export interface SkyLook {
   /** The gradient: zenith, a third of the way up, the horizon, and what lies under the horizon. */
@@ -20,26 +21,33 @@ export interface SkyLook {
   mid: THREE.Color;
   horizon: THREE.Color;
   below: THREE.Color;
+  /** A thin bright band on the horizon: its colour, strength and width (a sine of elevation). */
+  rim: THREE.Color;
+  rimAmount: number;
+  rimWidth: number;
   /** Colour of the glow around the sun and of the warm side of the horizon under it. */
   sunGlow: THREE.Color;
   /** The disc itself; above 1 so it blooms. */
   sunCore: THREE.Color;
-  /** Angular radius of the disc, degrees. */
+  /** Angular radius of the disc, degrees. 0: no disc. */
   sunRadius: number;
-  /** Strength of the warm side of the horizon, and of the corona around the disc. */
+  /** Strength of the warm side of the horizon, and of the corona around the disc and its width. */
   warmth: number;
   corona: number;
+  coronaSize: number;
+  /** Degrees from the sun inside which the stars go out. */
+  sunGlare: number;
   /** The dusty river along the star band: its tint and strength. */
   bandHaze: THREE.Color;
   bandHazeAmount: number;
-  /** Star brightness, 0 … 1, and the height (sine of the elevation) below which they dim into the horizon. */
+  /** Star brightness, 0 … 1; the height (sine of the elevation) below which they dim into the horizon; the smallest star that shows. */
   stars: number;
   starFade: number;
-  /** 0: a sky over a ground. 1: space, with stars and star haze all the way round. */
+  starCut: number;
+  /** 0: a sky over a ground. 1: stars and star haze all the way round. */
   sphere: number;
-  /** How much of the home planet shows, 0 … 1, and of the two small moons of Mars. */
-  home: number;
-  moons: number;
+  /** Radians a second the whole sky turns about the world's east-west axis (a habitat that spins); 0 everywhere else, and in space. */
+  turn: number;
   /** How clearly a world seen from space (`SkySystem.addBody`) shows: 0 under a sky, 1 in space. */
   bodies: number;
   /** Distance haze: its colour, and where it starts and ends, metres from the camera. */
@@ -54,143 +62,174 @@ export interface SkyLook {
   fillSky: THREE.Color;
   fillGround: THREE.Color;
   fillIntensity: number;
-  /** A faint second light from the north, where the home planet hangs. */
+  /** A faint second light, and the unit vector towards it. */
   shineColor: THREE.Color;
   shineIntensity: number;
-  /** Dust motes near the camera: their colour and how strongly they show, 0 … 1. */
+  shineDirection: THREE.Vector3;
+  /** Dust motes near the camera: their colour, how strongly they show (0 … 1) and their drift, m/s. */
   moteColor: THREE.Color;
   motes: number;
-  /** Shooting stars. There or not: a blend switches half way. */
+  moteDrift: THREE.Vector3;
+  /** One cloud layer: cover 0 … 1, lit and shaded colours, size, stretch along the drift, drift in m/s over the ground. */
+  cloudCover: number;
+  /** How much of that layer shows, 0 … 1: all of it in every look of the table, less in a blend with a look that has none. */
+  cloudFade: number;
+  cloudLit: THREE.Color;
+  cloudShade: THREE.Color;
+  cloudScale: number;
+  cloudStretch: number;
+  cloudDrift: THREE.Vector2;
+  /** Shooting stars, and flashes of lightning. There or not: a blend switches half way. */
   meteors: boolean;
+  lightning: boolean;
+  /** What is bright enough to glow, and how strongly the glow is added back. */
+  bloomThreshold: number;
+  bloomStrength: number;
+  /** Star lensing 0 … 1, and the radius (metres) of the sphere at the world's centre the stars bend round. */
+  lens: number;
+  lensRadius: number;
 }
 
-const moonHorizon = linear(PALETTE.skyHorizon);
-
-const moon: SkyLook = {
-  top: linear(PALETTE.skyTop),
-  mid: linear(PALETTE.skyMid),
-  horizon: moonHorizon,
-  // The same as the fog, so the far ground melts into the sky.
-  below: moonHorizon.clone(),
-  sunGlow: linear(PALETTE.sunGlow),
-  sunCore: new THREE.Color(1, 0.94, 0.82).multiplyScalar(2.6),
-  // Far larger than a real sun: it has to read at a glance.
-  sunRadius: 2.1,
-  warmth: 0.2,
+/** What a look's data may leave out (the defaults written in contract/sky.ts). */
+const DEFAULTS = {
+  rimWidth: 0.02,
   corona: 1,
-  bandHaze: linear(PALETTE.accent4).lerp(linear(PALETTE.accent2), 0.35),
-  bandHazeAmount: 0.075,
-  stars: 1,
+  coronaSize: 1,
+  sunGlare: 16,
   starFade: 0.1,
-  sphere: 0,
-  home: 1,
-  moons: 0,
-  bodies: 0,
-  // Nothing until the mid-ground is behind us, then the far rim sinks into the horizon colour.
-  fog: moonHorizon.clone(),
-  fogNear: 195,
-  fogFar: 930,
-  sunColor: new THREE.Color('#fff1dc'),
-  sunIntensity: 4.5,
   shadow: 1,
-  // Violet from above, and from below the lavender the sunlit ground throws back up at walls and undersides.
-  fillSky: new THREE.Color(PALETTE.accent4).lerp(new THREE.Color(PALETTE.glass), 0.1),
-  fillGround: new THREE.Color(PALETTE.groundLight),
-  fillIntensity: 1,
-  // Light bounced off the home planet: gives the faces turned away from the sun some shape.
-  shineColor: new THREE.Color(PALETTE.accent2).lerp(new THREE.Color(PALETTE.glass), 0.5),
-  shineIntensity: 0.5,
-  moteColor: linear(PALETTE.accent3).lerp(linear(PALETTE.hull), 0.45),
-  motes: 1,
-  meteors: true,
-};
+  // The drift the motes always had.
+  moteDrift: [0.16, 0.035, 0.11],
+  cloudLit: '#dcdcdc',
+  cloudShade: '#8f98a8',
+  bloomThreshold: 0.95,
+  bloomStrength: 0.9,
+} as const;
 
-// What the terrain fades the far rim of Mars to: the sky and the haze must meet it exactly.
-const marsHorizon = linear(WORLDS.mars.ground.horizon);
+/** One world's look, from its data. */
+function compileLook(id: WorldId): SkyLook {
+  const def: SkyLookDef = WORLDS[id].sky;
+  // The far ground fades to this, so the sky and the haze meet it exactly.
+  const horizon = skyColor(def.horizon ?? WORLDS[id].ground.horizon);
+  const shine = def.shineFrom ?? [HOME_PLANET.bearing, HOME_PLANET.elevation];
+  const moteDrift = def.moteDrift ?? DEFAULTS.moteDrift;
+  const cloudDrift = def.cloudDrift ?? [0, 0];
+  return {
+    top: skyColor(def.top),
+    mid: skyColor(def.mid),
+    horizon,
+    below: def.below ? skyColor(def.below) : horizon.clone(),
+    rim: def.rim ? skyColor(def.rim) : horizon.clone(),
+    rimAmount: def.rim ? (def.rimAmount ?? 0) : 0,
+    rimWidth: def.rimWidth ?? DEFAULTS.rimWidth,
+    sunGlow: skyColor(def.sunGlow),
+    sunCore: skyColor(def.sunCore),
+    sunRadius: def.sunRadius,
+    warmth: def.warmth ?? 0,
+    corona: def.corona ?? DEFAULTS.corona,
+    coronaSize: def.coronaSize ?? DEFAULTS.coronaSize,
+    sunGlare: def.sunGlare ?? DEFAULTS.sunGlare,
+    bandHaze: def.bandHaze ? skyColor(def.bandHaze) : new THREE.Color(0, 0, 0),
+    bandHazeAmount: def.bandHaze ? (def.bandHazeAmount ?? 0) : 0,
+    stars: def.stars,
+    starFade: def.starFade ?? DEFAULTS.starFade,
+    starCut: def.starCut ?? 0,
+    sphere: def.sphere ?? 0,
+    turn: def.turn ?? 0,
+    bodies: 0,
+    fog: def.fog ? skyColor(def.fog) : horizon.clone(),
+    fogNear: def.fogNear,
+    fogFar: def.fogFar,
+    sunColor: skyColor(def.sunColor),
+    sunIntensity: def.sunIntensity,
+    shadow: def.shadow ?? DEFAULTS.shadow,
+    fillSky: skyColor(def.fillSky),
+    fillGround: skyColor(def.fillGround),
+    fillIntensity: def.fillIntensity,
+    shineColor: def.shineColor ? skyColor(def.shineColor) : new THREE.Color(0, 0, 0),
+    shineIntensity: def.shineColor ? (def.shineIntensity ?? 0) : 0,
+    shineDirection: skyDirection(shine[0], shine[1]),
+    moteColor: def.moteColor ? skyColor(def.moteColor) : new THREE.Color(0, 0, 0),
+    motes: def.moteColor ? (def.motes ?? 0) : 0,
+    moteDrift: new THREE.Vector3(moteDrift[0], moteDrift[1], moteDrift[2]),
+    cloudCover: def.cloudCover ?? 0,
+    cloudFade: 1,
+    cloudLit: skyColor(def.cloudLit ?? DEFAULTS.cloudLit),
+    cloudShade: skyColor(def.cloudShade ?? DEFAULTS.cloudShade),
+    cloudScale: def.cloudScale ?? 1,
+    cloudStretch: def.cloudStretch ?? 1,
+    cloudDrift: new THREE.Vector2(cloudDrift[0], cloudDrift[1]),
+    meteors: def.meteors ?? false,
+    lightning: def.lightning ?? false,
+    bloomThreshold: def.bloomThreshold ?? DEFAULTS.bloomThreshold,
+    bloomStrength: def.bloomStrength ?? DEFAULTS.bloomStrength,
+    lens: def.lens ?? 0,
+    lensRadius: def.lensRadius ?? 0,
+  };
+}
 
-const mars: SkyLook = {
-  // A dusty day: tawny overhead, butterscotch a third of the way up, pale at the horizon.
-  top: linear('#8a5a3c'),
-  mid: linear('#c08c5e'),
-  horizon: marsHorizon,
-  below: marsHorizon.clone(),
-  // The dust scatters the sunlight forward: a pale glare around a small sun, not an orange one.
-  sunGlow: linear('#ffe9cf'),
-  sunCore: new THREE.Color(1, 0.95, 0.86).multiplyScalar(2.3),
-  sunRadius: 1.4,
-  warmth: 0.05,
-  corona: 0.5,
-  bandHaze: moon.bandHaze.clone(),
-  bandHazeAmount: 0,
-  // By day only the brightest few show, faintly, high up where the sky is darkest. (Stars are
-  // added to the picture after it is encoded for the display, so a little goes a long way.)
-  stars: 0.014,
-  starFade: 0.6,
-  sphere: 0,
-  home: 0,
-  moons: 1,
-  bodies: 0,
-  // Dust in the air from close by: the far rim is all but gone.
-  fog: marsHorizon.clone(),
-  fogNear: 55,
-  fogFar: 480,
-  sunColor: new THREE.Color('#fff0dc'),
-  sunIntensity: 3.6,
-  // The dusty sky lights the shadows up.
-  shadow: 0.86,
-  fillSky: new THREE.Color('#e9b98e'),
-  fillGround: new THREE.Color('#c0764c'),
-  fillIntensity: 1.2,
-  // No planet here: a soft orange bounce off the dust, from the side away from the sun.
-  shineColor: new THREE.Color('#ffa46e'),
-  shineIntensity: 0.3,
-  // Pale dust against a pale sky: kept low, or the motes read as sparks.
-  moteColor: linear('#ffdcb8').multiplyScalar(0.3),
-  motes: 1,
-  meteors: false,
-};
+/** Space is the same black everywhere; what little fill there is comes from nowhere in particular. */
+const SPACE_BLACK = '#020309';
+const SPACE_FILL_GROUND = '#4a4470';
+/** Out here nothing bounces light back: a world's fill and second light, thinned. */
+const SPACE_FILL = 0.5;
+const SPACE_SHINE = 0.6;
 
-const black = linear('#020309');
-
-const space: SkyLook = {
-  top: black,
-  mid: black.clone(),
-  horizon: black.clone(),
-  // No ground down there: the sky is the same all the way round.
-  below: black.clone(),
-  sunGlow: moon.sunGlow.clone(),
-  sunCore: moon.sunCore.clone(),
-  sunRadius: 2.1,
-  warmth: 0,
-  corona: 1,
-  bandHaze: moon.bandHaze.clone(),
-  bandHazeAmount: 0.075,
-  stars: 1,
-  starFade: 0.1,
-  sphere: 1,
-  home: 0,
-  moons: 0,
-  bodies: 1,
-  // Pushed out of reach rather than switched off: the fog object must stay.
-  fog: black.clone(),
-  fogNear: 1e5,
-  fogFar: 2e5,
-  sunColor: new THREE.Color('#fff6ea'),
-  sunIntensity: 4.5,
-  shadow: 1,
-  // Nothing bounces light back out here; just enough fill that the far side of a hull is not a hole.
-  fillSky: moon.fillSky.clone(),
-  fillGround: new THREE.Color('#4a4470'),
-  fillIntensity: 0.5,
-  shineColor: moon.shineColor.clone(),
-  shineIntensity: 0.3,
-  moteColor: moon.moteColor.clone(),
-  motes: 0,
-  meteors: false,
-};
-
-/** The look of each world and of space. Read-only: the sky blends into its own scratch copy. */
-export const SKY_LOOKS: Readonly<Record<SkyLookId, Readonly<SkyLook>>> = { moon, mars, space };
+/**
+ * The space near a world: black, stars all round, with that world's sun and light. A world
+ * whose own sky veils the sun (a glare with no disc) shows the home world's sun out here; a
+ * world with no sun at all (no disc and no glare) has none in space either.
+ */
+function compileSpace(world: SkyLook, home: SkyLook): SkyLook {
+  const veiled = world.sunRadius <= 0 && world.corona > 0;
+  const sun = veiled ? home : world;
+  const band = world.bandHazeAmount > 0 ? world : home;
+  const black = skyColor(SPACE_BLACK);
+  return {
+    ...cloneLook(world),
+    top: black,
+    mid: black.clone(),
+    horizon: black.clone(),
+    // No ground down there: the sky is the same all the way round.
+    below: black.clone(),
+    rimAmount: 0,
+    sunGlow: sun.sunGlow.clone(),
+    sunCore: sun.sunCore.clone(),
+    sunRadius: sun.sunRadius,
+    warmth: 0,
+    corona: sun.corona,
+    coronaSize: sun.coronaSize,
+    sunGlare: sun.sunGlare,
+    bandHaze: band.bandHaze.clone(),
+    bandHazeAmount: band.bandHazeAmount,
+    stars: 1,
+    starFade: DEFAULTS.starFade,
+    starCut: 0,
+    sphere: 1,
+    // Out here nothing turns: it is the world left behind that does (its body from space spins).
+    turn: 0,
+    bodies: 1,
+    // Pushed out of reach rather than switched off: the fog object must stay.
+    fog: black.clone(),
+    fogNear: 1e5,
+    fogFar: 2e5,
+    sunColor: sun.sunColor.clone(),
+    sunIntensity: sun.sunIntensity,
+    shadow: 1,
+    // Just enough fill that the far side of a hull is not a hole.
+    fillGround: skyColor(SPACE_FILL_GROUND),
+    fillIntensity: world.fillIntensity * SPACE_FILL,
+    shineIntensity: world.shineIntensity * SPACE_SHINE,
+    motes: 0,
+    cloudCover: 0,
+    meteors: false,
+    lightning: false,
+    bloomThreshold: DEFAULTS.bloomThreshold,
+    bloomStrength: DEFAULTS.bloomStrength,
+    // The stars bend round a hole seen from space through the body the flight hangs there.
+    lens: 0,
+  };
+}
 
 type ColorKey = { [K in keyof SkyLook]: SkyLook[K] extends THREE.Color ? K : never }[keyof SkyLook];
 type NumberKey = { [K in keyof SkyLook]: SkyLook[K] extends number ? K : never }[keyof SkyLook];
@@ -200,6 +239,7 @@ const COLOR_KEYS: readonly ColorKey[] = [
   'mid',
   'horizon',
   'below',
+  'rim',
   'sunGlow',
   'sunCore',
   'bandHaze',
@@ -209,31 +249,81 @@ const COLOR_KEYS: readonly ColorKey[] = [
   'fillGround',
   'shineColor',
   'moteColor',
+  'cloudLit',
+  'cloudShade',
 ];
+/** Blended straight. The haze distances, the star brightness and the lens radius have rules of their own. */
 const NUMBER_KEYS: readonly NumberKey[] = [
+  'rimAmount',
+  'rimWidth',
   'sunRadius',
   'warmth',
   'corona',
+  'coronaSize',
+  'sunGlare',
   'bandHazeAmount',
-  'stars',
   'starFade',
+  'starCut',
   'sphere',
-  'home',
-  'moons',
+  'turn',
   'bodies',
   'sunIntensity',
   'shadow',
   'fillIntensity',
   'shineIntensity',
   'motes',
+  'cloudCover',
+  'cloudFade',
+  'cloudScale',
+  'cloudStretch',
+  'bloomThreshold',
+  'bloomStrength',
+  'lens',
 ];
 
 /** A look of one's own to blend into. */
 export function cloneLook(look: Readonly<SkyLook>): SkyLook {
   const copy = { ...look };
   for (const key of COLOR_KEYS) copy[key] = look[key].clone();
+  copy.shineDirection = look.shineDirection.clone();
+  copy.moteDrift = look.moteDrift.clone();
+  copy.cloudDrift = look.cloudDrift.clone();
   return copy;
 }
+
+const worldLooks = new Map<WorldId, SkyLook>();
+const spaceLooks = new Map<WorldId, SkyLook>();
+for (const id of WORLD_IDS) worldLooks.set(id, compileLook(id));
+{
+  const home = worldLooks.get(HOME_WORLD)!;
+  for (const id of WORLD_IDS) {
+    const look = worldLooks.get(id)!;
+    // A look with no star haze of its own takes the home sky's tint at no strength, so a blend
+    // towards space brings the river in by its strength alone.
+    if (!WORLDS[id].sky.bandHaze) look.bandHaze.copy(home.bandHaze);
+    spaceLooks.set(id, compileSpace(look, home));
+  }
+}
+
+/** The look of a world. Read-only: the sky blends into its own scratch copy. */
+export function lookOf(id: WorldId): Readonly<SkyLook> {
+  return worldLooks.get(id)!;
+}
+
+/** The look of the space near a world. */
+export function spaceNear(id: WorldId): Readonly<SkyLook> {
+  return spaceLooks.get(id)!;
+}
+
+/** A haze distance between two, blended as densities. A distance of nought (haze from the eye on) is a density with no end: held finite. */
+function mixDistance(from: number, to: number, t: number): number {
+  const a = 1 / Math.max(from, 1e-3);
+  const b = 1 / Math.max(to, 1e-3);
+  return 1 / (a + (b - a) * t);
+}
+
+/** How far into a blend with a look that has no cloud the other's layer has thinned to nothing. */
+const CLOUD_GONE = 0.3;
 
 /**
  * Write the blend of two looks into `out`: `t` 0 is `from`, 1 is `to`. Allocates nothing.
@@ -246,7 +336,13 @@ export function mixLook(from: Readonly<SkyLook>, to: Readonly<SkyLook>, t: numbe
     for (let i = 0; i < NUMBER_KEYS.length; i++) out[NUMBER_KEYS[i]] = pure[NUMBER_KEYS[i]];
     out.fogNear = pure.fogNear;
     out.fogFar = pure.fogFar;
+    out.stars = pure.stars;
+    out.lensRadius = pure.lensRadius;
+    out.shineDirection.copy(pure.shineDirection);
+    out.moteDrift.copy(pure.moteDrift);
+    out.cloudDrift.copy(pure.cloudDrift);
     out.meteors = pure.meteors;
+    out.lightning = pure.lightning;
     return out;
   }
   for (let i = 0; i < COLOR_KEYS.length; i++) {
@@ -259,12 +355,43 @@ export function mixLook(from: Readonly<SkyLook>, to: Readonly<SkyLook>, t: numbe
   }
   // Haze is felt as a density, the inverse of its distance: blended that way it thins evenly
   // on the way up to space instead of vanishing in the first tenth of the climb.
-  out.fogNear = 1 / (1 / from.fogNear + (1 / to.fogNear - 1 / from.fogNear) * t);
-  out.fogFar = 1 / (1 / from.fogFar + (1 / to.fogFar - 1 / from.fogFar) * t);
+  out.fogNear = mixDistance(from.fogNear, to.fogNear, t);
+  out.fogFar = mixDistance(from.fogFar, to.fogFar, t);
+  // Clouds keep the colours, the size and the drift of whichever look has them: a look with
+  // none would otherwise bring the other's in tinted and sized by values it never shows.
+  const cloudsFrom = from.cloudCover * (1 - t);
+  const cloudsTo = to.cloudCover * t;
+  if (cloudsFrom + cloudsTo > 0) {
+    const share = cloudsTo / (cloudsFrom + cloudsTo);
+    out.cloudLit.lerpColors(from.cloudLit, to.cloudLit, share);
+    out.cloudShade.lerpColors(from.cloudShade, to.cloudShade, share);
+    out.cloudScale = from.cloudScale + (to.cloudScale - from.cloudScale) * share;
+    out.cloudStretch = from.cloudStretch + (to.cloudStretch - from.cloudStretch) * share;
+    out.cloudDrift.lerpVectors(from.cloudDrift, to.cloudDrift, share);
+  } else out.cloudDrift.lerpVectors(from.cloudDrift, to.cloudDrift, t);
+  // A look with no cloud takes the other's layer away by thinning it where it stands, and has
+  // it gone CLOUD_GONE of the way there. Shrunk towards no cover instead, its last heaps are
+  // lone soft slabs high overhead, and so is any heap under the long lens that follows a
+  // ship up: the layer must be out of the sky before the climb looks straight up through it.
+  if (from.cloudCover > 0 !== to.cloudCover > 0) {
+    const has = from.cloudCover > 0 ? from : to;
+    const gone = THREE.MathUtils.smoothstep(has === from ? t : 1 - t, 0, CLOUD_GONE);
+    out.cloudCover = has.cloudCover;
+    out.cloudFade = has.cloudFade * (1 - gone);
+  }
   // Stars go out quickly as a sky brightens: blended as a ratio, half way to a daytime sky
   // they are already faint, where a straight blend would leave white dots on a tan sky.
   const dim = Math.max(from.stars, 1e-3);
   out.stars = dim * Math.pow(Math.max(to.stars, 1e-3) / dim, t);
+  // The lens keeps the size of whichever look has one; only its strength fades.
+  const lensFrom = from.lens * (1 - t);
+  const lensTo = to.lens * t;
+  out.lensRadius = lensFrom + lensTo > 0 ? (from.lensRadius * lensFrom + to.lensRadius * lensTo) / (lensFrom + lensTo) : 0;
+  out.shineDirection.lerpVectors(from.shineDirection, to.shineDirection, t);
+  if (out.shineDirection.lengthSq() > 1e-8) out.shineDirection.normalize();
+  else out.shineDirection.copy(to.shineDirection);
+  out.moteDrift.lerpVectors(from.moteDrift, to.moteDrift, t);
   out.meteors = t < 0.5 ? from.meteors : to.meteors;
+  out.lightning = t < 0.5 ? from.lightning : to.lightning;
   return out;
 }

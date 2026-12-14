@@ -245,6 +245,8 @@ export interface WayfindingStyle {
   lampSpacing?: number;
   /** Roads that get no lamp posts; their studs and signs stay. */
   unlit?(track: Track): boolean;
+  /** Metres added to the distance on every exit sign: how far past the end of the open road the place itself begins. Default 0. */
+  signReach?: number;
 }
 
 export interface Wayfinding {
@@ -346,7 +348,7 @@ export function createWayfinding(
           const px = at.x + reach * Math.cos(heading);
           const pz = at.z - reach * Math.sin(heading);
           if (site.zoneGap(px, pz) < ZONE_MARGIN + 0.6 || site.roadGap(px, pz) < 1 || site.claimGap(px, pz, 0.6) < 0) clear = false;
-          if (nearFork(px, pz, SIGN_CLEAR) || chordGap(px, pz) < CHORD_BERTH || site.clearGap(px, pz) < 0.6) clear = false;
+          if (nearFork(px, pz, SIGN_CLEAR) || chordGap(px, pz) < CHORD_BERTH || site.clearGap(px, pz) < 0.6 || !site.firm(px, pz, 0.6)) clear = false;
         }
         if (!clear) continue;
         // The way straight on goes on top, then the turns from left to right.
@@ -379,7 +381,7 @@ export function createWayfinding(
       if (s < lo || s > hi) continue;
       const mast = beside(track, s, side * (track.path.width / 2 + OVERHEAD.setback));
       if (site.zoneGap(mast.x, mast.z) < ZONE_MARGIN + 0.8 || site.roadGap(mast.x, mast.z) < 1.5 || site.claimGap(mast.x, mast.z, 0.8) < 0) continue;
-      if (nearFork(mast.x, mast.z, SIGN_CLEAR) || chordGap(mast.x, mast.z) < CHORD_BERTH || site.clearGap(mast.x, mast.z) < 0.8) continue;
+      if (nearFork(mast.x, mast.z, SIGN_CLEAR) || chordGap(mast.x, mast.z) < CHORD_BERTH || site.clearGap(mast.x, mast.z) < 0.8 || !site.firm(mast.x, mast.z, 0.8)) continue;
       // The plate is in the air, but the air above a disc belongs to its place as well, and
       // so does the air over ground that is kept bare for rovers coming down.
       if ([-1, 1].some((end) => {
@@ -456,6 +458,7 @@ export function createWayfinding(
     }
   }
 
+  const reach = style.signReach ?? 0;
   for (const track of tracks) {
     const [from, to] = openOf(track);
     // A road with a fork on it is signed by the fork: those name the way straight on as well.
@@ -470,7 +473,7 @@ export function createWayfinding(
       const hi = fromStart ? (from + to) / 2 : to - 8;
       const other = track.ends[fromStart ? 1 : 0];
       if (other) {
-        stand(track, s, lo, hi, dir, dir, [{ zone: other, metres: round(to - from - lead), turn: 0 }]);
+        stand(track, s, lo, hi, dir, dir, [{ zone: other, metres: round(to - from - lead + reach), turn: 0 }]);
         continue;
       }
       // This road runs down to a fork: name both ways on from there. On a short branch the
@@ -480,7 +483,7 @@ export function createWayfinding(
       const hostOpen = openOf(fork.host);
       const rows: Row[] = [];
       fork.host.ends.forEach((zone, k) => {
-        if (zone) rows.push({ zone, metres: round(to - from - lead + (k === 0 ? fork.s - hostOpen[0] : hostOpen[1] - fork.s)), turn: 0 });
+        if (zone) rows.push({ zone, metres: round(to - from - lead + reach + (k === 0 ? fork.s - hostOpen[0] : hostOpen[1] - fork.s)), turn: 0 });
       });
       // Nearest first: both lie straight on from here.
       rows.sort((a, b) => a.metres - b.metres);
@@ -511,7 +514,8 @@ export function createWayfinding(
     !runsWide(x, z) &&
     chordGap(x, z) >= CHORD_BERTH &&
     site.claimGap(x, z, 0.6) >= 0.3 &&
-    site.clearGap(x, z) >= 0.6;
+    site.clearGap(x, z) >= 0.6 &&
+    site.firm(x, z, 0.5);
 
   for (const track of tracks) {
     const hw = track.path.width / 2;
@@ -548,12 +552,14 @@ export function createWayfinding(
 
     // Studs along both edges, in pairs across the road; every other pair is optional detail.
     const pairs = Math.max(2, Math.round(track.length / STUD_SPACING));
-    for (let n = 0; n <= pairs; n++) {
+    // A loop's last pair would stand on its first.
+    const last = track.path.closed ? pairs - 1 : pairs;
+    for (let n = 0; n <= last; n++) {
       const s = (track.length * n) / pairs;
       for (const side of [-1, 1]) {
         const at = beside(track, s, side * (hw + STUD_SETBACK));
-        // Not on a disc, and not across the mouth of a road that joins this one.
-        if (site.zoneGap(at.x, at.z) < ZONE_MARGIN + 0.6 || site.roadGap(at.x, at.z) < 0.2) continue;
+        // Not on a disc, not across the mouth of a road that joins this one, not off a deck.
+        if (site.zoneGap(at.x, at.z) < ZONE_MARGIN + 0.6 || site.roadGap(at.x, at.z) < 0.2 || !site.firm(at.x, at.z, 0.3)) continue;
         studs.push({ x: at.x, z: at.z, heading: Math.atan2(-at.tx, -at.tz), color: studColor(side), optional: n % 2 === 1 });
       }
     }
@@ -687,7 +693,7 @@ export function createWayfinding(
       const px = sx + ux * d;
       const pz = sz + uz * d;
       site.claim(px, pz, 2.2);
-      if (site.zoneGap(px, pz) < ZONE_MARGIN + 0.6 || site.roadGap(px, pz) < 0.9) continue;
+      if (site.zoneGap(px, pz) < ZONE_MARGIN + 0.6 || site.roadGap(px, pz) < 0.9 || !site.firm(px, pz, 0.3)) continue;
       trail.push({ x: px, z: pz, heading, color: tint, optional: false });
     }
   };

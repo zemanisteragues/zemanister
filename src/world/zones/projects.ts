@@ -9,7 +9,14 @@
  * Everything static is sculpted into four shared meshes (painted, self-lit, additive, ground
  * markings) and the screens share atlas textures, so the docks, the slipway and the yards cost
  * the same dozen draw calls however many projects there are. What grows with the row is the
- * kit's part: a beacon pad and a loose prop or two per bay.
+ * kit's part: a beacon pad and a loose prop or two per bay. The work light of each service yard
+ * gives way when the rover rams its mast: it is cut out of the shared meshes for as long as it
+ * lies broken, and costs nothing extra while it stands.
+ *
+ * THE BAY OF THIS VERY SITE (the project WORKSHOP.project) has no page to open while the
+ * content gives it no link: its pad offers the quick trip to the workshop on Ceres, the place
+ * that shows how the site is built, and leaves word there (WORKSHOP_CALL) so that the visitor
+ * is pointed at it on arrival. A link the owner adds to the project wins, as for every project.
  *
  * Review aid: `?bays=9` previews the row with nine projects (the owner's list repeated or cut
  * short), `?bays=stress` gives the first bay a very long title and every tag, `?bays=9-stress`
@@ -18,8 +25,11 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { CONFIG, zoneById } from '../../config';
+import { tour } from '../../core/tour';
 import type { Project } from '../../content';
-import type { CardData, GameContext, System } from '../../types';
+import { WORKSHOP, WORKSHOP_CALL } from '../../contract/workshop';
+import type { BreakableHandle, CardData, GameContext, System } from '../../types';
+import { carveBreakable } from '../breakage';
 import { glow, holo, mat } from '../materials';
 import {
   createPropSet,
@@ -45,7 +55,8 @@ import type { ScreenSpec } from './projects/panels';
 import { Sculpt, createStage, drum, placed } from './projects/sculpt';
 import { SLIPWAY, buildSlipway, buildTicker, buildWelder, tickerRings } from './projects/slipway';
 import { C } from './projects/tones';
-import { YARD, buildFuelFarm, buildPowerYard } from './projects/yards';
+import { WORK_LIGHT, YARD, buildFuelFarm, buildPowerYard } from './projects/yards';
+import type { WorkLight } from './projects/yards';
 
 const MAX_BAYS = 12;
 
@@ -235,8 +246,9 @@ export function createProjectsZone(ctx: GameContext): System {
   // Service yards in the southern corners: kit tank and solar array, local pipework around them.
   const fuel = layout.fuelYard;
   const power = layout.powerYard;
-  placed(stage, { p: [fuel.x, ground, fuel.z], r: [0, fuel.heading, 0] }, () => buildFuelFarm(stage));
-  placed(stage, { p: [power.x, ground, power.z], r: [0, power.heading, 0] }, () => buildPowerYard(stage));
+  const workLights: { yard: { x: number; z: number; heading: number }; light: WorkLight }[] = [];
+  placed(stage, { p: [fuel.x, ground, fuel.z], r: [0, fuel.heading, 0] }, () => workLights.push({ yard: fuel, light: buildFuelFarm(stage) }));
+  placed(stage, { p: [power.x, ground, power.z], r: [0, power.heading, 0] }, () => workLights.push({ yard: power, light: buildPowerYard(stage) }));
   props.place(makeTank({ color: zone.color }), { ...fromDock(fuel, YARD.tank[0], YARD.tank[1]), heading: fuel.heading });
   // The array looks at the sun, whichever way the yard itself is turned.
   props.place(makeSolarArray({ panels: 3 }), { ...fromDock(power, YARD.solar[0], YARD.solar[1]), heading: -THREE.MathUtils.degToRad(CONFIG.sky.sunBearing) });
@@ -264,8 +276,8 @@ export function createProjectsZone(ctx: GameContext): System {
   holoMaterial.forceSinglePass = true;
   disposables.push(paintMaterial, decalMaterial, glowMaterial, holoMaterial);
 
-  const addMesh = (sculpt: Sculpt, material: THREE.Material, name: string, cast: boolean, receive: boolean): void => {
-    if (sculpt.empty) return;
+  const addMesh = (sculpt: Sculpt, material: THREE.Material, name: string, cast: boolean, receive: boolean): THREE.Mesh | null => {
+    if (sculpt.empty) return null;
     const geometry = sculpt.build();
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = name;
@@ -273,10 +285,11 @@ export function createProjectsZone(ctx: GameContext): System {
     mesh.receiveShadow = receive;
     props.add(mesh);
     disposables.push(geometry);
+    return mesh;
   };
-  addMesh(stage.paint, paintMaterial, 'hangar-row', true, true);
+  const structures = addMesh(stage.paint, paintMaterial, 'hangar-row', true, true);
   addMesh(stage.decal, decalMaterial, 'hangar-row-markings', false, true);
-  addMesh(stage.glow, glowMaterial, 'hangar-row-lights', false, false);
+  const lights = addMesh(stage.glow, glowMaterial, 'hangar-row-lights', false, false);
   addMesh(stage.holo, holoMaterial, 'hangar-row-beams', false, false);
 
   const bayScreens = buildBayScreens(screens, layout.screenWidth, layout.screenHeight);
@@ -284,19 +297,77 @@ export function createProjectsZone(ctx: GameContext): System {
   disposables.push(bayScreens);
 
   /* -------------------------------------------------------------- colliders */
+  /** In step with `stage.solids`: the collider made from each (null where a hull could not be built). */
+  const solidColliders: (RAPIER.Collider | null)[] = [];
   for (const solid of stage.solids) {
+    let collider: RAPIER.Collider | null = null;
     if (solid.kind === 'cylinder') {
-      colliders.push(
-        ctx.physics.addStatic(ctx.rapier.ColliderDesc.cylinder(solid.halfHeight, solid.radius), {
-          position: { x: solid.x, y: solid.y, z: solid.z },
-          friction: 0.8,
-        }),
-      );
+      collider = ctx.physics.addStatic(ctx.rapier.ColliderDesc.cylinder(solid.halfHeight, solid.radius), {
+        position: { x: solid.x, y: solid.y, z: solid.z },
+        friction: 0.8,
+      });
     } else {
       const desc = ctx.rapier.ColliderDesc.convexHull(new Float32Array(solid.points));
-      if (desc) colliders.push(ctx.physics.addStatic(desc, { friction: 0.8 }));
+      if (desc) collider = ctx.physics.addStatic(desc, { friction: 0.8 });
     }
+    solidColliders.push(collider);
+    if (collider) colliders.push(collider);
   }
+
+  /* ----------------------------------------------------------- work lights */
+  // Rammed, a work light snaps off its foot and comes down with arm and lamp, the lamp dark.
+  const fragile: { name: string; x: number; z: number; handle: BreakableHandle }[] = [];
+  for (const { yard, light } of workLights) {
+    const mast = solidColliders[light.solid];
+    if (!mast || !structures || !lights) continue;
+    const at = fromDock(yard, light.x, light.z);
+    const { height: H, foot, top, head, headHalf } = WORK_LIGHT;
+    // The box that is cut out stands on the mast and lies along the lamp arm, which leaves the
+    // mast at an angle: only that narrow strip, because the yard's other equipment stands
+    // within a metre. The mast being its middle also keeps the origin of what falls inside it.
+    const armX = light.lean * head[0];
+    const armZ = head[2];
+    const arm = Math.hypot(armX, armZ);
+    const turn = Math.atan2(-armZ, armX);
+    const cos = Math.abs(armX) / arm;
+    const sin = Math.abs(armZ) / arm;
+    const halfAlong = arm + headHalf[0] * cos + headHalf[2] * sin + 0.06;
+    const halfAcross = headHalf[0] * sin + headHalf[2] * cos + 0.05;
+    const middle = (foot + top + 0.06) / 2;
+    const R = ctx.rapier;
+    fragile.push({
+      name: `work-light-${yard === fuel ? 'fuel' : 'power'}`,
+      x: at.x,
+      z: at.z,
+      handle: carveBreakable(ctx, {
+        kind: 'post',
+        lit: true,
+        meshes: [structures, lights],
+        region: { x: at.x, z: at.z, halfX: halfAlong, halfZ: halfAcross, heading: yard.heading + turn, y0: ground - 0.05, y1: ground + top + 0.06 },
+        stumpTop: ground + foot,
+        colliders: [mast],
+        mass: 18,
+        // What may be struck is the mast, not the lamp out on its arm.
+        radius: 0.3,
+        shapes: () => {
+          // The mast as a six-sided prism (a true cylinder never stops rolling) and the lamp
+          // housing, which lies along the box's own X and is square to the yard, not to the box.
+          const points = new Float32Array(36);
+          for (let i = 0; i < 12; i++) {
+            const a = ((i % 6) + 0.5) * (Math.PI / 3);
+            points.set([Math.sin(a) * 0.1, (i < 6 ? foot + 0.06 : H) - middle, Math.cos(a) * 0.1], i * 3);
+          }
+          const shaft = R.ColliderDesc.convexHull(points) ?? R.ColliderDesc.cuboid(0.1, (H - foot) / 2, 0.1).setTranslation(0, (H + foot) / 2 - middle, 0);
+          const housing = R.ColliderDesc.cuboid(headHalf[0], headHalf[1], headHalf[2])
+            .setTranslation(arm, head[1] - middle, 0)
+            .setRotation({ x: 0, y: Math.sin(-turn / 2), z: 0, w: Math.cos(-turn / 2) });
+          return [shaft, housing];
+        },
+      }),
+    });
+  }
+  // For tests and the console: `scene.getObjectByName('zone-projects').userData.breakables`.
+  props.group.userData.breakables = fragile;
 
   /* ------------------------------------------------- pads and their cards */
   // The bay the rover is parked at answers: a frame of light round its screen and a spotlight
@@ -330,6 +401,23 @@ export function createProjectsZone(ctx: GameContext): System {
   let focusLevel = 0;
   let focusTarget = 0;
 
+  /** This very site's bay has no page to open: it offers the trip to the place that shows how the site is built. The prompt says it is a trip; this says so if it cannot be taken. */
+  const toWorkshop = (): void => {
+    WORKSHOP_CALL.due = true;
+    ctx.events.emit('ui:travel', { id: WORKSHOP.zone });
+    // The UI refuses a trip without a word (photo mode, a transit, a ship's trip), but for a running Grand Tour, which it speaks for. One to another world that it takes has set `state.transit` by now.
+    if (ctx.state.transit) return;
+    WORKSHOP_CALL.due = false;
+    // A Grand Tour's clock runs: the interface has said why itself.
+    if (tour.running) return;
+    ctx.audio?.play('buzzer');
+    ctx.events.emit('ui:notice', { text: 'Not now.' });
+  };
+  // A trip whose load failed leaves no call standing.
+  const offTransit = ctx.events.on('ui:transit', ({ active, arrived }) => {
+    if (!active && !arrived) WORKSHOP_CALL.due = false;
+  });
+
   projects.forEach((project, i) => {
     const slot = layout.slots[i];
     const accent = project.accent || zone.color;
@@ -339,11 +427,11 @@ export function createProjectsZone(ctx: GameContext): System {
         id: `projects-${project.id}`,
         position: new THREE.Vector3(slot.padX, ground, slot.padZ),
         radius: layout.padReach,
-        prompt: primary ? 'Open project' : 'Read the full story',
+        prompt: primary ? 'Open project' : project.id === WORKSHOP.project ? 'Quick trip: the Workshop on Ceres' : 'Read the full story',
         card: cardFor(project, i),
         href: primary?.href,
-        // A project with no page of its own still answers: its pad opens the written portfolio.
-        onActivate: primary ? undefined : () => ctx.events.emit('ui:page'),
+        // A project with no page of its own still answers: its pad opens the written portfolio (this site's own: the trip to its workshop).
+        onActivate: primary ? undefined : project.id === WORKSHOP.project ? toWorkshop : () => ctx.events.emit('ui:page'),
         onFocus: () => {
           focusBay = i;
           focusTarget = 1;
@@ -439,6 +527,11 @@ export function createProjectsZone(ctx: GameContext): System {
       }
     },
     dispose() {
+      offTransit();
+      // First, while the colliders and the meshes still exist: what lies broken is put back.
+      for (const { handle } of fragile) handle.remove();
+      fragile.length = 0;
+      delete props.group.userData.breakables;
       for (const collider of colliders) ctx.physics.removeStatic(collider);
       colliders.length = 0;
       props.dispose();

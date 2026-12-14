@@ -21,6 +21,8 @@ const MARKERS = 10;
 const MARKER_MASS = 16;
 /** They stand between this far and this far inside the edge of the drivable ground. */
 const BAND = [30, 8] as const;
+/** No two stand closer than this. */
+const APART = 70;
 
 export interface RimMarkers {
   /** They break when rammed. */
@@ -68,6 +70,8 @@ export function createRimMarkers(ctx: GameContext, site: Site, sectors: Sectors,
         const x = cx + Math.cos(angle) * r;
         const z = cz + Math.sin(angle) * r;
         if (site.zoneGap(x, z) < 12 || site.roadGap(x, z) < 12 || site.craterT(x, z) < 1.25 || site.claimGap(x, z, 1) < 5 || site.clearGap(x, z) < 1.2) continue;
+        // Two slices can both like the rise on the line between them: a ring, not pairs.
+        if (markers.some((other) => Math.hypot(x - other.x, z - other.z) < APART)) continue;
         const height = terrain.heightAt(x, z);
         if (height > bestHeight) {
           bestHeight = height;

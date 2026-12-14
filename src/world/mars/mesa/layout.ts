@@ -56,22 +56,35 @@ export const STRIP = {
   step: 5,
 } as const;
 
+/**
+ * The sand trap across the far end of the strip, metres from the lip: soft ground that takes
+ * the speed off a rover rolling north before it reaches the board and the rim wall behind it.
+ * The longest leap comes down 3 m short of it.
+ */
+export const TRAP = { from: 52.5, to: 65 } as const;
+
 /** The results board across the far end of the strip, facing the lip. */
-export const BOARD = { x: X0, z: -153, width: 10, height: 5, clearance: 2.4 } as const;
+export const BOARD = { x: X0, z: -153, width: 12, height: 6, clearance: 2.6 } as const;
 
 /** The lookout on the south-west corner of the top, well away from the runway. */
-export const LOOKOUT = { x: X0 - 23, z: -34.5 } as const;
+export const LOOKOUT = { x: X0 - 17.5, z: -29.5 } as const;
 
-/** The marked way round the west side of the mesa, from the strip back towards the foot: an arc about the mesa's centre. */
-export const WAY_BACK = { radius: 47, from: 24, to: 150 } as const;
+/**
+ * The marked way round the west side of the mesa, from the strip back towards the foot: an arc
+ * about the mesa's centre, in degrees round from north towards the west. It keeps 4 m off the
+ * cliff foot and swings out round the shoulder the mesa has in the south-west.
+ */
+export const WAY_BACK = { from: 32, to: 146, radius: 45.3, shoulder: 47.4 } as const;
 
 /** Scene z of the point `metres` north of the lip. */
 export function stripZ(metres: number): number {
   return LIP_Z - metres;
 }
 
-/** A point on the way back: `degrees` round from north towards the west. */
-export function wayBack(degrees: number, radius: number = WAY_BACK.radius): { x: number; z: number } {
+/** A point on the way back, `degrees` round, `out` metres to the outside of the line. */
+export function wayBack(degrees: number, out = 0): { x: number; z: number } {
   const a = (degrees * Math.PI) / 180;
+  const swing = Math.min(1, Math.max(0, (degrees - 100) / 24));
+  const radius = WAY_BACK.radius + (WAY_BACK.shoulder - WAY_BACK.radius) * swing + out;
   return { x: MESA_X - radius * Math.sin(a), z: MESA_Z - radius * Math.cos(a) };
 }

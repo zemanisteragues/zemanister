@@ -1,4 +1,5 @@
-/* Modal dialogs: the pause / help overlay, the map and the records. */
+/* Modal dialogs: the pause / help overlay, the map, the records and the flight's destination
+   chooser; and the world picker the map and the chooser share. */
 
 .overlay {
   position: absolute;
@@ -323,6 +324,11 @@
   gap: 6px;
 }
 
+/* A world with one place: its tile takes the row, so a long line under its name is not cut. */
+.travel-groups .travel-list > li:only-child {
+  grid-column: 1 / -1;
+}
+
 .ui .travel {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -433,7 +439,7 @@
   gap: 12px;
 }
 
-/* The other worlds, beside the heading of the list: a whole world as one small button. */
+/* The way to the other worlds, beside the heading of the list: one small button. */
 .pause-travel-head {
   display: flex;
   align-items: center;
@@ -446,22 +452,15 @@
   margin-bottom: 0;
 }
 
-.travel-worlds {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-  /* Taller than the heading's line, without making its row any taller. */
-  margin: -8px 0;
-}
-
 .ui .travel-world {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-height: 26px;
-  padding: 0 7px 0 9px;
-  border: 1px solid var(--line);
+  /* Taller than the heading's line, without making its row any taller. */
+  margin: -8px 0;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--line-strong);
   border-radius: 9px;
   background: var(--raise);
   font-size: 12.5px;
@@ -473,25 +472,26 @@
     border-color 0.15s ease;
 }
 
-/* A small globe where a place has its dot. */
-.travel-world .travel-dot {
-  width: 11px;
-  height: 11px;
-  background: radial-gradient(circle at 34% 30%, color-mix(in srgb, var(--zone) 70%, #fff), var(--zone) 58%, color-mix(in srgb, var(--zone) 55%, #000));
-  box-shadow: none;
-}
-
 .travel-world .ico {
-  width: 13px;
-  height: 13px;
-  color: var(--muted);
+  width: 16px;
+  height: 16px;
+  color: var(--accent-2);
 }
 
 @media (hover: hover) {
   .ui .travel-world:hover {
-    border-color: var(--zone);
-    background: color-mix(in srgb, var(--zone) 14%, transparent);
+    border-color: var(--accent-2);
+    background: color-mix(in srgb, var(--accent-2) 12%, transparent);
   }
+}
+
+/* A place of a loaded world that is not built yet: said quietly. */
+.travel-waking {
+  flex: none;
+  color: var(--muted);
+  font: 600 9px/1.3 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 
 .ui .travel-compact .travel {
@@ -515,23 +515,466 @@
   align-items: center;
 }
 
-/* The switch between worlds, and under it the map it switches. */
+/* The bar that steps between worlds, and under it the map it turns. */
 .map-main {
   display: grid;
+  /* One column no wider than the dialog gives it: the bar's own width must not stretch it,
+     and the map with it, over the list beside them. */
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 14px;
   min-width: 0;
 }
 
-.seg-lock {
-  display: inline-block;
-  margin: -2px -2px -2px 5px;
-  vertical-align: -2px;
+.wbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 430px;
+  /* As tall as the switch it replaced: the map under it stays where it was. */
+  min-height: 38px;
 }
 
-.seg-lock .ico {
-  width: 13px;
-  height: 13px;
+.ui .wbar-step,
+.ui .wbar-all {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  min-width: 36px;
+  min-height: 36px;
+  justify-content: center;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raise);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.wbar-step .ico {
+  width: 16px;
+  height: 16px;
+}
+
+.wbar-step-name:first-child {
+  padding-left: 5px;
+}
+
+.wbar-step-name:last-child {
+  padding-right: 5px;
+}
+
+.ui .wbar-all {
+  gap: 7px;
+  padding: 0 11px 0 9px;
+  border-color: var(--line-strong);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wbar-all .ico {
+  width: 18px;
+  height: 18px;
+  color: var(--accent-2);
+}
+
+@media (hover: hover) {
+  .ui .wbar-step:hover,
+  .ui .wbar-all:hover {
+    border-color: color-mix(in srgb, var(--ink) 55%, transparent);
+    color: var(--ink);
+  }
+}
+
+/* The world on show, between the two steps. */
+.wbar-now {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* Room either side of the body for a ring. */
+.wbar-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 20px;
+}
+
+.wbar-glyph svg {
+  width: 18px;
+  height: 18px;
+  overflow: visible;
+}
+
+.wbar-lock {
+  display: inline-flex;
+}
+
+.wbar-lock .ico {
+  width: 14px;
+  height: 14px;
+  color: var(--accent-3);
+}
+
+/* The world picker in place of the map: one column, the string across it. */
+.modal-map[data-mode='worlds'] .modal-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.map-worlds {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------- world picker */
+
+/* Every world as a bead on one string, outward from the sun. `--wp-r` is the radius of a
+   bead's body; a ring reaches beyond it, into room the row keeps free. `--wp-axis` tells the
+   script which way the string runs. The sun's column, then one for each of the twelve worlds. */
+.wp {
+  --wp-r: 18px;
+  --wp-axis: x;
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px repeat(12, minmax(0, 1fr));
+  align-items: start;
+  min-width: 0;
+}
+
+/* The string, from the sun to the last bead: it ends half a column (a twenty-fourth of the twelve) short of the right edge. */
+.wp::before {
+  content: '';
+  position: absolute;
+  top: calc(6px + var(--wp-r) * 2.1);
+  right: calc((100% - 20px) / 24);
+  left: 10px;
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.wp-sun {
+  position: relative;
+  justify-self: center;
+  width: 12px;
+  height: 12px;
+  margin-top: calc(var(--wp-r) * 2.1);
+  border-radius: 50%;
+  background: var(--accent-3);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent-3) 22%, transparent),
+    0 0 0 9px color-mix(in srgb, var(--accent-3) 9%, transparent);
+}
+
+.ui .wp-bead {
+  position: relative;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  min-width: 0;
+  padding: 6px 1px 8px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  text-align: center;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+@media (hover: hover) {
+  .ui .wp-bead:hover {
+    background: var(--raise);
+  }
+}
+
+.ui .wp-bead[aria-checked='true'] {
+  border-color: color-mix(in srgb, var(--world) 70%, transparent);
+  background: color-mix(in srgb, var(--world) 11%, transparent);
+}
+
+/* Tall enough for a ring seen nearly face-on. */
+.wp-glyph {
+  display: grid;
+  place-items: center;
+  width: calc(var(--wp-r) * 2);
+  height: calc(var(--wp-r) * 4.2);
+}
+
+.wp-glyph svg,
+.wd-glyph svg,
+.rec-world-glyph svg {
+  width: 100%;
+  overflow: visible;
+}
+
+.wp-glyph svg {
+  height: calc(var(--wp-r) * 2);
+}
+
+/* A world out of reach is there to be read about, not dressed up. */
+.wp-bead[data-state='locked'] .wp-glyph {
+  opacity: 0.6;
+}
+
+.wp-text {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.wp-head {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+}
+
+.wp-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.wp-bead .wp-badge {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+}
+
+/* Where the world stands for the visitor: a mark on the lower edge of its body. */
+.wp-state {
+  position: absolute;
+  top: calc(6px + var(--wp-r) * 3.1 - 5px);
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--muted);
+  font: 700 8.5px/1 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.wp-mark {
+  width: 11px;
+  height: 11px;
+}
+
+.wp-mark:empty {
+  display: none;
+}
+
+/* Across the string only the two shortest words are written out; the rest are marks, and the
+   panel beside the string says them in full. */
+.wp-word,
+.wp-why,
+.wp-tagline {
+  display: none;
+}
+
+.wp-bead[data-state='here'] .wp-word,
+.wp-bead[data-state='new'] .wp-word {
+  display: inline;
+}
+
+.wp-bead[data-state='here'] .wp-state {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.wp-bead[data-state='new'] .wp-state {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.wp-bead[data-state='visited'] .wp-state {
+  color: var(--accent-2);
+}
+
+.wp-bead[data-state='failed'] .wp-state {
+  color: var(--danger);
+}
+
+/* Loading: a small turning arc. It waits a moment, so a quick fetch never shows it. */
+.wp-bead[data-state='loading'] .wp-state::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--line-strong);
+  border-top-color: var(--accent-2);
+  border-radius: 50%;
+  animation: wp-turn 0.8s linear infinite;
+}
+
+@keyframes wp-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The chapter read there, as a line of the story the string tells. */
+.wp-chapter {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wp-chapter-title {
+  max-width: 100%;
+  color: var(--world);
+  font: 600 8.5px/1.3 var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+
+/* Under a bead the mark has a column's width, and neighbours either side. */
+.wp-chapter .tag-placeholder {
+  padding: 2px 3px 1px;
+  font-size: 7.5px;
+  letter-spacing: 0.04em;
+}
+
+/* The lines of the bead in focus, at reading size, with what can be done about it. */
+.wd {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 20px;
+  min-width: 0;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--raise);
+}
+
+/* Room all round the body for a ring. */
+.wd-glyph {
+  display: grid;
+  place-items: center;
+  width: 132px;
+  height: 124px;
+}
+
+.wd-glyph svg {
+  width: 58px;
+  height: 58px;
+}
+
+.wd-text {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wd-state {
+  color: var(--accent-2);
+  font: 600 10.5px/1.3 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.wd-state-short {
+  display: none;
+}
+
+.wd[data-state='locked'] .wd-state {
+  color: var(--accent-3);
+}
+
+.wd[data-state='failed'] .wd-state {
+  color: var(--danger);
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.wd-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wd-name {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.wd-tagline {
+  color: var(--ink-soft);
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+
+.wd-chapter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+  margin-top: 4px;
+}
+
+.wd-chapter-k {
+  color: var(--muted);
+  font: 600 9.5px/1.3 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.wd-chapter-title {
+  color: var(--world);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.wd-chapter-intro {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.wd-actions {
+  display: grid;
+  gap: 8px;
+  min-width: 196px;
+}
+
+/* --------------------------------------------------------------- chooser */
+
+.modal-chooser .modal-body {
+  display: grid;
+  align-content: start;
+  gap: 18px;
 }
 
 .map-figure {
@@ -650,7 +1093,8 @@
   font-size: 13.5px;
 }
 
-/* One block per world, named only when there is more than one. */
+/* One block per world, named only when there is more than one: then each folds, and the
+   rover's world is the one open. */
 .rec-world + .rec-world {
   margin-top: 8px;
 }
@@ -659,18 +1103,77 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 10px;
-  color: var(--muted);
-  font: 600 10.5px/1 var(--font-mono);
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
+  min-height: 44px;
+  padding: 5px 12px 5px 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raise);
+  cursor: pointer;
+  list-style: none;
+  pointer-events: auto;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
-.rec-world-h::after {
-  content: '';
-  flex: 1 1 auto;
-  height: 1px;
-  background: var(--line);
+.rec-world-h::-webkit-details-marker {
+  display: none;
+}
+
+@media (hover: hover) {
+  .rec-world-h:hover {
+    border-color: var(--world);
+    background: color-mix(in srgb, var(--world) 10%, transparent);
+  }
+}
+
+.rec-world[open] > .rec-world-h {
+  margin-bottom: 10px;
+  border-color: color-mix(in srgb, var(--world) 60%, transparent);
+}
+
+/* Room either side of the body for a ring. */
+.rec-world-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 52px;
+  height: 24px;
+}
+
+.rec-world-glyph svg {
+  width: 22px;
+  height: 22px;
+}
+
+.rec-world-name {
+  margin-right: auto;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.rec-world-medals {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.rec-world-count {
+  color: var(--muted);
+  font: 600 11px/1.3 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rec-world-fold {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  transition: transform 0.18s var(--ease-out);
+}
+
+.rec-world[open] .rec-world-fold {
+  transform: rotate(90deg);
 }
 
 /* Columns, not a grid: the places hold different numbers of activities, and a grid would
@@ -839,14 +1342,21 @@
     min-height: 46px;
   }
 
-  .travel-worlds {
-    margin: 0;
-  }
-
   .ui .travel-world {
     min-height: 40px;
-    padding: 0 11px 0 12px;
+    margin: 0;
+    padding: 0 12px 0 10px;
     font-size: 13.5px;
+  }
+
+  .ui .wbar-step,
+  .ui .wbar-all {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .rec-world-h {
+    min-height: 48px;
   }
 }
 
@@ -901,6 +1411,216 @@
   .modal-map .modal-body {
     gap: 18px;
   }
+
+  .wbar-step-name {
+    display: none;
+  }
+
+  /* The string runs down, and every bead carries all of its lines. */
+  .wp {
+    --wp-r: 13px;
+    --wp-axis: y;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .wp::before {
+    top: 10px;
+    right: auto;
+    bottom: 34px;
+    left: calc(9px + var(--wp-r) * 2.3);
+    width: 1px;
+    height: auto;
+  }
+
+  .wp-sun {
+    justify-self: start;
+    margin: 4px 0 6px calc(3px + var(--wp-r) * 2.3);
+  }
+
+  .ui .wp-bead {
+    grid-template-columns: calc(var(--wp-r) * 4.6) minmax(0, 1fr);
+    align-items: center;
+    justify-items: start;
+    gap: 0 10px;
+    padding: 6px 10px 7px 8px;
+    /* The bead in focus comes to rest above the panel that stays at the foot of the list. */
+    scroll-margin: 8px 0 152px;
+    text-align: left;
+  }
+
+  .wp-glyph {
+    justify-self: center;
+    height: 100%;
+    min-height: calc(var(--wp-r) * 4.2);
+  }
+
+  .wp-text {
+    justify-items: start;
+    gap: 3px;
+  }
+
+  .wp-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .wp-name {
+    font-size: 15px;
+  }
+
+  .wp-bead .wp-badge {
+    position: static;
+  }
+
+  .wp-state {
+    position: static;
+    gap: 4px;
+    margin-left: auto;
+    padding: 0 6px;
+    background: var(--raise-2);
+    transform: none;
+  }
+
+  .wp-word {
+    display: inline;
+  }
+
+  .wp-why:not(:empty) {
+    display: block;
+    color: var(--accent-3);
+    font-size: 12px;
+    line-height: 1.3;
+  }
+
+  .wp-bead[data-state='failed'] .wp-why {
+    color: var(--danger);
+  }
+
+  .wp-tagline {
+    display: block;
+    color: var(--ink-soft);
+    font-size: 12.5px;
+    line-height: 1.38;
+  }
+
+  .wp-chapter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-items: start;
+    gap: 4px 8px;
+  }
+
+  .wp-chapter-title {
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+  }
+
+  .wp-chapter .tag-placeholder {
+    padding: 2px 5px 1px;
+    font-size: 8.5px;
+    letter-spacing: 0.1em;
+  }
+
+  /* Each bead has said it all: the panel keeps the name, the state and the buttons, and stays
+     in reach at the foot of the list. */
+  .modal-chooser .modal-body,
+  .map-worlds {
+    gap: 12px;
+  }
+
+  .wd {
+    position: sticky;
+    bottom: -22px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    margin: 0 -6px;
+    padding: 12px 14px calc(12px + var(--safe-b));
+    /* Opaque: the list scrolls under it. */
+    background: color-mix(in srgb, var(--ink) 7%, var(--bg));
+    box-shadow: 0 -14px 24px -12px rgb(0 0 0 / 0.6);
+  }
+
+  .wd-glyph,
+  .wd-tagline,
+  .wd-chapter,
+  .wd-chapter-intro {
+    display: none;
+  }
+
+  .wd-text {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 10px;
+  }
+
+  .wd-state {
+    grid-row: 1;
+    grid-column: 2;
+    letter-spacing: 0.16em;
+    text-align: right;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .wd-state-long {
+    display: none;
+  }
+
+  .wd-state-short {
+    display: inline;
+  }
+
+  .wd-name {
+    font-size: 19px;
+  }
+
+  .wd-actions {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    min-width: 0;
+  }
+
+  /* Two buttons share the row: a long name takes a second line before it is cut. */
+  .wd-actions .btn {
+    padding: 4px 10px;
+    line-height: 1.15;
+    white-space: normal;
+  }
+}
+
+/* Between a phone and a full-width dialog the string has less room: smaller beads. */
+@media (min-width: 721px) and (max-width: 980px) {
+  .wp {
+    --wp-r: 13px;
+  }
+
+  .wp-name {
+    font-size: 11.5px;
+  }
+
+  /* The map's column is narrow here: the steps are arrows, and the list beside the map can
+     be far taller than it, so both start at the top. */
+  .modal-map .modal-body {
+    align-items: start;
+  }
+
+  .wbar-step-name {
+    display: none;
+  }
+}
+
+@media (min-width: 721px) and (max-width: 800px) {
+  .wbar-all-label {
+    display: none;
+  }
+
+  .ui .wbar-all {
+    padding: 0;
+  }
 }
 
 @media (max-height: 500px) {
@@ -940,8 +1660,10 @@
   }
 
   .map-main {
-    /* An `auto` column cannot size a figure that is as wide as its column: give it the width. */
-    width: min(240px, 60vh);
+    /* An `auto` column cannot size a figure that is as wide as its column: give it the width.
+       A world whose name makes the bar wider than the map takes the room it needs. */
+    width: max-content;
+    min-width: min(240px, 60vh);
     gap: 10px;
   }
 
@@ -953,5 +1675,95 @@
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
     gap: 20px;
+  }
+
+  .modal-map[data-mode='worlds'] .modal-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wbar-all-label,
+  .wbar-step-name {
+    display: none;
+  }
+
+  .ui .wbar-all {
+    padding: 0;
+  }
+
+  .wbar-glyph {
+    width: 34px;
+  }
+}
+
+/* A small phone held sideways: the string runs down as it does upright, and the panel at its
+   foot rests on this screen's smaller margin. */
+@media (max-height: 500px) and (max-width: 720px) {
+  .wd {
+    bottom: -16px;
+  }
+}
+
+/* A short screen wide enough for the string to run across: the chapter line gives way and the
+   panel says it. */
+@media (max-height: 500px) and (min-width: 721px) {
+  .wp {
+    --wp-r: 12px;
+  }
+
+  .ui .wp-bead {
+    padding: 2px 1px 5px;
+  }
+
+  .wp::before {
+    top: calc(2px + var(--wp-r) * 2.1);
+  }
+
+  .wp-state {
+    top: calc(2px + var(--wp-r) * 3.1 - 5px);
+  }
+
+  .wp-name {
+    font-size: 11px;
+  }
+
+  .wp-chapter {
+    display: none;
+  }
+
+  .modal-chooser .modal-body,
+  .map-worlds {
+    gap: 10px;
+  }
+
+  .wd {
+    gap: 6px 14px;
+    padding: 8px 14px;
+  }
+
+  .wd-glyph {
+    width: 96px;
+    height: 92px;
+  }
+
+  .wd-glyph svg {
+    width: 42px;
+    height: 42px;
+  }
+
+  .wd-name {
+    font-size: 19px;
+  }
+
+  .wd-tagline {
+    font-size: 13px;
+    line-height: 1.35;
+  }
+
+  .wd-chapter-intro {
+    display: none;
+  }
+
+  .wd-actions {
+    min-width: 170px;
   }
 }

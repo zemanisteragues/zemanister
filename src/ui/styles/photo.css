@@ -1,0 +1,298 @@
+/*
+ * Photo mode: a hint line along the top, a slim bar of settings along the bottom, and nothing
+ * else over the picture. The layer itself takes no pointer input, so a drag anywhere off the
+ * bar reaches the canvas and turns the view.
+ *
+ * It sits above the HUD (which is away meanwhile) and below the cinematic layer's curtain and
+ * the dialogs. No blur and no filter anywhere: the picture behind is redrawn every frame.
+ * The layer carries the input device itself (data-device): the root's is not kept up to date
+ * while the game is paused.
+ */
+
+.photo {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.photo.is-on {
+  opacity: 1;
+}
+
+/* The layer takes the focus when photo mode opens, so that Tab starts at the bar: it shows no ring of its own. */
+.ui[data-photo] .photo:focus {
+  outline: none;
+}
+
+/* The HUD is out of the picture for as long as photo mode has it (the script makes it inert). */
+.ui[data-photo] .hud {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.2s ease,
+    visibility 0s linear 0.2s;
+}
+
+/* A pad moves the focus by script, which the browser does not always take for keyboard focus. */
+.photo[data-device='gamepad'] :focus {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ hints */
+
+.photo-hints {
+  position: absolute;
+  top: calc(var(--safe-t) + var(--pad));
+  right: 0;
+  left: 0;
+  width: fit-content;
+  max-width: calc(100vw - var(--safe-l) - var(--safe-r) - var(--pad) * 2);
+  margin: 0 auto;
+  padding: 8px 14px;
+  border-radius: 12px;
+}
+
+.photo-hints .cheats {
+  justify-content: center;
+  color: var(--ink-soft);
+}
+
+.photo[data-device='keyboard'] :is(.on-gamepad, .on-touch),
+.photo[data-device='gamepad'] :is(.on-keyboard, .on-touch),
+.photo[data-device='touch'] :is(.on-keyboard, .on-gamepad) {
+  display: none;
+}
+
+/* ------------------------------------------------------------------- dock */
+
+/* The caption's preview stands on the bar, however many rows the bar takes. */
+.photo-dock {
+  position: absolute;
+  right: calc(var(--safe-r) + var(--pad));
+  bottom: calc(var(--safe-b) + var(--pad));
+  left: calc(var(--safe-l) + var(--pad));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* What the frame will say, as a small copy of the strip that is drawn under the saved picture. */
+.photo-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  min-width: min(320px, 100%);
+  max-width: 100%;
+  padding: 7px 14px 8px;
+  border-top: 2px solid var(--accent);
+  border-radius: 3px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+.photo-caption-place {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.photo-caption-kicker {
+  overflow: hidden;
+  color: var(--muted);
+  font: 500 8.5px/1 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.photo-caption-world,
+.photo-caption-owner {
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-caption-owner {
+  flex: none;
+  max-width: 50%;
+}
+
+/* -------------------------------------------------------------------- bar */
+
+.photo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  max-width: 100%;
+  padding: 6px 6px 6px 14px;
+  border-radius: 16px;
+  pointer-events: auto;
+}
+
+.photo-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.photo-label {
+  color: var(--muted);
+  font: 600 10px/1 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.photo-value {
+  min-width: 4ch;
+  color: var(--ink);
+  font: 600 11px/1 var(--font-mono);
+  text-align: right;
+}
+
+.photo-range {
+  width: clamp(72px, 11vw, 132px);
+  height: 28px;
+  margin: 0;
+  background: none;
+  accent-color: var(--accent-2);
+  cursor: pointer;
+  /* A finger on the slider moves the slider and nothing else. */
+  touch-action: none;
+}
+
+.photo-toggle,
+.photo-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+@media (hover: hover) {
+  .photo-toggle:hover,
+  .photo-filter:hover {
+    border-color: var(--line-strong);
+    background: var(--raise);
+  }
+}
+
+/* The lamp: hollow while off, lit while on. */
+.photo-toggle i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.photo-toggle[aria-checked='true'] {
+  border-color: color-mix(in srgb, var(--accent-2) 55%, transparent);
+  background: color-mix(in srgb, var(--accent-2) 12%, transparent);
+}
+
+.photo-toggle[aria-checked='true'] i {
+  border-color: var(--accent-2);
+  background: var(--accent-2);
+}
+
+/* Wide enough for the longest name, so the bar does not shift as the looks go by. */
+.photo-filter-name {
+  min-width: 7ch;
+  font-weight: 600;
+  text-align: left;
+}
+
+.ui .photo-save {
+  min-height: 40px;
+}
+
+.photo-save[aria-busy='true'] {
+  cursor: progress;
+}
+
+.ui .photo-close {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+}
+
+/* ---------------------------------------------------------------- shutter */
+
+.photo-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+}
+
+.photo-flash.is-on {
+  animation: photo-shutter 0.3s ease-out;
+}
+
+@keyframes photo-shutter {
+  from {
+    opacity: 0.5;
+  }
+}
+
+/* ----------------------------------------------------------- small screens */
+
+/* Fingers: every control a full touch target. */
+.ui.is-top :is(.photo-field, .photo-toggle, .photo-filter, .photo-save) {
+  min-height: 44px;
+}
+
+.ui.is-top .photo-close {
+  width: 44px;
+  height: 44px;
+}
+
+/* Phone, upright: the bar wraps; the two sliders share its first row. */
+@media (max-width: 720px) {
+  .photo-bar {
+    gap: 4px 8px;
+    padding: 6px 8px;
+    border-radius: 14px;
+  }
+
+  .photo-field {
+    flex: 1 1 40%;
+  }
+
+  .photo-range {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 56px;
+  }
+
+  .photo-hints {
+    padding: 7px 12px;
+  }
+}

@@ -47,6 +47,15 @@ export interface CraterField {
  * same list, and any change to the layout moves every bowl after the first one it touches.
  */
 export function createCraters(seed: number, field: CraterField, layout: CraterLayout): Crater[] {
+  const steps = placeCraters(seed, field, layout);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `createCraters` in pieces: it yields after each bowl is placed, so the work can be spread over frames. */
+export function* placeCraters(seed: number, field: CraterField, layout: CraterLayout): Generator<void, Crater[], void> {
   const random = createRandom(seed);
   const radii: number[] = [];
   for (let i = 0; i < field.count; i++) {
@@ -69,6 +78,7 @@ export function createCraters(seed: number, field: CraterField, layout: CraterLa
       craters.push({ x, z, radius, depth, rim: depth * (0.24 + random() * 0.08) });
       break;
     }
+    yield;
   }
   return craters;
 }

@@ -11,15 +11,24 @@
  * Everything here is solid and stays solid. Each function sculpts into the site's merged
  * meshes and adds the colliders that stand for what it drew.
  */
+import * as THREE from 'three';
 import { CONFIG, PALETTE } from '../../../config';
 import { headingOf, KIT, PAD, spot, SPOTS } from './layout';
 import { PAINT_OVER, PAINT_Y } from './pad';
 import { HALF_PI, hdr, TAU, type V3 } from './sculpt';
-import { boxForCap, frameAt, type Frame } from './signage';
+import { boxForCap, frameAt, TEXT, type Frame } from './signage';
 import type { Site } from './site';
 
 const LIE: V3 = [HALF_PI, 0, 0];
 const ALONG_X: V3 = [0, 0, HALF_PI];
+
+const _from = new THREE.Color();
+const _to = new THREE.Color();
+
+/** Colour `a` with a share `t` of colour `b` mixed in, as a hex string. */
+function blend(a: string, b: string, t: number): string {
+  return `#${_from.set(a).lerp(_to.set(b), t).getHexString()}`;
+}
 
 /** Deterministic 0 … 1 from an integer, so the camp looks the same on every visit. */
 function hash(n: number): number {
@@ -41,7 +50,7 @@ function sandbags(site: Site, x0: number, z0: number, x1: number, z1: number, co
 
 /** A stencil on an upright face: `face` -1 for the front (-Z side) of the frame, +1 for the back. */
 function stencil(site: Site, frame: Frame, text: string, at: V3, cap: number, color: string, face: 1 | -1 = -1, maxWidth?: number): void {
-  const entry = site.atlas.add(text, { size: 72, weight: 700, tracking: 0.08, maxWidth: 560 });
+  const entry = site.atlas.add(text, TEXT.display);
   site.signs.add(entry, {
     at: frame.point(at[0], at[1], at[2]),
     right: frame.dir(face, 0),
@@ -109,7 +118,7 @@ export function sculptHabitat(site: Site): void {
     // On the second facet up, which leans back 27 degrees: readable from the yard and from the rim.
     const facet = (27 * Math.PI) / 180;
     const out = r * 0.99 + 0.03;
-    const entry = site.atlas.add('HAB 1', { size: 72, weight: 700, tracking: 0.08, maxWidth: 420 });
+    const entry = site.atlas.add('HAB 1', TEXT.display);
     const up = hab.dir(-side * Math.sin(facet), 0);
     site.signs.add(entry, {
       at: hab.point(side * Math.cos(facet) * out, y0 + Math.sin(facet) * out, labelZ),
@@ -129,7 +138,7 @@ export function sculptHabitat(site: Site): void {
   }
 
   /* The airlock hub: a rigid drum with the only door, facing the yard. */
-  const hubHeading = headingOf(8.6, -3.4);
+  const hubHeading = headingOf(1, -1);
   const hubFrame = frameAt(hub.x, hub.z, hubHeading);
   const R = HUB.radius;
   const H = HUB.height;
@@ -144,11 +153,11 @@ export function sculptHabitat(site: Site): void {
     solid.cyl(0.014, 0.03, 2.4, 4, KIT.dark, { p: [0.95, y0 + H + 1.5, 0.7] });
     // Door, its frame, a round window and the lamp over it.
     const zf = -apothem;
-    solid.box(1.56, 2.12, 0.22, KIT.amber, { p: [0, y0 + 1.06, zf - 0.02] });
-    solid.box(1.18, 1.84, 0.1, KIT.dark, { p: [0, y0 + 0.96, zf - 0.12] });
-    solid.box(0.07, 0.34, 0.07, KIT.steel, { p: [-0.4, y0 + 0.95, zf - 0.19] });
-    lamps.cyl(0.24, 0.24, 0.06, 8, hdr(KIT.window, 1.5), { p: [0, y0 + 1.42, zf - 0.17], r: LIE });
-    lamps.box(0.7, 0.08, 0.1, hdr(KIT.window, 1.9), { p: [0, y0 + 2.26, zf - 0.14] });
+    solid.box(1.56, 1.92, 0.22, KIT.amber, { p: [0, y0 + 0.96, zf - 0.02] });
+    solid.box(1.18, 1.62, 0.1, KIT.dark, { p: [0, y0 + 0.83, zf - 0.12] });
+    solid.box(0.07, 0.34, 0.07, KIT.steel, { p: [-0.4, y0 + 0.85, zf - 0.19] });
+    lamps.cyl(0.24, 0.24, 0.06, 8, hdr(KIT.window, 1.5), { p: [0, y0 + 1.26, zf - 0.17], r: LIE });
+    lamps.box(0.7, 0.07, 0.08, hdr(KIT.window, 1.9), { p: [0, y0 + 1.78, zf - 0.15] });
     // Two steps and a rail either side.
     solid.box(1.9, 0.24, 1.0, KIT.dark, { p: [0, 0.12, zf - 0.62] });
     solid.box(1.7, 0.04, 0.86, KIT.steel, { p: [0, 0.26, zf - 0.62] });
@@ -193,7 +202,7 @@ export function sculptHabitat(site: Site): void {
   site.stand(dome.x, dome.z, domeHeading, () => {
     solid.cyl(D + 0.2, D + 0.34, d0, ribs, KIT.dark, { p: [0, d0 / 2, 0] });
     solid.cyl(D + 0.12, D + 0.12, 0.16, ribs, KIT.amber, { p: [0, d0 + 0.06, 0] });
-    solid.cyl(D - 0.12, D - 0.12, 0.04, ribs, KIT.soil, { p: [0, d0 + 0.02, 0] });
+    site.indoors(() => solid.cyl(D - 0.12, D - 0.12, 0.04, ribs, KIT.darkLight, { p: [0, d0 + 0.02, 0] }));
     // The frame: meridians and two hoops, on the corners of the panes.
     const at = (i: number, polar: number): V3 => {
       const a = (i / ribs) * TAU;
@@ -210,38 +219,40 @@ export function sculptHabitat(site: Site): void {
     solid.box(2.5, 1.9, 0.9, KIT.white, { p: [0, 0.95, -D + 0.25] });
     solid.box(2.6, 0.16, 1.0, KIT.amber, { p: [0, 1.94, -D + 0.25] });
 
-    // Inside: beds round the edge, one small tree in the middle, grow lights over all of it.
-    const beds = site.rich ? 7 : 5;
-    for (let i = 0; i < beds; i++) {
-      // Leave the side that faces the tunnel open.
-      const a = Math.PI / 2 + ((i + 1) / (beds + 1)) * TAU;
-      const bx = Math.cos(a) * (D - 1.25);
-      const bz = Math.sin(a) * (D - 1.25);
-      const turn = -a + HALF_PI;
-      solid.box(1.5, 0.36, 0.8, KIT.white, { p: [bx, d0 + 0.2, bz], r: [0, turn, 0] });
-      solid.box(1.36, 0.06, 0.66, KIT.soil, { p: [bx, d0 + 0.39, bz], r: [0, turn, 0] });
-      for (let k = -1; k <= 1; k++) {
-        const px = bx + Math.cos(turn) * k * 0.44;
-        const pz = bz - Math.sin(turn) * k * 0.44;
-        const tall = 0.42 + hash(i * 7 + k + 3) * 0.5;
-        if ((i + k) % 3 === 0) solid.ball(0.26, 6, 3, KIT.leafLight, { p: [px, d0 + 0.52, pz], s: [1, 0.7, 1] });
-        else solid.cyl(0.02, 0.24, tall, 5, (i + k) % 2 === 0 ? KIT.leaf : KIT.leafLight, { p: [px, d0 + 0.42 + tall / 2, pz] });
+    // Inside, where no dust gets: beds round the edge, one small tree in the middle, grow lights over all of it.
+    site.indoors(() => {
+      const beds = site.rich ? 7 : 5;
+      for (let i = 0; i < beds; i++) {
+        // Leave the side that faces the tunnel open.
+        const a = Math.PI / 2 + ((i + 1) / (beds + 1)) * TAU;
+        const bx = Math.cos(a) * (D - 1.25);
+        const bz = Math.sin(a) * (D - 1.25);
+        const turn = -a + HALF_PI;
+        solid.box(1.5, 0.36, 0.8, KIT.white, { p: [bx, d0 + 0.2, bz], r: [0, turn, 0] });
+        solid.box(1.36, 0.06, 0.66, KIT.soil, { p: [bx, d0 + 0.39, bz], r: [0, turn, 0] });
+        for (let k = -1; k <= 1; k++) {
+          const px = bx + Math.cos(turn) * k * 0.44;
+          const pz = bz - Math.sin(turn) * k * 0.44;
+          const tall = 0.42 + hash(i * 7 + k + 3) * 0.5;
+          if ((i + k) % 3 === 0) solid.ball(0.26, 6, 3, KIT.leafLight, { p: [px, d0 + 0.52, pz], s: [1, 0.7, 1] });
+          else solid.cyl(0.02, 0.24, tall, 5, (i + k) % 2 === 0 ? KIT.leaf : KIT.leafLight, { p: [px, d0 + 0.42 + tall / 2, pz] });
+        }
       }
-    }
-    solid.cyl(0.6, 0.7, 0.34, 8, KIT.white, { p: [0, d0 + 0.19, 0] });
-    solid.cyl(0.07, 0.12, 1.5, 5, '#7a5a3c', { p: [0, d0 + 1.05, 0] });
-    solid.ball(0.62, 6, 4, KIT.leaf, { p: [0.06, d0 + 2.0, 0] });
-    solid.ball(0.46, 6, 3, KIT.leafLight, { p: [-0.36, d0 + 1.7, 0.24] });
-    solid.ball(0.4, 6, 3, KIT.leafLight, { p: [0.4, d0 + 1.62, -0.22] });
-    const bars = site.rich ? 5 : 3;
-    for (let i = 0; i < bars; i++) {
-      const a = (i / bars) * TAU + 0.3;
-      const lx = Math.cos(a) * 1.75;
-      const lz = Math.sin(a) * 1.75;
-      lamps.box(1.0, 0.07, 0.18, hdr(KIT.grow, 1.75), { p: [lx, d0 + 2.52, lz], r: [0, -a + HALF_PI, 0] });
-      solid.box(1.08, 0.05, 0.26, KIT.dark, { p: [lx, d0 + 2.58, lz], r: [0, -a + HALF_PI, 0] });
-      solid.beam([lx, d0 + 2.6, lz], [lx * 1.08, d0 + 3.02, lz * 1.08], 0.025, 0.025, KIT.dark);
-    }
+      solid.cyl(0.6, 0.7, 0.34, 8, KIT.white, { p: [0, d0 + 0.19, 0] });
+      solid.cyl(0.07, 0.12, 1.5, 5, '#7a5a3c', { p: [0, d0 + 1.05, 0] });
+      solid.ball(0.62, 6, 4, KIT.leaf, { p: [0.06, d0 + 2.0, 0] });
+      solid.ball(0.46, 6, 3, KIT.leafLight, { p: [-0.36, d0 + 1.7, 0.24] });
+      solid.ball(0.4, 6, 3, KIT.leafLight, { p: [0.4, d0 + 1.62, -0.22] });
+      const bars = site.rich ? 5 : 3;
+      for (let i = 0; i < bars; i++) {
+        const a = (i / bars) * TAU + 0.3;
+        const lx = Math.cos(a) * 1.75;
+        const lz = Math.sin(a) * 1.75;
+        lamps.box(1.0, 0.07, 0.18, hdr(KIT.grow, 1.75), { p: [lx, d0 + 2.52, lz], r: [0, -a + HALF_PI, 0] });
+        solid.box(1.08, 0.05, 0.26, KIT.dark, { p: [lx, d0 + 2.58, lz], r: [0, -a + HALF_PI, 0] });
+        solid.beam([lx, d0 + 2.6, lz], [lx * 1.08, d0 + 3.02, lz * 1.08], 0.025, 0.025, KIT.dark);
+      }
+    });
   });
   const domeFrame = frameAt(dome.x, dome.z, domeHeading);
   stencil(site, domeFrame, 'GREENHOUSE', [0, 1.94, -D - 0.27], 0.09, KIT.dark, -1);
@@ -365,7 +376,7 @@ export function sculptFuelFarm(site: Site): void {
   dash(x1, z1, x0, z1);
   dash(x0, z1, x0, z0);
   paint.pop();
-  const word = site.atlas.add('FUEL', { size: 112, weight: 700, tracking: 0.08, maxWidth: 520 });
+  const word = site.atlas.add('FUEL', TEXT.display);
   site.words.add(word, { at: f.point(-1.6, PAINT_OVER, -4.7), right: f.dir(-1, 0), up: f.dir(0, 1), height: boxForCap(0.5), stretch: 1.7, color: KIT.white });
 }
 
@@ -588,7 +599,7 @@ export function sculptCargoYard(site: Site): CargoYard {
   corner(x1, z1, -1, -1);
   for (let x = x0 + 2.6; x < x1 - 2.6; x += 1.5) paint.stripe(x, z0, 1, 0, 0.4, 0.8, 0.2, KIT.amber, PAINT_Y);
   paint.pop();
-  const word = site.atlas.add('CARGO', { size: 112, weight: 700, tracking: 0.08, maxWidth: 520 });
+  const word = site.atlas.add('CARGO', TEXT.display);
   site.words.add(word, { at: f.point(0, PAINT_OVER, -3.5), right: f.dir(-1, 0), up: f.dir(0, 1), height: boxForCap(0.5), stretch: 1.7, color: KIT.white });
 
   const put = (x: number, z: number, turn: number): { x: number; z: number; heading: number } => {
@@ -622,9 +633,16 @@ export function sculptSolarField(site: Site): void {
       solid.rod([-2.9, 1.5, 0], [2.9, 1.5, 0], 0.07, 6, KIT.steel);
       solid.push({ p: [0, 1.56, 0], r: [-tilt, 0, 0] });
       solid.box(6.1, 0.06, 2.24, KIT.white);
-      solid.box(5.92, 0.07, 2.06, KIT.panel, { p: [0, 0.02, 0] });
-      for (let i = 1; i < 6; i++) solid.box(0.045, 0.075, 2.06, KIT.panelLight, { p: [-2.96 + i * (5.92 / 6), 0.022, 0] });
-      solid.box(5.92, 0.075, 0.045, KIT.panelLight, { p: [0, 0.022, 0] });
+      // The cells keep their colour (the dust that settles on everything else would grey them
+      // out), with a film of their own drifted against the lower edge.
+      site.indoors(() => {
+        const strip = 2.06 / 3;
+        [0.36, 0.15, 0.04].forEach((film, k) => {
+          solid.box(5.92, 0.07, strip, blend(KIT.panel, KIT.dust, film), { p: [0, 0.02, (k - 1) * strip] });
+        });
+        for (let i = 1; i < 6; i++) solid.box(0.045, 0.075, 2.06, blend(KIT.panelLight, KIT.dust, 0.12), { p: [-2.96 + i * (5.92 / 6), 0.022, 0] });
+        solid.box(5.92, 0.075, 0.045, blend(KIT.panelLight, KIT.dust, 0.12), { p: [0, 0.022, 0] });
+      });
       solid.pop();
       solid.box(0.4, 0.3, 0.3, KIT.dark, { p: [2.2, 1.3, 0.2] });
       lamps.box(0.08, 0.08, 0.04, hdr('#8dffb5', 1.5), { p: [2.2, 1.3, 0.37] });
@@ -649,7 +667,7 @@ export function sculptSolarField(site: Site): void {
     solid.box(2.2, 1.7, 1.6, KIT.white, { p: [0, 1.01, 0] });
     solid.box(2.24, 0.26, 1.64, KIT.amber, { p: [0, 1.5, 0] });
     solid.box(2.4, 0.08, 1.8, KIT.dark, { p: [0, 1.9, 0], r: [0.06, 0, 0] });
-    solid.box(0.8, 1.3, 0.06, KIT.shade, { p: [-0.5, 0.86, -0.82] });
+    solid.box(0.8, 1.14, 0.06, KIT.shade, { p: [-0.5, 0.75, -0.82] });
     for (let i = 0; i < 4; i++) solid.box(0.66, 0.05, 0.04, KIT.dark, { p: [0.55, 0.6 + i * 0.14, -0.83] });
     for (let i = 0; i < 3; i++) lamps.box(0.1, 0.1, 0.04, hdr(i === 2 ? KIT.amber : '#8dffb5', 1.5), { p: [0.3 + i * 0.22, 1.24, -0.83] });
     solid.box(0.42, 0.24, 0.66, KIT.dust, { p: [1.3, 0.12, 0.3], r: [0, 0.2, 0] });

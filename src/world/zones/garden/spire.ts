@@ -13,6 +13,8 @@ import type { Garden } from './shared';
 export interface Spire {
   /** Light the string of a scale degree, `delay` seconds from now. */
   ping(degree: number, delay?: number): void;
+  /** Drop the strings that are waiting for their delay: their notes will not sound. */
+  hush(): void;
   update(dt: number): void;
   dispose(): void;
 }
@@ -169,6 +171,9 @@ export function buildSpire(g: Garden): Spire {
         queueString[i] = index;
         return;
       }
+    },
+    hush() {
+      queueAt.fill(-1);
     },
     update(dt) {
       for (let i = 0; i < QUEUE; i++) {

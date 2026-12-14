@@ -28,7 +28,7 @@ import type { AudioSystem, CardData, GameContext, RoverApi, SfxName, System } fr
 import { createPropSet } from '../props';
 import { buildChimeGates } from './garden/chimes';
 import { buildDressing } from './garden/dressing';
-import { buildEcho } from './garden/echo';
+import { ECHO_ID, buildEcho } from './garden/echo';
 import { LightField, beamMaterial, glowMaterial } from './garden/field';
 import { buildGong } from './garden/gong';
 import { ABOUT, CX, CZ, GATES, LOOP, VIOLET, ZONE } from './garden/layout';
@@ -92,7 +92,7 @@ export function createGardenZone(ctx: GameContext): System {
   const gong = buildGong(garden);
   const sequencer = buildSequencer(garden, (text) => ctx.events.emit('ui:notice', { text }));
   const echo = buildEcho(garden, props, play);
-  buildDressing(garden, props);
+  const dressing = buildDressing(garden, props);
 
   /* ------------------------------------------------------- about beacon */
 
@@ -127,8 +127,33 @@ export function createGardenZone(ctx: GameContext): System {
   lamps.build(props.group);
   beams.build(props.group);
 
+  // Leaving for another world. The garden is not updated until the rover is back, so whatever
+  // is waiting to sound or to light up is dropped now: the rest of a half-played figure must not
+  // ring out, minutes later, on the visitor's return. (A run of Echo has been cancelled by the
+  // activity service by now, and the Echo pads follow that by themselves.)
+  const offWorld = ctx.events.on('world:change', () => {
+    notes.clear();
+    spire?.hush();
+    pads.hush();
+    gongIn = 0;
+  });
+  // A run of Echo begins with both lamps standing, from the first second of its count-in: the
+  // service puts broken props back at "GO", and the first melody is played before that.
+  const offCount = ctx.events.on('activity:countdown', ({ id }) => {
+    if (id !== ECHO_ID) return;
+    const rover = ctx.rover as RoverApi | undefined;
+    dressing.lampSpots.forEach((spot, i) => {
+      // Never onto a rover that is standing where the lamp belongs.
+      if (rover && (rover.position.x - spot.x) ** 2 + (rover.position.z - spot.z) ** 2 < 16) return;
+      dressing.lamps.handles[i]?.restore();
+    });
+  });
+
   // For tests and the console: `scene.getObjectByName('garden').userData.debug`.
   props.group.userData.debug = {
+    /** The lamps: where each stands, and its break handle. */
+    lamps: dressing.lampSpots.map((spot, i) => ({ x: spot.x, z: spot.z, handle: dressing.lamps.handles[i] })),
+    notes,
     echo,
     sequencer,
     gong,
@@ -177,6 +202,8 @@ export function createGardenZone(ctx: GameContext): System {
     dispose() {
       delete props.group.userData.debug;
       offPause();
+      offWorld();
+      offCount();
       notes.dispose();
       echo.dispose?.();
       sequencer.dispose?.();

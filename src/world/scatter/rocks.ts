@@ -14,12 +14,13 @@
  *    rover to knock away.
  */
 import * as THREE from 'three';
-import { PALETTE } from '../../config';
+import { PALETTE, WORLDS } from '../../config';
+import { FRESH } from '../../contract/meteors';
 import { makeRock, paintMaterial, type PropMeta, type PropSet } from '../props';
 import { createNoise2D } from '../terrain/noise';
 import type { DynamicHandle, GameContext } from '../../types';
 import type { NearKind, Sectors } from './sectors';
-import { Bin, TAU, ZONE_MARGIN, createRandom, groundQuaternion, instanced, meshesOf, range, type Random, type Site } from './shared';
+import { Bin, TAU, ZONE_MARGIN, createRandom, groundQuaternion, instanced, meshesOf, range, settlementGap, type Random, type Site } from './shared';
 import { PILE_REACH, type Stones } from './stones';
 import { sampleTrack, type Fork, type Track } from './wayfinding';
 
@@ -51,6 +52,12 @@ const LOOSE_WIDTH = [0.3, 0.4] as const;
 /** Metres from the road edge to the nearest loose stone: [inner roads, fast roads]. */
 const LOOSE_BERTH = [2.6, 5] as const;
 const BOULDER_MIN = 0.9;
+/**
+ * Landings whose stones a ground that keeps no bowls between visits (`keep: 0`) still has slots
+ * for: the Moon's digs in a visit (worlds/moon/showers.ts `dig`). When they run out the oldest
+ * landing's stones are taken back (meteors/stones.ts).
+ */
+const SPARE_LANDINGS = 12;
 
 /** A pebble: the kit's rock recipe on a 20-face solid, since nobody sees more on a thing this small. */
 function pebbleGeometry(seed: number): THREE.BufferGeometry {
@@ -341,8 +348,9 @@ export function createRocks(
   const looseSpots: Obstacle[] = [];
   const outside = tracks.reduce((sum, track) => sum + track.length, 0);
   const tints: number[] = [];
-  // Stones that would stand on ground the site keeps bare: counted and drawn from the stream
-  // like the rest, so the ones after them stay where they were, but never made.
+  // Stones that would stand on ground the site keeps bare, or on the settlement's: counted and
+  // drawn from the stream like the rest, so the ones after them stay where they were, but
+  // never made.
   let leftOut = 0;
   for (let tries = 0; loose.length + leftOut < looseCount && tries < looseCount * 40; tries++) {
     // Pick a road in proportion to its length, then a spot beside it.
@@ -362,7 +370,7 @@ export function createRocks(
     const tall = range(random, LOOSE_HEIGHT[0], LOOSE_HEIGHT[1]) / cornersTop;
     if (site.zoneGap(x, z) < ZONE_MARGIN + 1.5 || site.roadGap(x, z) < LOOSE_BERTH[0] || obstacleGap(x, z, width) < 1) continue;
     if (looseSpots.some((other) => Math.hypot(x - other.x, z - other.z) < 3)) continue;
-    if (site.clearGap(x, z) < width) {
+    if (site.clearGap(x, z) < width || settlementGap(site.ground.world, x, z) < width) {
       random();
       random();
       looseSpots.push({ x, z, radius: width });
@@ -384,7 +392,15 @@ export function createRocks(
     tints.push(range(random, 1.1, 1.2));
     looseSpots.push({ x, z, radius: width });
   }
-  const looseMesh = instanced(looseShape, paint, loose.length, { cast: true, receive: true, name: 'scatter-loose-rocks' });
+  // Spare instances past the standing stones, for the stones a meteor leaves (world/meteors/stones.ts):
+  // drawn in this mesh's one call, and not drawn at all until one is used. FRESH.stones for each bowl
+  // the ground keeps, or for a visit's landings where it keeps none between visits (`keep: 0`: the
+  // ground is dug all the same). None on a ground that is not dug.
+  const dug = WORLDS[site.ground.world];
+  const fresh = dug.surface === 'field' ? dug.craters.fresh : undefined;
+  const spare = fresh ? FRESH.stones * (fresh.keep > 0 ? fresh.keep : SPARE_LANDINGS) : 0;
+  const looseMesh = instanced(looseShape, paint, loose.length + spare, { cast: true, receive: true, name: 'scatter-loose-rocks' });
+  looseMesh.count = loose.length;
   looseMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   loose.forEach(({ handle, width, tall }, i) => {
     looseMesh.setMatrixAt(i, matrix.compose(handle.object.position, handle.object.quaternion, scale.set(width, tall, width)));

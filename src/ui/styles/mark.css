@@ -1,0 +1,60 @@
+/* The Planted panel of the passport dialog (src/ui/mark.ts): how many things the visitor has
+   planted on how many worlds, where they are kept, and a line a plant with a dot in its
+   world's accent. It brings nothing to the HUD and no rule outside `.pl`.
+
+   Rules it keeps: it is read-only, so it has no control, no focus ring and no target size to
+   hold; a long line wraps inside the dialog's own scroll and is never cut; the dot's colour
+   comes from one custom property the panel sets on each line (--pl-accent), everything else
+   from the theme's own tokens; nothing moves. */
+
+.pl {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.pl-count {
+  color: var(--ink-soft);
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.pl-note {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.pl-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.pl-list[hidden] {
+  display: none;
+}
+
+.pl-item {
+  position: relative;
+  padding-left: 17px;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* The world it grows on, as a colour: beside the first line of text. */
+.pl-item::before {
+  content: '';
+  position: absolute;
+  top: 0.72em;
+  left: 1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pl-accent, var(--accent));
+  transform: translateY(-50%);
+}

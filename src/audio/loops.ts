@@ -1,11 +1,15 @@
-import type { LoopName } from '../types';
+import type { MachineLoop } from '../types';
 import type { AudioGraph } from './graph';
-import { clamp, createBurstCurve } from './shared';
+import { clamp, createBurstCurve, tunerHz } from './shared';
 
-/** Every loop there is. A name added to LoopName does not compile until it is listed here and has a voice below. */
-const LOOPS: Record<LoopName, true> = { thrust: true, crane: true };
-/** The loops, in the order they are indexed everywhere. */
-export const LOOP_NAMES = Object.keys(LOOPS) as readonly LoopName[];
+/**
+ * Every loop with a voice of its own. A name added to MachineLoop does not compile until it is
+ * listed here and has a voice below. The weather loops ('wind', 'storm', 'drone') are not
+ * here: they steer the bed's own layers (see weather.ts).
+ */
+const LOOPS: Record<MachineLoop, true> = { thrust: true, crane: true, dial: true, carrier: true, roller: true };
+/** The machine loops, in the order they are indexed everywhere. */
+export const LOOP_NAMES = Object.keys(LOOPS) as readonly MachineLoop[];
 
 /** Time constant of the glide between two control ticks, and of the fade when a loop is let go. */
 const GLIDE = 0.1;
@@ -53,6 +57,64 @@ const CRANE_RANGE = 70;
 /** The second oscillator runs this much sharp, as the rover's motor does. */
 const CRANE_DETUNE = 1.006;
 
+/** Slots of a tuning tone's: the dial's and the carrier's alike (the dial has no octave). */
+const U = {
+  Pitch: 0,
+  Octave: 1,
+  Gain: 2,
+  Pan: 3,
+  Count: 4,
+} as const;
+
+/**
+ * Peak of each tuning tone at level 1. Alike at the fundamental (a triangle's is four fifths
+ * of its peak), so that the two cancel and add in full and the beat is as deep as it can be.
+ * In step the two reach about 0.15: a little less than two chimes of `tone` put on their bus
+ * (0.085 each), and held where a chime dies away. Reasoned from those figures; nobody has
+ * heard them yet.
+ */
+const CARRIER_PEAK = 0.065;
+const DIAL_PEAK = 0.08;
+/** A pitch is sent on when it has moved this far, hertz: far under the slowest beat anyone waits for (a third of a hertz). */
+const TUNE_STEP = 0.01;
+
+/** Slots of the roller's. */
+const R = {
+  BodyGain: 0,
+  BodyCut: 1,
+  MidGain: 2,
+  WashGain: 3,
+  WashFreq: 4,
+  Pan: 5,
+  Count: 6,
+} as const;
+
+/**
+ * The roller, a wall of water. Its rumble: brown noise from `floor` hertz up to a low-pass
+ * that opens from `cut` by `open` hertz as it breaks. Its body on a speaker with no bass: a
+ * band of white noise at `mid` hertz. Its hiss: a band that climbs from `wash` by `washOpen`
+ * hertz, under `top`. The gains are those of each at level 1 (the hiss at tone 1; a fifth of
+ * that at tone 0). `heave`: how far the rumble swells and sinks by itself, and how slowly the
+ * noise that does it is read (about one swell every second or two). Reasoned from the
+ * thrust's figures, which were tuned by meter; nobody has heard it yet.
+ */
+const ROLLER = {
+  floor: 45,
+  cut: 140,
+  open: 520,
+  body: 0.7,
+  bodyCurve: 1.2,
+  mid: 300,
+  midGain: 0.9,
+  wash: 900,
+  washOpen: 1900,
+  top: 5200,
+  washGain: 0.16,
+  washFloor: 0.2,
+  heave: 0.3,
+  heaveRate: 0.00006,
+} as const;
+
 interface Voice {
   sources: AudioScheduledSourceNode[];
   nodes: AudioNode[];
@@ -64,8 +126,9 @@ interface Voice {
 }
 
 /**
- * Sustained sounds that somebody else steers frame by frame: the rocket's engine and the
- * crane's hoist. The owner hands each loop a level, a tone and a place at every control tick;
+ * Sustained sounds that somebody else steers frame by frame: the rocket's engine, the
+ * crane's hoist, the two tones of a radio that is tuned by ear and the roar of a wall of water
+ * coming in. The owner hands each loop a level, a tone and a place at every control tick;
  * a loop's nodes are built when it is first heard and released after a few silent seconds, so
  * a visit that never launches anything pays nothing.
  *
@@ -97,7 +160,7 @@ export class LoopPlayer {
    * Control tick for one loop.
    * @param index Its place in LOOP_NAMES.
    * @param level 0 … 1 loudness as heard (distance already applied).
-   * @param tone 0 … 1 brightness: the rocket's throttle, the crane's speed.
+   * @param tone 0 … 1 brightness: the rocket's throttle, the crane's speed, how far the roller has broken. A tuning tone's pitch.
    * @param pan -1 … 1.
    */
   set(index: number, dt: number, level: number, tone: number, pan: number): void {
@@ -116,8 +179,23 @@ export class LoopPlayer {
     }
     const t = clamp(tone, 0, 1);
     const p = clamp(pan, -1, 1) * this.spread;
-    if (LOOP_NAMES[index] === 'thrust') this.steerThrust(voice, l, t, p);
-    else this.steerCrane(voice, l, t, p);
+    switch (LOOP_NAMES[index]) {
+      case 'thrust':
+        this.steerThrust(voice, l, t, p);
+        break;
+      case 'crane':
+        this.steerCrane(voice, l, t, p);
+        break;
+      case 'dial':
+        this.steerTuner(voice, l * DIAL_PEAK, t, p);
+        break;
+      case 'carrier':
+        this.steerTuner(voice, l * CARRIER_PEAK, t, p);
+        break;
+      case 'roller':
+        this.steerRoller(voice, l, t, p);
+        break;
+    }
   }
 
   /**
@@ -137,12 +215,18 @@ export class LoopPlayer {
     for (let i = 0; i < this.voices.length; i++) this.stop(i);
   }
 
-  private start(name: LoopName): Voice {
+  private start(name: MachineLoop): Voice {
     switch (name) {
       case 'thrust':
         return this.startThrust();
       case 'crane':
         return this.startCrane();
+      case 'dial':
+        return this.startTuner(true);
+      case 'carrier':
+        return this.startTuner(false);
+      case 'roller':
+        return this.startRoller();
     }
   }
 
@@ -323,6 +407,133 @@ export class LoopPlayer {
     this.send(voice, C.GearFreq, 800 + 600 * tone, now);
     this.send(voice, C.Chop, 13 + 20 * tone, now);
     this.send(voice, C.Pan, pan, now);
+  }
+
+  /* ---------------------------------------------------------------- tuner */
+
+  /**
+   * A tuning tone: one plain oscillator that is steered in pitch and in nothing else. Two of
+   * them sound at once, the station's carrier and the dial's own tone, and where their pitches
+   * come close they beat against each other by themselves, slower the closer they are: no
+   * tremolo is made here. The carrier is a sine with a little of its octave (a whistle); the
+   * dial is a triangle under a low-pass (a reed), so the two can be told apart while they are
+   * far from each other and share nothing but a fundamental to beat on.
+   */
+  private startTuner(dial: boolean): Voice {
+    const voice = this.voice(U.Count, [U.Gain]);
+    const out = this.out(voice, U.Pan);
+    const level = this.gain(voice, 0);
+    level.connect(out);
+    const tone = this.oscillator(voice, dial ? 'triangle' : 'sine', tunerHz(0.5));
+    voice.params[U.Pitch] = tone.frequency;
+    tone.frequency.automationRate = 'k-rate';
+    if (dial) {
+      const soften = this.filter(voice, 'lowpass', 2400, 0.5);
+      tone.connect(soften);
+      soften.connect(level);
+    } else {
+      tone.connect(level);
+      const octave = this.oscillator(voice, 'sine', tunerHz(0.5) * 2);
+      const upper = this.gain(voice, 0.15);
+      octave.connect(upper);
+      upper.connect(level);
+      voice.params[U.Octave] = octave.frequency;
+      octave.frequency.automationRate = 'k-rate';
+    }
+    voice.params[U.Gain] = level.gain;
+    return voice;
+  }
+
+  /** `peak` is the level already scaled to the tone's own; `tone` 0 … 1 is its pitch (see `tunerHz`). */
+  private steerTuner(voice: Voice, peak: number, tone: number, pan: number): void {
+    const now = this.ctx.currentTime;
+    const hz = tunerHz(tone);
+    this.tune(voice, U.Pitch, hz, now);
+    if (voice.params[U.Octave]) this.tune(voice, U.Octave, hz * 2, now);
+    this.send(voice, U.Gain, peak, now);
+    this.send(voice, U.Pan, pan, now);
+  }
+
+  /**
+   * `send` for a pitch that is tuned by ear. `send` passes over a change of less than a third
+   * of a percent, which at 440 Hz is more than a hertz, and two tones a hertz apart beat once
+   * a second: the beat would never be let come to rest. The first pitch a voice is given is
+   * set outright, so that it does not swoop up to it from where it was built.
+   */
+  private tune(voice: Voice, index: number, hz: number, now: number): void {
+    const last = voice.sent[index];
+    if (Math.abs(hz - last) <= TUNE_STEP) return;
+    voice.sent[index] = hz;
+    if (Number.isNaN(last)) voice.params[index].setValueAtTime(hz, now);
+    else voice.params[index].setTargetAtTime(hz, now, GLIDE);
+  }
+
+  /* --------------------------------------------------------------- roller */
+
+  /**
+   * A wall of water, in three layers (see `ROLLER`): the rumble of it far out (brown noise
+   * under a low-pass that opens as it breaks, heaving slowly by itself), a band in the middle
+   * that carries it on speakers with no bass, and the hiss of white water, which is next to
+   * nothing until it breaks. Like the engine, nothing in it is periodic: it is held for most of
+   * a minute.
+   */
+  private startRoller(): Voice {
+    const { graph } = this;
+    const voice = this.voice(R.Count, [R.BodyGain, R.MidGain, R.WashGain]);
+    const out = this.out(voice, R.Pan);
+
+    const rumble = this.noise(voice, graph.rumble, 1);
+    const hiss = this.noise(voice, graph.noise, 1);
+    // The very bottom is headroom lost on any speaker, as in the engine.
+    const floor = this.filter(voice, 'highpass', ROLLER.floor, 0.5);
+    const bodyCut = this.filter(voice, 'lowpass', ROLLER.cut, 0.5);
+    // The heave: the rumble swells and sinks at random, slowly, as a sea does.
+    const heave = this.gain(voice, 1);
+    const bodyGain = this.gain(voice, 0);
+    rumble.connect(floor);
+    floor.connect(bodyCut);
+    bodyCut.connect(heave);
+    heave.connect(bodyGain);
+    bodyGain.connect(out);
+    // White noise read some sixteen thousand times slower is a new height about three times a second: a swell every second or two.
+    const swell = this.noise(voice, graph.noise, ROLLER.heaveRate);
+    const heaveDepth = this.gain(voice, ROLLER.heave);
+    swell.connect(heaveDepth);
+    heaveDepth.connect(heave.gain);
+
+    // White noise here, as in the engine: brown has too little left this far up to carry a small speaker.
+    const midBand = this.filter(voice, 'bandpass', ROLLER.mid, 0.55);
+    const midGain = this.gain(voice, 0);
+    hiss.connect(midBand);
+    midBand.connect(midGain);
+    midGain.connect(out);
+
+    // The wash: the hiss of it breaking. The low-pass keeps the top from sounding like static.
+    const washBand = this.filter(voice, 'bandpass', ROLLER.wash, 0.7);
+    const washCut = this.filter(voice, 'lowpass', ROLLER.top, 0.5);
+    const washGain = this.gain(voice, 0);
+    hiss.connect(washBand);
+    washBand.connect(washCut);
+    washCut.connect(washGain);
+    washGain.connect(out);
+
+    voice.params[R.BodyGain] = bodyGain.gain;
+    voice.params[R.BodyCut] = bodyCut.frequency;
+    voice.params[R.MidGain] = midGain.gain;
+    voice.params[R.WashGain] = washGain.gain;
+    voice.params[R.WashFreq] = washBand.frequency;
+    return voice;
+  }
+
+  /** `tone` 0 is the rumble at sea, 1 the hiss of it breaking. */
+  private steerRoller(voice: Voice, level: number, tone: number, pan: number): void {
+    const now = this.ctx.currentTime;
+    this.send(voice, R.BodyGain, ROLLER.body * level ** ROLLER.bodyCurve, now);
+    this.send(voice, R.BodyCut, ROLLER.cut + ROLLER.open * tone, now);
+    this.send(voice, R.MidGain, ROLLER.midGain * level, now);
+    this.send(voice, R.WashGain, ROLLER.washGain * level * (ROLLER.washFloor + (1 - ROLLER.washFloor) * tone), now);
+    this.send(voice, R.WashFreq, ROLLER.wash + ROLLER.washOpen * tone, now);
+    this.send(voice, R.Pan, pan, now);
   }
 
   /* -------------------------------------------------------------- helpers */

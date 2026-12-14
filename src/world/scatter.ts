@@ -7,6 +7,7 @@
  *   scatter/rocks.ts        rock gardens on crater lips, boulders, pebbles, loose stones
  *   scatter/stones.ts       the boulders themselves: kit shapes with their colliders
  *   scatter/ambient.ts      survey drones on patrol, marker lights on the far rises
+ *   scatter/markers.ts      rim markers for any world (what `dressWorld` stands; the moon's are in ambient.ts)
  *   scatter/sectors.ts      the batches all of that is drawn through, one set per map sector
  *   scatter/glints.ts       all their light halos as one instanced draw call
  *   scatter/furniture.ts    what a lamp post, a sign or a marker needs to break when rammed

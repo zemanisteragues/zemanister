@@ -5,10 +5,10 @@
  */
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { addStaticColliders, makeBoulders, makeRock } from '../props';
+import { addStaticColliders, makeBoulders, makeRock, type RockTones } from '../props';
 import type { GameContext } from '../../types';
 import type { Sectors } from './sectors';
-import { TAU, groundQuaternion, meshesOf, range, type Random, type Site } from './shared';
+import { TAU, groundQuaternion, meshesOf, noteStones, range, settlementGap, type Random, type Site } from './shared';
 
 /** Kit rock shapes used for boulders, and kit boulder-pile variants. */
 const ROCK_SHAPES = [0, 5, 9] as const;
@@ -28,26 +28,40 @@ export interface Stones {
 }
 
 export interface StoneOptions {
-  /** Multiplies the kit's rock colours (moon grey): the hue of another world's rock. */
+  /**
+   * This world's rock colours (`rockTones(world)`): the stones are built in them. The way to
+   * colour another world's rock; a tint can only darken the moon's grey.
+   */
+  tones?: RockTones;
+  /** Multiplies the rock's colours. Kept for Mars, whose rust was mixed this way. */
   tint?: string;
   /**
-   * Leave out any stone that would stand on ground this site keeps bare (`site.clearGap`). It
-   * is still drawn from `rand` like the others: a rock field is one seeded stream, and a stone
-   * refused outright would move every stone after it.
+   * Leave out any stone that would stand on ground this site keeps bare (`site.clearGap`) or
+   * on the disc its world's settlement stands on (`WorldDef.life.settlement`). It is still
+   * drawn from `rand` like the others: a rock field is one seeded stream, and a stone refused
+   * outright would move every stone after it.
    */
   site?: Site;
+  /** Clear ground kept between the settlement's disc and a stone, metres. Default 0: off the disc itself. */
+  berth?: number;
 }
 
 export function createStones(ctx: GameContext, sectors: Sectors, opts: StoneOptions = {}): Stones {
   const colliders: RAPIER.Collider[] = [];
   const terrain = ctx.terrain;
   const tint = opts.tint ? new THREE.Color(opts.tint) : undefined;
+  const tones = opts.tones;
   const quaternion = new THREE.Quaternion();
   const tilt = new THREE.Quaternion();
   const euler = new THREE.Euler();
 
   const placed: { x: number; z: number; size: number; pile: boolean }[] = [];
-  const bare = (x: number, z: number, reach: number): boolean => opts.site !== undefined && opts.site.clearGap(x, z) < reach;
+  // What stands here is ground the plants keep off (see `scatterClaims`).
+  const world = opts.site?.ground.world;
+  if (world) noteStones(world, placed, PILE_REACH);
+  const berth = opts.berth ?? 0;
+  const bare = (x: number, z: number, reach: number): boolean =>
+    opts.site !== undefined && world !== undefined && (opts.site.clearGap(x, z) < reach || settlementGap(world, x, z) < reach + berth);
 
   return {
     shapes: ROCK_SHAPES.length,
@@ -61,7 +75,7 @@ export function createStones(ctx: GameContext, sectors: Sectors, opts: StoneOpti
       const sunk = size * range(rand, 0.06, 0.16);
       const gain = range(rand, 0.9, 1.06);
       if (bare(x, z, size)) return;
-      const rock = makeRock({ size, seed: ROCK_SHAPES[shape % ROCK_SHAPES.length] });
+      const rock = makeRock({ size, seed: ROCK_SHAPES[shape % ROCK_SHAPES.length], tones });
       groundQuaternion(terrain, x, z, heading, quaternion, 0.7);
       tilt.setFromEuler(euler.set(tiltX, 0, tiltZ));
       rock.quaternion.copy(quaternion).multiply(tilt);
@@ -77,7 +91,7 @@ export function createStones(ctx: GameContext, sectors: Sectors, opts: StoneOpti
       const heading = rand() * TAU;
       const gain = range(rand, 0.92, 1.05);
       if (bare(x, z, PILE_REACH * size)) return;
-      const group = makeBoulders({ seed: PILE_SHAPES[shape % PILE_SHAPES.length], size });
+      const group = makeBoulders({ seed: PILE_SHAPES[shape % PILE_SHAPES.length], size, tones });
       groundQuaternion(terrain, x, z, heading, group.quaternion);
       group.position.set(x, terrain.heightAt(x, z) - 0.1 * size, z);
       colliders.push(...addStaticColliders(ctx, group));
@@ -90,6 +104,7 @@ export function createStones(ctx: GameContext, sectors: Sectors, opts: StoneOpti
       for (const collider of colliders) ctx.physics.removeStatic(collider);
       colliders.length = 0;
       placed.length = 0;
+      if (world) noteStones(world, null, PILE_REACH);
     },
   };
 }

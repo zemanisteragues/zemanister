@@ -68,6 +68,11 @@ export class MeshBuilder {
     return this.idx.length === 0;
   }
 
+  /** Index entries written so far: where the next part's triangles will start in the built geometry. */
+  get indexCount(): number {
+    return this.idx.length;
+  }
+
   /** Everything added from now on is placed inside this transform. */
   setFrame(matrix: THREE.Matrix4 | null): this {
     if (matrix) this.frame.copy(matrix);
@@ -181,6 +186,29 @@ export class MeshBuilder {
     geometry.computeBoundingSphere();
     return geometry;
   }
+}
+
+/**
+ * Switch a stretch of a merged mesh's triangles off and on again without a draw call of its
+ * own: off, each triangle is collapsed onto its first corner; on, the index is written back.
+ * `start` and `count` are index entries (see `MeshBuilder.indexCount`).
+ */
+export function rangeSwitch(mesh: THREE.Mesh, start: number, count: number): (on: boolean) => void {
+  const index = mesh.geometry.getIndex();
+  if (!index || count <= 0) return () => undefined;
+  let saved: Uint32Array | null = null;
+  let shown = true;
+  return (on) => {
+    if (on === shown) return;
+    shown = on;
+    if (!saved) {
+      saved = new Uint32Array(count);
+      for (let i = 0; i < count; i++) saved[i] = index.getX(start + i);
+    }
+    for (let i = 0; i < count; i++) index.setX(start + i, saved[on ? i : i - (i % 3)]);
+    index.addUpdateRange(start, count);
+    index.needsUpdate = true;
+  };
 }
 
 export interface CrystalShape {

@@ -577,7 +577,7 @@ export function createLandingZone(ctx: GameContext): System {
   const elsewhere = ZONES.filter((zone) => zone.id !== PAD.id);
   const places = elsewhere.filter((zone) => zone.kind === 'portfolio').map((zone) => zone.subtitle);
   const activities = elsewhere.filter((zone) => zone.kind === 'activity').map((zone) => zone.subtitle);
-  // Where the rocket is built: the way to the other world.
+  // Where the lander is built and the rover's launch plate lies: the way to the other worlds.
   const port = elsewhere.some((zone) => zone.kind === 'port');
   let helpTimer = 0;
   const guide: CardData = {
@@ -590,7 +590,7 @@ export function createLandingZone(ctx: GameContext): System {
       { label: 'Pads', value: ctx.isTouch ? 'Drive on, tap Use' : 'Drive on, press Enter' },
       { label: 'Stuck', value: ctx.isTouch ? 'Help has a recall' : 'R recalls the rover' },
       { label: 'Things to do', value: activities.join(', ') },
-      { label: 'Further out', value: port ? 'Build the rocket and fly to Mars' : '' },
+      { label: 'Further out', value: port ? 'Build the lander or fly the rover to the other worlds' : '' },
     ].filter((fact) => fact.value.length > 0),
     tags: places,
     accent: teal,

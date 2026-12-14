@@ -53,6 +53,8 @@ export class GateLights {
   private readonly color = new THREE.Color();
   private target = -1;
   private urgent = false;
+  /** The sheet of light has been drawn once: its shader exists, and it may be hidden while idle. */
+  private warm = false;
 
   constructor(
     site: Site,
@@ -100,7 +102,16 @@ export class GateLights {
     this.curtainMaterial = holo(TINT.zone, 0.16).clone();
     this.curtain = new THREE.Mesh(sheet, this.curtainMaterial);
     this.curtain.name = 'canyon-gate-curtain';
-    this.curtain.visible = false;
+    // Drawn once, unseen, wherever the camera looks: a sheet that first appeared at the start
+    // of a run would compile its shader there and then. After that it is hidden while idle.
+    this.curtainMaterial.opacity = 0;
+    this.curtain.frustumCulled = false;
+    this.curtain.onAfterRender = () => {
+      this.warm = true;
+      this.curtain.frustumCulled = true;
+      if (this.target < 0) this.curtain.visible = false;
+      this.curtain.onAfterRender = () => {};
+    };
     parent.add(this.curtain);
 
     for (let i = 0; i < count; i++) this.paint(i);
@@ -143,7 +154,8 @@ export class GateLights {
     if (target !== this.target || urgent !== this.urgent) {
       this.target = target;
       this.urgent = urgent;
-      this.curtain.visible = target >= 0;
+      this.curtain.visible = target >= 0 || !this.warm;
+      if (target < 0) this.curtainMaterial.opacity = 0;
       if (target >= 0) {
         const line = GATE_LINES[target];
         this.curtain.position.set(line.x, this.ground[target], line.z);
@@ -154,7 +166,7 @@ export class GateLights {
   }
 
   update(elapsed: number): void {
-    if (!this.curtain.visible) return;
+    if (!this.curtain.visible || this.target < 0) return;
     const base = this.urgent ? 0.34 : 0.17;
     this.curtainMaterial.opacity = this.still ? base : base * (0.75 + 0.25 * Math.sin(elapsed * (this.urgent ? 5 : 3)));
   }
@@ -222,10 +234,16 @@ export class BoostPads {
     const m = new THREE.Matrix4();
     const p = new THREE.Vector3();
     const one = new THREE.Vector3(1, 1, 1);
+    const normal = new THREE.Vector3();
+    const lean = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
     spots.forEach((spot, i) => {
       poseAt(spot.s, spot.side, _pose);
       const y = site.y(_pose.x, _pose.z);
-      this.mesh.setMatrixAt(i, m.compose(p.set(_pose.x, y + 0.06, _pose.z), tilted(headingOf(_pose.tx, _pose.tz), Math.atan(site.slope(spot.s))), one));
+      // Laid on the ground as it lies there: level on the canyon floor, tipped a little on the plain.
+      site.ctx.terrain.normalAt(_pose.x, _pose.z, normal);
+      lean.setFromUnitVectors(up, normal).multiply(tilted(headingOf(_pose.tx, _pose.tz), 0));
+      this.mesh.setMatrixAt(i, m.compose(p.set(_pose.x, y + 0.09, _pose.z), lean, one));
       this.lines.push({ x: _pose.x, z: _pose.z, tx: _pose.tx, tz: _pose.tz });
       this.heights.push(y);
       this.rest.push(0);
@@ -422,6 +440,6 @@ export function lantern(site: Site, pools: Pools | null, s: number, sign: number
   glow.pop();
   if (pools) {
     poseAt(s, sign * Math.min(out, foot - 1.4), _pose);
-    pools.add(_pose.x, _pose.z, 3.4, color, 0.3);
+    pools.add(_pose.x, _pose.z, 2.9, color, 0.11);
   }
 }

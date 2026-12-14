@@ -27,6 +27,9 @@ const FROM_PLACES = 40;
 const FROM_ROADS = 15;
 /** A trail of studs is laid from the nearest dressed road when the find is no further from it than this. */
 const TRAIL_REACH = 90;
+/** A beacon pad is drawn out to this distance, and its flat parts (plate, ring, light column) only this near. */
+const PAD_RANGE = 150;
+const PAD_FLAT_RANGE = 55;
 
 const GROUND = WORLDS.mars.ground;
 const C = {
@@ -117,6 +120,7 @@ export function createFinds(ctx: GameContext, site: Site, fence: Fence, props: P
   };
 
   const parts: Part[] = [];
+  const pads: { x: number; z: number; object: THREE.Object3D; flat: THREE.Object3D | null }[] = [];
   const cards: CardData[] = [];
   const sites: { id: string; x: number; z: number; pad: { x: number; z: number } }[] = [];
   let devilCount: () => number = () => 0;
@@ -146,6 +150,8 @@ export function createFinds(ctx: GameContext, site: Site, fence: Fence, props: P
     // The pad follows the slope, or one edge of it would be buried.
     groundQuaternion(terrain, x, z, 0, pad.object.quaternion);
     pad.object.position.y += 0.03;
+    // The kit builds a pad as its flat parts in one group and the floating marker beside it.
+    pads.push({ x, z, object: pad.object, flat: pad.object.children.length > 1 ? pad.object.children[0] : null });
     let nearest = Infinity;
     for (const track of wayfinding.tracks) {
       for (const [px, pz] of track.path.points) nearest = Math.min(nearest, Math.hypot(px - x, pz - z));
@@ -529,14 +535,14 @@ export function createFinds(ctx: GameContext, site: Site, fence: Fence, props: P
       props.place(stone, { x, z, heading });
 
       const at = stone.localToWorld(new THREE.Vector3(0, 0.9, 0));
-      const glow = glints.add(at.x, at.y, at.z, 3.4, TINT, 0.42, { period: 3.6, duty: 0.5, floor: 0.6 });
+      const glow = glints.add(at.x, at.y, at.z, 2.6, TINT, 0.3, { period: 3.6, duty: 0.5, floor: 0.6 });
       const rest = glints.level(glow);
       let shine = 0;
       parts.push({
         update(dt, elapsed) {
           if (shine <= 0) return;
           shine = Math.max(0, shine - dt);
-          glints.dim(glow, shine > 0 ? (still ? 0.9 : 0.72 + 0.22 * Math.sin(elapsed * 7)) : rest);
+          glints.dim(glow, shine > 0 ? (still ? 0.8 : 0.62 + 0.2 * Math.sin(elapsed * 7)) : rest);
         },
       });
 
@@ -575,6 +581,14 @@ export function createFinds(ctx: GameContext, site: Site, fence: Fence, props: P
     },
     update(dt, elapsed) {
       for (let i = 0; i < parts.length; i++) parts[i].update(dt, elapsed);
+      // From across the plain a pad is its marker and nothing else; further off, not even that.
+      const eye = ctx.camera.position;
+      for (let i = 0; i < pads.length; i++) {
+        const pad = pads[i];
+        const distance = Math.hypot(eye.x - pad.x, eye.z - pad.z, eye.y);
+        pad.object.visible = distance < PAD_RANGE;
+        if (pad.flat) pad.flat.visible = distance < PAD_FLAT_RANGE;
+      }
     },
     dispose() {
       bin.dispose();

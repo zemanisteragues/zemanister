@@ -112,36 +112,39 @@ function boardRun(b: Builder, x0: number, z0: number, x1: number, z1: number, in
   b.solid(cx, H / 2, cz, alongX ? length / 2 : T / 2, H / 2, alongX ? T / 2 : length / 2, { restitution: 0.3 });
 }
 
-/** A taller post that marks the edge of an opening in the boards. */
-function gatePost(b: Builder, x: number, z: number): void {
-  b.body.box(0.6, 0.2, 0.6, PALETTE.trim, { p: [x, 0.1, z] });
-  b.body.box(0.42, 1.5, 0.42, PALETTE.hull, { p: [x, 0.95, z] });
-  b.body.box(0.46, 0.16, 0.46, PALETTE.turf, { p: [x, 1.3, z] });
-  b.body.box(0.5, 0.08, 0.5, PALETTE.trim, { p: [x, 1.74, z] });
-  b.lamps.box(0.3, 0.16, 0.3, '#ffffff', { p: [x, 1.86, z] });
-  b.solid(x, 0.9, z, 0.24, 0.9, 0.24);
-}
+/**
+ * How far inside its opening a gate post stands from the board that ends there. A rover that
+ * snaps a post carries on, so the post must not have anything solid behind it: this is a little
+ * more than half the rover's width, so one that takes the post square on clears the board end
+ * (and the dugout or the goal behind that).
+ */
+const POST_INSET = 1;
 
-function boards(b: Builder, goalHalf: number): void {
+/**
+ * Builds the boards and returns where the gate posts stand, in the stadium frame: one just
+ * inside each edge of each opening. The posts themselves are props of their own
+ * (stadium/gatepost.ts), stood there by the zone, because a rover can knock them over.
+ */
+function boards(b: Builder, goalHalf: number): [number, number][] {
   const { boardX: X, boardZ: Z } = PITCH;
   const [e0, e1] = GAPS.entrance;
   const [g0, g1] = GAPS.end;
+  const posts: [number, number][] = [];
   panelIndex = 0;
   // Far touchline, in one piece; near touchline, open in the middle.
   boardRun(b, -X, -Z, X, -Z, 1);
   boardRun(b, -X, Z, e0, Z, -1);
   boardRun(b, e1, Z, X, Z, -1);
-  gatePost(b, e0, Z);
-  gatePost(b, e1, Z);
+  posts.push([e0 + POST_INSET, Z], [e1 - POST_INSET, Z]);
   for (const side of [-1, 1]) {
     const x = side * X;
     // Goal lines: from the far corner to the goal, a stub beside it, the opening, the corner.
     boardRun(b, x, -Z, x, -goalHalf, -side);
     boardRun(b, x, goalHalf, x, g0, -side);
     boardRun(b, x, g1, x, Z, -side);
-    gatePost(b, x, g0);
-    gatePost(b, x, g1);
+    posts.push([x, g0 + POST_INSET], [x, g1 - POST_INSET]);
   }
+  return posts;
 }
 
 /**
@@ -217,13 +220,17 @@ export function buildLightGates(b: Builder): LightGates {
   };
 }
 
-/** @param goalHalf Where the boards on a goal line stop either side of the goal, metres from its middle. */
-export function buildPitch(b: Builder, goalHalf: number): void {
+/**
+ * @param goalHalf Where the boards on a goal line stop either side of the goal, metres from its middle.
+ * @returns Where the gate posts belong, [x, z] in the stadium frame (see `boards`).
+ */
+export function buildPitch(b: Builder, goalHalf: number): [number, number][] {
   turf(b);
   markings(b);
-  boards(b, goalHalf);
+  const posts = boards(b, goalHalf);
   const gap = (GAPS.end[0] + GAPS.end[1]) / 2;
   // From where each ring road ends: ring-north on the west side, ring-east on the east.
   approach(b, 'ring-north', 'last', -(PITCH.boardX + 1), gap);
   approach(b, 'ring-east', 'first', PITCH.boardX + 1, gap);
+  return posts;
 }

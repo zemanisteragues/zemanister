@@ -4,7 +4,9 @@
  * that tie them together (lamps, cables, a few loose things by the door).
  */
 import * as THREE from 'three';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import { CONFIG } from '../../../config';
+import { carveBreakable } from '../../breakage';
 import {
   makeBall,
   makeCableRun,
@@ -35,7 +37,7 @@ import {
   polar,
   type Site,
 } from './layout';
-import { Sculpt, tint, type PlaceMaterials, type V3, type Xf } from './sculpt';
+import { Sculpt, rangeSwitch, tint, type PlaceMaterials, type V3, type Xf } from './sculpt';
 
 /** A local frame on the ground: front is -Z, like every kit prop. */
 interface Frame {
@@ -53,6 +55,65 @@ function frame(x: number, z: number, y: number, heading: number): Frame {
     heading,
     at: (lx, lz) => [x + lx * cos + lz * sin, z - lx * sin + lz * cos],
   };
+}
+
+/* ------------------------------------------------------------------- lamps */
+
+/**
+ * A kit lamp post, merged into the place's meshes like everything else that stands still, and
+ * still knocked down by a rover that rams it: the post is cut out of the merged meshes above
+ * its foot for as long as it lies broken, its lantern dark, and its halo and its pool of light
+ * go out with it. Standing whole it costs no draw call of its own.
+ */
+function standLamp(site: Site, at: { x: number; z: number }, opts: { height?: number; color?: string } = {}): void {
+  const { batch, ctx } = site;
+  const H = opts.height ?? 4.6;
+  const placed = batch.place(makeLampPost(opts), at);
+  const ground = ctx.terrain.heightAt(at.x, at.z);
+  // Where the kit's post leaves its two-step foot, and the top of its finial.
+  const foot = 0.34;
+  const top = H + 0.4;
+  const middle = (foot + top) / 2;
+  batch.whenBuilt(() => {
+    const solid = batch.mesh('solid');
+    const glow = batch.mesh('glow');
+    const pools = batch.mesh('additive');
+    if (!solid || !glow || placed.colliders.length === 0) return;
+    const pool = pools ? rangeSwitch(pools, placed.additive.start, placed.additive.count) : null;
+    const lit = (on: boolean): void => {
+      for (const node of placed.loose) node.visible = on;
+      pool?.(on);
+    };
+    const R = ctx.rapier;
+    /** An upright many-sided prism: a true cylinder on its side never quite stops rolling. */
+    const prism = (radius: number, y0: number, y1: number, sides: number): RAPIER.ColliderDesc => {
+      const points = new Float32Array(sides * 6);
+      for (let i = 0; i < sides * 2; i++) {
+        const a = ((i % sides) + 0.5) * ((Math.PI * 2) / sides);
+        points.set([Math.sin(a) * radius, (i < sides ? y0 : y1) - middle, Math.cos(a) * radius], i * 3);
+      }
+      return R.ColliderDesc.convexHull(points) ?? R.ColliderDesc.cuboid(radius, (y1 - y0) / 2, radius).setTranslation(0, (y0 + y1) / 2 - middle, 0);
+    };
+    batch.keep(
+      'lamp',
+      at,
+      carveBreakable(ctx, {
+        kind: 'post',
+        lit: true,
+        meshes: [solid, glow],
+        // Just wide enough for the hood, the widest part of it (an octagon 0.4 m across the
+        // flats): nothing else of the place may reach into this box above the lamp's foot.
+        region: { x: at.x, z: at.z, halfX: 0.41, halfZ: 0.41, y0: ground - 0.05, y1: ground + top },
+        stumpTop: ground + foot,
+        colliders: placed.colliders,
+        mass: 14,
+        // The shaft, and the hood that keeps the fallen head off the ground: the kit's own shapes.
+        shapes: () => [prism(0.09, foot + 0.1, H - 0.45, 6), prism(0.4, H - 0.42, H + 0.06, 8)],
+        onBreak: () => lit(false),
+        onRestore: () => lit(true),
+      }),
+    );
+  });
 }
 
 /* ---------------------------------------------------------------- entrance */
@@ -442,7 +503,7 @@ export function buildGarden(site: Site, materials: PlaceMaterials): Garden {
   batch.box(twx, site.y + th / 2, twz, half + 0.06, th / 2, half + 0.06, fr.heading);
 
   const [lx, lz] = fr.at(-hw - 0.5, -hl - 0.5);
-  batch.place(makeLampPost({ height: 3.2, color: C.teal }), { x: lx, z: lz });
+  standLamp(site, { x: lx, z: lz }, { height: 3.2, color: C.teal });
 
   // Cables on the ground: from each probe to the tower, and the feed across the orbit to the mound.
   if (rich) {
@@ -586,11 +647,12 @@ export function buildSurroundings(site: Site, props: PropSet): void {
   const { batch, rich } = site;
 
   // At the foot of the stairs, tucked into the corner they make with the mound wall, so that
-  // it is part of that corner instead of a post standing a little way off it. And one where
-  // the north road leaves, out in the open on its own.
-  const [ax, az] = polar(9.3, 7.5);
-  batch.place(makeLampPost(), { x: ax, z: az });
-  batch.place(makeLampPost(), { x: ZONE.center[0] + 11.8, z: ZONE.center[1] - 16.2 });
+  // it is part of that corner instead of a post standing a little way off it (its hood just
+  // clear of the side of the stairs, so that the box a broken lamp is cut out with holds
+  // nothing of them). And one where the north road leaves, out in the open on its own.
+  const [ax, az] = polar(9.3, 8);
+  standLamp(site, { x: ax, z: az });
+  standLamp(site, { x: ZONE.center[0] + 11.8, z: ZONE.center[1] - 16.2 });
 
   if (!rich) return;
   // No fixed rocks on the driving ground. A wheel climbs a small one; a pile of them (the

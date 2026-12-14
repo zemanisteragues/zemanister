@@ -1,0 +1,312 @@
+/*
+ * The college link (ui/college.ts): the welcome that comes up where the start screen stood,
+ * the Application block that heads the page view, and the row in the pause overlay that copies
+ * the link. The welcome is a dialog like the others (overlay.css: .modal and its parts, the
+ * buttons and key caps of base.css); only what differs is here.
+ */
+
+/* --------------------------------------------------------------- welcome */
+
+/* Where the loading card stood: to the left, over a world that turns slowly behind it. No blur
+   and little shade: the game is not paused here, and the world is what the reader came to see. */
+.college {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: none;
+  place-items: center start;
+  padding: calc(var(--safe-t) + 20px) calc(var(--safe-r) + 20px) calc(var(--safe-b) + 20px)
+    calc(var(--safe-l) + clamp(20px, 8vw, 128px));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--sky) 72%, transparent) 0%,
+    color-mix(in srgb, var(--sky) 36%, transparent) 44%,
+    transparent 82%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.4s ease,
+    display 0.4s allow-discrete;
+}
+
+.college.is-on {
+  display: grid;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@starting-style {
+  .college.is-on {
+    opacity: 0;
+  }
+}
+
+.college .modal {
+  width: min(100%, 540px);
+}
+
+/* The owner's own words for a title: they may run to a second line. */
+.college .modal-title {
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+.college-for {
+  color: var(--accent-2);
+  font: 600 10.5px/1.3 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.college-words {
+  margin-top: 10px;
+  color: var(--ink-soft);
+  font-size: 15.5px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.college-words .tag-placeholder,
+.pg-apply-words .tag-placeholder {
+  margin-right: 8px;
+  vertical-align: 2px;
+}
+
+.college-owner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+}
+
+.college-who {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.college-name {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+.college-role {
+  color: var(--accent-2);
+  font: 500 10.5px/1.3 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* The visit could not start where the welcome says it does: said in the notice's colours. */
+.college-note {
+  margin-top: 14px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent-3) 50%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-3) 9%, transparent);
+  font-size: 13px;
+}
+
+.college-cheats {
+  margin-top: 16px;
+}
+
+/* A phone held upright: a sheet at the foot of the screen, the world above it. The layer keeps
+   clear of the notch and the home bar, so the sheet's head and foot need not (as a dialog
+   that fills the screen must). */
+@media (max-width: 720px) {
+  .college {
+    place-items: end stretch;
+    padding: calc(var(--safe-t) + 12px) calc(var(--safe-r) + 12px) calc(var(--safe-b) + 12px) calc(var(--safe-l) + 12px);
+    background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--sky) 64%, transparent) 62%);
+  }
+
+  .college .modal {
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+  }
+
+  .college .modal-head {
+    padding-top: 16px;
+  }
+
+  .college .modal-foot {
+    padding-bottom: 14px;
+  }
+}
+
+/* A phone held sideways: the whole screen, as every dialog takes it there. */
+@media (max-height: 500px) {
+  .college {
+    place-items: stretch;
+    padding: 0;
+  }
+
+  .college .modal {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .college .modal-head {
+    padding-top: calc(var(--safe-t) + 10px);
+  }
+
+  .college .modal-foot {
+    padding-bottom: calc(var(--safe-b) + 10px);
+  }
+}
+
+/* ------------------------------------------------------------- page view */
+
+/* The application, ahead of everything else on the college link: framed as the Now block is. */
+.pg-apply {
+  position: relative;
+  margin-top: clamp(24px, 5vh, 44px);
+  padding: 24px 22px 22px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--raise);
+  scroll-margin-top: 88px;
+}
+
+.pg-apply::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 3px;
+  background: var(--accent-2);
+}
+
+.pg-apply-kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent-2);
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.pg-apply-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+}
+
+.pg-apply-glyph svg {
+  width: 16px;
+  height: 16px;
+  overflow: visible;
+}
+
+.pg-apply-h {
+  margin: 14px 0 6px;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  scroll-margin-top: 96px;
+}
+
+.ui .pg-apply-h:focus-visible {
+  outline: none;
+}
+
+.pg-apply-for {
+  color: var(--muted);
+  font: 500 12px/1.4 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pg-apply-words {
+  max-width: 66ch;
+  margin-top: 12px;
+  color: var(--ink-soft);
+}
+
+/* Why, the achievements and the teams side by side where there is room, one under the other where not. */
+.pg-apply-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  align-items: start;
+  gap: 20px;
+  margin-top: 22px;
+}
+
+.pg-apply-part .pg-h3 {
+  margin-bottom: 10px;
+  font-size: 1.0625rem;
+}
+
+/* ----------------------------------------------------------- pause overlay */
+
+/* Quieter and lower than the settings above it: it is there for whoever wants the link, no more. */
+.setting.setting-link {
+  min-height: 36px;
+}
+
+.setting-link .setting-label {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* The browser would not copy: the link itself, to select by hand. */
+.setting-link .setting-label.is-link {
+  overflow-wrap: anywhere;
+  font: 500 11.5px/1.4 var(--font-mono);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.ui .college-copy {
+  flex: none;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--raise);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+@media (hover: hover) {
+  .ui .college-copy:hover {
+    border-color: var(--accent-2);
+    background: color-mix(in srgb, var(--accent-2) 12%, transparent);
+  }
+}
+
+/* Finger-sized, as the other small buttons of the overlay are there. */
+@media (pointer: coarse) {
+  .setting.setting-link {
+    min-height: 46px;
+  }
+
+  .ui .college-copy {
+    min-height: 40px;
+    padding: 0 12px;
+    font-size: 13.5px;
+  }
+}

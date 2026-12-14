@@ -19,7 +19,7 @@ import { makeRock, type PropMeta, type PropSet } from '../../props';
 import { createNoise2D } from '../../terrain/noise';
 import type { DynamicHandle, GameContext } from '../../../types';
 import type { NearKind, Sectors } from '../../scatter/sectors';
-import { Bin, TAU, ZONE_MARGIN, createRandom, groundQuaternion, instanced, meshesOf, range, type Random, type Site } from '../../scatter/shared';
+import { Bin, TAU, ZONE_MARGIN, createRandom, groundQuaternion, instanced, meshesOf, range, settlementGap, type Random, type Site } from '../../scatter/shared';
 import { PILE_REACH, type Stones } from '../../scatter/stones';
 import { sampleTrack, type Track } from '../../scatter/wayfinding';
 import type { Fence } from './fence';
@@ -48,7 +48,16 @@ const SMALL_MAX = 0.3;
 const LOOSE_HEIGHT = [0.8, 1.05] as const;
 const LOOSE_WIDTH = [0.3, 0.4] as const;
 const LOOSE_BERTH = 3.2;
+/** A loose stone counts as in view within this many metres of the picture's edge: itself, and the shadow it throws. */
+const LOOSE_REACH = 4;
+/** They cast shadows while one is this near the camera: the sun's shadow box, as for the sector batches. */
+const LOOSE_SHADOW = 115;
 const BOULDER_MIN = 0.9;
+
+/** Scratch for `update`: the camera's view, and one stone with its reach. */
+const viewFrustum = new THREE.Frustum();
+const viewMatrix = new THREE.Matrix4();
+const viewSphere = new THREE.Sphere();
 
 const GROUND = WORLDS.mars.ground;
 const TONES = { base: GROUND.rock, dark: GROUND.rockDark, dust: GROUND.groundLight } as const;
@@ -432,7 +441,7 @@ export function createMarsRocks(
       const heading = random() * TAU;
       const gain = range(random, 1.08, 1.2);
       looseSpots.push({ x, z, radius: width });
-      if (site.clearGap(x, z) < width + 0.5) {
+      if (site.clearGap(x, z) < width + 0.5 || settlementGap('mars', x, z) < width + 0.5) {
         leftOut++;
         continue;
       }
@@ -442,8 +451,10 @@ export function createMarsRocks(
       rock.userData.prop = {
         kind: 'rock',
         colliders: [{ shape: 'hull', points: Float32Array.from(corners, (v, i) => v * (i % 3 === 1 ? tall : width)) }],
-        // Light for its size, and a little drag: a knocked stone should sail off, but not far.
-        body: { mass: 36 * width * width * tall * cornersTop, friction: 0.85, restitution: 0.08, angularDamping: 0.6, linearDamping: 0.25, impact: 'rock' },
+        // Light for its size, but a rock: 16 to 36 kg, and drag enough that a stone hit at
+        // full boost comes down within 20 m. At a sixth of this weight and a quarter of the
+        // drag it was punted 50 m and 8 m high, onto the roads and into the base.
+        body: { mass: 220 * width * width * tall * cornersTop, friction: 0.85, restitution: 0.08, angularDamping: 0.6, linearDamping: 1, impact: 'rock' },
         owned: [],
       } satisfies PropMeta;
       loose.push({ handle: props.spawn(rock, { x, z, heading }), width, tall });
@@ -457,7 +468,9 @@ export function createMarsRocks(
     looseMesh.setMatrixAt(i, matrix.compose(handle.object.position, handle.object.quaternion, scale.set(width, tall, width)));
     looseMesh.setColorAt(i, tint.setScalar(tints[i]));
   });
-  // They can be knocked anywhere, so one bounding sphere for culling would go stale.
+  // They can be knocked anywhere and lie along three roads, so one bounding sphere would go
+  // stale and would hold half the world: `update` looks at each stone instead, and draws the
+  // mesh only while one of them is in view.
   looseMesh.frustumCulled = false;
   parent.add(bin.hold(looseMesh));
   bin.own(looseMesh);
@@ -469,10 +482,17 @@ export function createMarsRocks(
     pebbles: bits.length,
     loose: looseAt,
     update() {
+      const camera = ctx.camera;
+      const eye = camera.position;
+      viewFrustum.setFromProjectionMatrix(viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      let seen = false;
+      let shadowed = false;
       for (let i = 0; i < loose.length; i++) {
         const { handle, width, tall } = loose[i];
         const p = handle.object.position;
         const q = handle.object.quaternion;
+        if (!seen) seen = viewFrustum.intersectsSphere(viewSphere.set(p, LOOSE_REACH));
+        if (!shadowed) shadowed = eye.distanceToSquared(p) < LOOSE_SHADOW * LOOSE_SHADOW;
         const o = i * 7;
         if (last[o] === p.x && last[o + 1] === p.y && last[o + 2] === p.z && last[o + 3] === q.x && last[o + 4] === q.y && last[o + 5] === q.z && last[o + 6] === q.w) continue;
         last[o] = p.x;
@@ -485,6 +505,9 @@ export function createMarsRocks(
         looseMesh.setMatrixAt(i, matrix.compose(p, q, scale.set(width, tall, width)));
         looseMesh.instanceMatrix.needsUpdate = true;
       }
+      // One draw call for the picture and one for the shadow pass: neither when no stone can show.
+      looseMesh.visible = seen;
+      looseMesh.castShadow = shadowed;
     },
     dispose() {
       bin.dispose();

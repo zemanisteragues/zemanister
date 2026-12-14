@@ -4,6 +4,18 @@
  * Continuous axes are sampled once per frame in `update`. Discrete actions are emitted on
  * `ctx.events` straight from the DOM event that caused them (the gamepad, which has no
  * events, from its poll), so a handler may open a link without tripping the pop-up blocker.
+ * The hop control is both: 'action:hop' once per press, and `state.hop` for as long as it is
+ * held down, which only a weightless rover reads (it rises).
+ *
+ * While a dialog owns the input (`ctx.state.inputLocked`) nothing reaches the rover: the axes
+ * are neutral, every action but pause, mute and photo is dropped, and directions steer the
+ * dialog instead ('ui:nav', and from the pad 'ui:accept' and 'ui:back').
+ *
+ * What steers a VIEW directly is kept apart from the driving (`look`, `InputApi.look`): the
+ * pads' right stick and triggers, copied after every poll (also while paused: photo mode reads
+ * them then), and the keyboard's look keys (I J K L), which are zero while the driving is not
+ * live. The two are apart because from the rover's seat they mean different things: the stick
+ * is a place to look and springs back, a key turns the gaze and leaves it (core/camera/seat.ts).
  */
 import type { ControlState, GameContext, GameEvents, InputDevice, InputSystem } from '../types';
 import { createGamepads } from './gamepad';
@@ -18,6 +30,8 @@ const ACTION_EVENT = {
   ping: 'action:ping',
   mute: 'action:mute',
   pause: 'action:pause',
+  photo: 'action:photo',
+  view: 'action:view',
 } as const satisfies Record<ActionName, keyof GameEvents>;
 
 /** The actions that skip a cinematic while one runs, instead of doing what they normally do. */
@@ -60,15 +74,34 @@ export function createInput(ctx: GameContext): InputSystem {
         }
       }
       // Pause and mute always get through: pause is also how a dialog gets closed. (A cinematic
-      // is not live, so reset and ping are dropped during one; mute still works.)
-      if (name !== 'pause' && name !== 'mute' && !isLive()) return;
+      // is not live, so reset and ping are dropped during one; mute still works.) So does photo:
+      // it is also how photo mode, which pauses the game, is left. The UI refuses it elsewhere.
+      if (name !== 'pause' && name !== 'mute' && name !== 'photo' && !isLive()) return;
       ctx.events.emit(ACTION_EVENT[name]);
+    },
+    inMenu: () => ctx.state.inputLocked,
+    menu(kind, device, dx = 0, dy = 0) {
+      // Only a dialog is steered. (During a cinematic there is none: its presses are skips.)
+      if (!ctx.state.inputLocked) return;
+      lastDevice = device;
+      if (kind === 'nav') ctx.events.emit('ui:nav', { dx: dx > 0 ? 1 : dx < 0 ? -1 : 0, dy: dy > 0 ? 1 : dy < 0 ? -1 : 0 });
+      else ctx.events.emit(kind === 'accept' ? 'ui:accept' : 'ui:back');
     },
   };
 
   const keyboard = createKeyboard(host);
   const gamepads = createGamepads(host);
   const touch = createTouchControls(ctx, host);
+  /** What steers a view directly (see the header): the pads' values, copied after every poll, and the keyboard's own object. */
+  const look = { x: 0, y: 0, zoom: 0, keys: keyboard.look };
+
+  /** Read the pads (their actions go out from here), and take their stick and triggers for `look`. */
+  function pollPads(): void {
+    gamepads.poll();
+    look.x = gamepads.look.x;
+    look.y = gamepads.look.y;
+    look.zoom = gamepads.look.zoom;
+  }
 
   /** Device axes → `state`: neutral unless live, then whatever the override pins. */
   function compose(): void {
@@ -77,6 +110,7 @@ export function createInput(ctx: GameContext): InputSystem {
       state.steer = clampUnit(keyboard.axes.steer + gamepads.axes.steer + touch.axes.steer);
       state.brake = keyboard.axes.brake || gamepads.axes.brake || touch.axes.brake;
       state.boost = keyboard.axes.boost || gamepads.axes.boost || touch.axes.boost;
+      state.hop = keyboard.axes.hop || gamepads.axes.hop || touch.axes.hop;
     } else {
       clearAxes(state);
     }
@@ -85,6 +119,7 @@ export function createInput(ctx: GameContext): InputSystem {
       if (override.steer !== undefined) state.steer = override.steer;
       if (override.brake !== undefined) state.brake = override.brake;
       if (override.boost !== undefined) state.boost = override.boost;
+      if (override.hop !== undefined) state.hop = override.hop;
     }
   }
 
@@ -93,7 +128,7 @@ export function createInput(ctx: GameContext): InputSystem {
   function pollWhilePaused(): void {
     pausedPoll = 0;
     if (!ctx.state.paused) return;
-    gamepads.poll();
+    pollPads();
     pausedPoll = requestAnimationFrame(pollWhilePaused);
   }
 
@@ -125,6 +160,7 @@ export function createInput(ctx: GameContext): InputSystem {
     get lastDevice() {
       return lastDevice;
     },
+    look,
     setOverride(next) {
       override = next;
       compose();
@@ -136,7 +172,7 @@ export function createInput(ctx: GameContext): InputSystem {
     },
     update(dt) {
       keyboard.update(dt, isLive());
-      gamepads.poll();
+      pollPads();
       touch.update();
       compose();
     },

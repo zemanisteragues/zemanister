@@ -7,7 +7,8 @@ export interface Toasts {
   readonly zone: HTMLElement;
   readonly signal: HTMLElement;
   readonly notice: HTMLElement;
-  showZone(zone: ZoneDef): void;
+  /** `world`: the arrival crossed worlds, so the banner names the world before what the place holds. */
+  showZone(zone: ZoneDef, world?: string): void;
   /** `amount` 0 hides the warning; towards 1 the rover is about to be recalled. */
   setSignal(amount: number): void;
   /**
@@ -55,6 +56,9 @@ export function createToasts(): Toasts {
     noticeText,
   );
 
+  /** The banner is too narrow for the place's name as things stand. (Measured: only as a place is announced.) */
+  const nameCut = (): boolean => zoneName.scrollWidth > zoneName.clientWidth + 1;
+
   let zoneTimer = 0;
   let noticeTimer = 0;
   /** Until when the notice on show may not be replaced, and what waits behind it. */
@@ -94,11 +98,17 @@ export function createToasts(): Toasts {
     zone,
     signal,
     notice,
-    showZone(def) {
-      zoneKicker.textContent = def.subtitle;
+    showZone(def, world) {
+      zoneKicker.textContent = world ? `${world} / ${def.subtitle}` : def.subtitle;
       zoneName.textContent = def.name;
       zone.style.setProperty('--zone', def.color);
       zone.classList.add('is-on');
+      // The place's name comes first. Where the banner is narrow (a phone) and the line before
+      // it leaves the name no room, that line is cut down: to the world alone on a crossing,
+      // and to nothing if the name is still cut short.
+      zoneKicker.hidden = false;
+      if (world && nameCut()) zoneKicker.textContent = world;
+      if (nameCut()) zoneKicker.hidden = true;
       window.clearTimeout(zoneTimer);
       zoneTimer = window.setTimeout(() => zone.classList.remove('is-on'), ZONE_MS);
     },

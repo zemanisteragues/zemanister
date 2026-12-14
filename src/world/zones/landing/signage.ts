@@ -111,7 +111,7 @@ export class TextAtlas {
       let shelf = shelves.find((candidate) => candidate.x + slot.w + GUTTER <= this.width);
       if (!shelf) {
         if (bottom + slot.h + GUTTER > MAX_HEIGHT) {
-          console.warn(`[outpost] landing: text atlas is full, "${slot.text}" was left out`);
+          console.warn(`[zemanister] landing: text atlas is full, "${slot.text}" was left out`);
           continue;
         }
         shelf = { y: bottom, x: GUTTER };

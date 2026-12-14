@@ -97,6 +97,23 @@
   text-transform: none;
 }
 
+/* The time left of a scored run that is ended by the clock (ActivityDef.limit): small, beside
+   the figure and its unit, in the zone's colour for the last ten seconds. */
+.run-left {
+  color: var(--ink-soft);
+  font: 600 13px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.run.is-ending .run-left {
+  color: var(--zone, var(--accent));
+}
+
+.run:not([data-left]) .run-left {
+  display: none;
+}
+
 .run-unit:empty,
 .run[data-show='clock'] :is(.run-figure, .run-unit),
 .run[data-show='figure'] .run-clock,
@@ -108,8 +125,9 @@
   opacity: 0.4;
 }
 
-/* One slot, four tenants: the status, a split for a moment, the verdict on a result, or the
-   run before while the next one is already on the clock. */
+/* One slot, four tenants: the status, a split for a moment (see 'both' below for what a
+   status with news does to it), the verdict on a result, or the run before while the next
+   one is already on the clock. */
 .run-line {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -141,11 +159,27 @@
 
 .run[data-line='status'] .run-status,
 .run[data-line='split'] .run-split,
+.run[data-line='both'] :is(.run-status, .run-split),
 .run[data-line='verdict'] .run-verdict,
 .run[data-line='last'] .run-last {
   opacity: 1;
   visibility: visible;
   transition-delay: 0s;
+}
+
+/* A status with news of its own came up while a split had the line: the status takes it
+   back, and what the split was for, the gap to the best run, stays at the end of the row. */
+.run[data-line='both'] .run-line {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+}
+
+.run[data-line='both'] .run-split {
+  grid-area: 1 / 2;
+}
+
+.run[data-line='both'] :is(.split-label, .split-time) {
+  display: none;
 }
 
 /* Two rows of status before the ellipsis: room for a hint, not only a count. */

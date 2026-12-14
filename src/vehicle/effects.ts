@@ -2,9 +2,16 @@
  * Everything the rover leaves behind: dust puffs, tyre tracks, the boost trail and a soft
  * contact shadow; in the water, a foam wake, paddle spray and the drips after climbing out.
  * All of it is pooled: fixed-size buffers written in place, nothing allocated per frame.
+ *
+ * All of it lies in the world, so all of it is drawn bent with the world (src/render/bend.ts):
+ * the dust and the ribbons by their own shaders below, the contact shadow by three's. And when
+ * the rover is carried round a world that ends in its own curve, all of it goes with the rover
+ * (`shift`): the tracks still run out from under the wheels and the dust still hangs behind.
  */
 import * as THREE from 'three';
 import { PALETTE, WORLDS, type WorldDef } from '../config';
+import { edge } from '../core/edge';
+import { BEND_PARS, BEND_UNIFORM } from '../render/bend';
 import type { GameContext } from '../types';
 import { waterFx } from '../world/water';
 import { TUNING, WHEELS, WHEEL_COUNT } from './tuning';
@@ -33,6 +40,12 @@ const IDLE_RIPPLE_SECONDS = 2.4;
 /** Peak opacity of a dust puff. */
 const PUFF_OPACITY = 0.62;
 
+/** Strips the contact shadow is cut into each way (see where it is built). */
+const BLOB_CUTS = 6;
+/** Opacity of the contact shadow under a rover on the ground: beside real shadows, and where it is the only one. */
+const BLOB_BESIDE = 0.22;
+const BLOB_ALONE = 0.5;
+
 const _quat = new THREE.Quaternion();
 const _yaw = new THREE.Quaternion();
 const _drip = new THREE.Vector3();
@@ -59,19 +72,25 @@ function castOf(ink: THREE.Color, dust: THREE.Color, target: THREE.Color): THREE
   );
 }
 
-/** Camera-facing soft discs: the one thing on the rover that is not faceted, because dust is not. */
+/**
+ * Camera-facing soft discs: the one thing on the rover that is not faceted, because dust is not.
+ * A disc is lowered whole with the ground under its centre (the bend), so it stays a disc.
+ * (world/mars/dressing/twister-look.ts keeps a copy of both texts, to the letter: change both.)
+ */
 const PUFF_VERTEX = /* glsl */ `
   attribute vec4 aPuff; // world centre, radius
   attribute float aFade;
   varying vec2 vUv;
   varying float vFade;
   #include <fog_pars_vertex>
+  ${BEND_PARS}
   void main() {
     vUv = position.xy;
     vFade = aFade;
-    vec4 mvPosition = viewMatrix * vec4(aPuff.xyz, 1.0);
+    vec4 mvCentre = viewMatrix * vec4(aPuff.xyz, 1.0);
+    vec4 mvPosition = mvCentre;
     mvPosition.xy += position.xy * aPuff.w;
-    gl_Position = projectionMatrix * mvPosition;
+    gl_Position = projectionMatrix * zemanisterBentAt(mvPosition, mvCentre);
     #include <fog_vertex>
   }
 `;
@@ -103,12 +122,14 @@ const RIBBON_VERTEX = /* glsl */ `
   varying float vAlpha;
   varying vec2 vUv;
   #include <fog_pars_vertex>
+  ${BEND_PARS}
   void main() {
     float age = (uTime - aInfo.x) / uLife;
     vAlpha = aInfo.y * clamp((1.0 - age) / uFade, 0.0, 1.0);
     vUv = aInfo.zw;
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPosition;
+    // Corner by corner, like the ground it is laid on (the bend).
+    gl_Position = projectionMatrix * zemanisterBent(mvPosition);
     #include <fog_vertex>
   }
 `;
@@ -185,17 +206,21 @@ class Ribbons {
     geometry.setIndex(new THREE.BufferAttribute(index, 1));
 
     this.material = new THREE.ShaderMaterial({
-      uniforms: THREE.UniformsUtils.merge([
-        THREE.UniformsLib.fog,
-        {
-          uTime: { value: 0 },
-          uLife: { value: style.life },
-          uFade: { value: style.fade },
-          uColor: { value: style.color },
-          uOpacity: { value: style.opacity },
-          uTread: { value: style.tread ? 1 : 0 },
-        },
-      ]),
+      uniforms: {
+        ...THREE.UniformsUtils.merge([
+          THREE.UniformsLib.fog,
+          {
+            uTime: { value: 0 },
+            uLife: { value: style.life },
+            uFade: { value: style.fade },
+            uColor: { value: style.color },
+            uOpacity: { value: style.opacity },
+            uTread: { value: style.tread ? 1 : 0 },
+          },
+        ]),
+        // (Outside the merge: the one object every program shares, not a copy of it.)
+        zemanisterBend: BEND_UNIFORM,
+      },
       vertexShader: RIBBON_VERTEX,
       fragmentShader: RIBBON_FRAGMENT,
       transparent: true,
@@ -282,6 +307,27 @@ class Ribbons {
     (this.position.array as Float32Array).fill(0);
     (this.info.array as Float32Array).fill(0);
     this.live.fill(0);
+    this.dirty = true;
+  }
+
+  /**
+   * Move everything laid, and the edge each live run is laid from, by (dx, dz): whatever lays
+   * these ribbons was carried that far and goes on laying them without a break. (Quads never
+   * laid are four corners on one spot, and stay that.)
+   */
+  shift(dx: number, dz: number): void {
+    const position = this.position.array as Float32Array;
+    for (let i = 0; i < position.length; i += 3) {
+      position[i] += dx;
+      position[i + 2] += dz;
+    }
+    const A = this.anchor;
+    for (let a = 0; a < A.length; a += ANCHOR) {
+      A[a] += dx;
+      A[a + 2] += dz;
+      A[a + 3] += dx;
+      A[a + 5] += dz;
+    }
     this.dirty = true;
   }
 
@@ -393,14 +439,17 @@ export class RoverEffects {
     quad.setAttribute('aFade', this.puffFades);
     quad.instanceCount = MAX_PUFFS;
     this.puffMaterial = new THREE.ShaderMaterial({
-      uniforms: THREE.UniformsUtils.merge([
-        THREE.UniformsLib.fog,
-        {
-          // Paler than the ground it rises from, or it would vanish against it. Set by `setWorld`.
-          uLit: { value: new THREE.Color() },
-          uShade: { value: new THREE.Color() },
-        },
-      ]),
+      uniforms: {
+        ...THREE.UniformsUtils.merge([
+          THREE.UniformsLib.fog,
+          {
+            // Paler than the ground it rises from, or it would vanish against it. Set by `setWorld`.
+            uLit: { value: new THREE.Color() },
+            uShade: { value: new THREE.Color() },
+          },
+        ]),
+        zemanisterBend: BEND_UNIFORM,
+      },
       vertexShader: PUFF_VERTEX,
       fragmentShader: PUFF_FRAGMENT,
       transparent: true,
@@ -442,6 +491,7 @@ export class RoverEffects {
     this.foam.mesh.visible = false;
 
     this.blobMap = blobTexture();
+    // One of three's own materials: it is bent with every other by the shader library (src/render/bend.ts).
     this.blobMaterial = new THREE.MeshBasicMaterial({
       color: SHADOW_INK,
       map: this.blobMap,
@@ -452,9 +502,15 @@ export class RoverEffects {
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -6,
     });
-    this.blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.blobMaterial);
+    // Cut into strips both ways: bent corner by corner, a single quad would lie flat across
+    // ground that curves away under it, and its middle would sink into the world's curve.
+    this.blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, BLOB_CUTS, BLOB_CUTS).rotateX(-Math.PI / 2), this.blobMaterial);
     this.blob.renderOrder = 2;
     this.blob.name = 'rover-contact-shadow';
+    // It goes wherever the rover goes, in the same step: the far-cull, which judges a thing
+    // from where it was drawn last frame, must not hide it for the frame in which the rover is
+    // carried round its world (it did: the shadow blinked off for one frame).
+    this.blob.userData.selfCulled = true;
 
     ctx.scene.add(this.tracks.mesh, this.trail.mesh, this.foam.mesh, this.blob, this.puffs);
     this.setWorld(WORLDS.moon);
@@ -754,10 +810,13 @@ export class RoverEffects {
 
   /**
    * Soft shadow under the rover. With real shadows on it only adds a little weight;
-   * without them it is what keeps the rover on the ground.
+   * without them it is what keeps the rover on the ground. That is also so out past the radius
+   * of a world that ends in its own curve, where the real shadows fade as the rover's dome
+   * takes over (`edge.weight`, src/core/edge.ts): this one grows to stand in for them.
    */
   contactShadow(x: number, groundY: number, z: number, heading: number, normal: THREE.Vector3, height: number): void {
-    const base = this.ctx.quality.settings.shadows ? 0.22 : 0.5;
+    const beside = this.ctx.quality.settings.shadows ? BLOB_BESIDE : BLOB_ALONE;
+    const base = beside + (BLOB_ALONE - beside) * edge.weight;
     const lift = Math.max(0, height);
     const opacity = base * Math.max(0, 1 - lift / 5);
     this.blob.visible = opacity > 0.01;
@@ -776,6 +835,38 @@ export class RoverEffects {
     this.trail.cut(0);
     this.trail.cut(1);
     this.endWake();
+  }
+
+  /**
+   * The rover was carried round its world by (dx, dz) (src/contract/edge.ts): everything it
+   * has laid and thrown goes with it, by the same vector in the same step. The tracks and the
+   * boost trail stay joined to the wheels and the nozzles and go on being laid, the dust in
+   * the air stays behind the rover, the shadow stays under it. Nothing is cut and nothing is
+   * dropped, so the picture round the rover is the one it was. (What was laid long ago and far
+   * behind comes too: it lands out past the far rim, under the rover's dome, and fades there.)
+   */
+  shift(dx: number, dz: number): void {
+    this.tracks.shift(dx, dz);
+    this.trail.shift(dx, dz);
+    this.foam.shift(dx, dz);
+    this.wakeX += dx;
+    this.wakeZ += dz;
+    this.blob.position.x += dx;
+    this.blob.position.z += dz;
+    if (this.puffsAlive === 0) return;
+    // The table the dust is stepped in, and the copy the shader reads: this frame's draw must
+    // not wait for the next step of the dust to find it moved.
+    const p = this.puff;
+    const centres = this.puffCentres.array as Float32Array;
+    for (let n = 0; n < MAX_PUFFS; n++) {
+      const i = n * PUFF_STRIDE;
+      if (p[i + 6] <= 0) continue;
+      p[i] += dx;
+      p[i + 2] += dz;
+      centres[n * 4] += dx;
+      centres[n * 4 + 2] += dz;
+    }
+    this.puffCentres.needsUpdate = true;
   }
 
   /** Call first each frame: everything laid afterwards is stamped with this time. */

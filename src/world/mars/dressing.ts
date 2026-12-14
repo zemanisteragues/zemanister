@@ -39,6 +39,14 @@ const LAMP_COLOR = '#ffb061';
 const LAMP_SPACING = 16;
 /** Multiplies the kit's moon-grey rock into the rust of WORLDS.mars.ground. */
 const ROCK_TINT = '#ffa468';
+/**
+ * Clear ground kept between the village's yard and the nearest boulder or pile, metres: the
+ * passage the rock field keeps between any two of its own. The yard has no kerb; a boulder a
+ * few metres off its edge stands in the way in.
+ */
+const YARD_BERTH = 5;
+/** A broken lamp, sign or marker this close to the rover is not put back when a run starts, metres (as on every dressed world). */
+const RESTORE_BERTH = 5.5;
 
 /** What stands where, for checks that nothing strayed onto a place's ground. */
 export interface MarsCensus {
@@ -83,8 +91,8 @@ export function createMarsDressing(ctx: GameContext): System {
   root.add(glints.mesh);
 
   // Order matters: each step claims ground the next ones keep clear of.
-  const wayfinding = createWayfinding(ctx, site, sectors, glints, root, { lampColor: () => LAMP_COLOR, lampSpacing: LAMP_SPACING });
-  const stones = createStones(ctx, sectors, { site, tint: ROCK_TINT });
+  const wayfinding = createWayfinding(ctx, site, sectors, glints, root, { lampColor: () => LAMP_COLOR, lampSpacing: LAMP_SPACING, signReach: 6 });
+  const stones = createStones(ctx, sectors, { site, tint: ROCK_TINT, berth: YARD_BERTH });
   const finds = createFinds(ctx, site, fence, props, glints, wayfinding);
   wayfinding.seal();
   const rocks = createMarsRocks(ctx, site, fence, sectors, stones, props, wayfinding.tracks, root);
@@ -105,7 +113,14 @@ export function createMarsDressing(ctx: GameContext): System {
   const offActivity = ctx.events.on('activity:start', ({ id }) => {
     const def = ctx.activities.defs.find((candidate) => candidate.id === id);
     if (!def || zoneById(def.zone).world !== 'mars') return;
-    for (const item of breakables) if (item.handle.broken) item.handle.restore();
+    const rover = ctx.rover?.position;
+    for (const item of breakables) {
+      if (!item.handle.broken) continue;
+      // Not the one the rover stands on or beside: it would come back through the hull and
+      // throw the rover aside. The service puts that one back later, when the rover has gone.
+      if (rover && (item.x - rover.x) ** 2 + (item.z - rover.z) ** 2 < RESTORE_BERTH * RESTORE_BERTH) continue;
+      item.handle.restore();
+    }
   });
 
   const system: MarsDressing = {
@@ -124,6 +139,10 @@ export function createMarsDressing(ctx: GameContext): System {
         devilsDrawn: weather.active,
         keeps: fence.keeps.map((keep) => ({ id: keep.id, gap: keep.gap })),
       };
+    },
+    // What the dust devils do to the rover and to loose things belongs in the physics step.
+    fixedUpdate(dt) {
+      weather.fixedUpdate(dt);
     },
     update(dt, elapsed) {
       props.update(dt, elapsed);

@@ -93,6 +93,16 @@
   outline-offset: 2px;
 }
 
+/* A pad moves the focus by script, which the browser does not always take for keyboard focus. */
+.ui[data-device='gamepad'] :focus {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.ui[data-device='gamepad'] :is(.modal, .page, .pg-main, .pg-h1, .pg-h2, .pg-now-h):focus {
+  outline: none;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -147,6 +157,35 @@
   color: var(--on-accent);
   font: 700 12.5px/1 var(--font-mono);
   letter-spacing: 0.02em;
+}
+
+/* A chapter or a Now page the owner has not written yet: said plainly, and on purpose. */
+.tag-placeholder {
+  display: inline-block;
+  flex: none;
+  padding: 2px 5px 1px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 5px;
+  color: var(--muted);
+  font: 600 8.5px/1.25 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* A short label on a world: NOW on the black hole. */
+.wp-badge,
+.pg-world-badge {
+  display: inline-block;
+  flex: none;
+  padding: 3px 5px 2px;
+  border-radius: 5px;
+  background: var(--world, var(--accent));
+  color: var(--on-accent);
+  font: 700 8.5px/1 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .kbd {

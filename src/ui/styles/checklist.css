@@ -1,0 +1,421 @@
+/*
+ * The reader's checklist on the page (src/ui/checklist.ts): the HUD's marker, the word and the
+ * line it puts on the HUD's card, the pause menu's row, and the page view's list and buttons
+ * (and where the headings its lines jump to come to rest). Seen on the college link only:
+ * nothing here matches on an ordinary visit.
+ *
+ * THE MARKER stands in the place banner's slot, under the identity chip (under the telemetry
+ * where everything hangs from the top): the one standing place that is free in all four
+ * arrangements of hud.css. It comes right after the banner in the HUD, so one rule gives the
+ * slot to the banner while that is up. 32 px tall, inside the 48 px the desktop card leaves
+ * there. It takes no pointer and no focus.
+ *
+ * THE WORD AND THE LINE are drawn on the card (`.card::after`, `.card-body::after`, which
+ * nothing else uses) from `data-check` and `--check-read`, both written on the card's own
+ * element: the root of the interface carries nothing of the checklist's.
+ *
+ * Rules it keeps: nothing here puts a transform, a filter or containment on .hud or .hud-stack
+ * (hud.css). Under reduced motion (`.is-reduced`, and the system's own preference) the line
+ * does not grow: it is not drawn while a card is being read and stands whole once it is seen;
+ * the word does not depend on motion and stands either way. Reckoned, not driven: every size
+ * and place, and what fits beside the minimap on a phone.
+ */
+
+/* ----------------------------------------------------------------- marker */
+
+.check {
+  position: absolute;
+  top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+  left: calc(var(--safe-l) + var(--pad));
+  display: none;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  /* Stops short of the top-centre column, as the banner does. */
+  max-width: calc(50vw - var(--safe-l) - var(--pad) - var(--run-half) - 14px);
+  padding: 0 12px 0 11px;
+  overflow: hidden;
+  border-radius: 11px;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  opacity: 0;
+  transition:
+    opacity 0.3s ease,
+    display 0.3s allow-discrete;
+}
+
+/* It fades in once the banner it follows has faded out (0.3 s, hud.css). */
+.check.is-on {
+  display: flex;
+  opacity: 1;
+  transition-delay: 0.3s, 0s;
+}
+
+@starting-style {
+  .check.is-on {
+    opacity: 0;
+  }
+}
+
+/* The banner has the slot while it is up. At once: the two never lie over one another. (The
+   marker follows the banner in the HUD; `~`, so that it still does if something is ever put
+   between the two.) */
+.toast.is-on ~ .check {
+  display: none;
+  transition: none;
+}
+
+/* A countdown or a run has the visitor's eyes, as for the hints. */
+.ui[data-run='on'] .check {
+  display: none;
+  transition: none;
+}
+
+.check-count {
+  flex: none;
+  color: var(--accent-2);
+  font: 600 9.5px/1 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* The group's name gives way first: it is cut short where the window is narrow. */
+.check-next,
+.check-short {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+/* The name in a word: for a phone held upright (below). */
+.check-short {
+  display: none;
+}
+
+.check-left,
+.check-far {
+  flex: none;
+  color: var(--ink-soft);
+  font: 500 11.5px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A dot before every part after the count. (An empty part is hidden, and its dot with it.) */
+.check-next::before,
+.check-short::before,
+.check-left::before,
+.check-far::before {
+  content: '·';
+  content: '·' / '';
+  margin-right: 8px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* Straight up is straight ahead of the view; it turns in sixteenths, the short way round. */
+.check-arrow {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--accent-2);
+  transform: rotate(calc(var(--check-turn, 0) * 22.5deg));
+  transition: transform 0.2s ease;
+}
+
+.check-arrow svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Everything hangs from the top: the marker drops one more row, under the telemetry, as the banner does. */
+.ui.is-top .check {
+  top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap) + 36px + var(--gap));
+}
+
+/* Phone, upright: beside the minimap, which shares its row. The group's name in a word; on that
+   group's own ground it steps aside for what is left and how far. A full card takes the whole
+   width, and the marker steps aside with the banner: the word and the line are on the card. */
+@media (max-width: 720px) {
+  .ui.is-top .check {
+    gap: 6px;
+    max-width: calc(100vw - var(--safe-l) - var(--safe-r) - var(--pad) * 2 - var(--map-size) - var(--gap));
+  }
+
+  .ui.is-top .check-next {
+    display: none;
+  }
+
+  .ui.is-top .check-short {
+    display: block;
+  }
+
+  .ui.is-top .check[data-here] .check-short {
+    display: none;
+  }
+
+  .ui.is-top .check :is(.check-short, .check-left, .check-far)::before {
+    margin-right: 6px;
+  }
+
+  .ui.is-top[data-card='card'] .check {
+    display: none;
+    transition: none;
+  }
+}
+
+/* Phone, sideways: it keeps to the telemetry's column (152 px, the widest the telemetry gets:
+   hud.css), where nothing of the top-centre column can reach it, and shows the count and the
+   arrow only. A full card takes the chip's place and runs down over this row. */
+@media (max-height: 500px) {
+  .ui.is-top .check {
+    max-width: 152px;
+  }
+
+  .ui.is-top .check :is(.check-next, .check-short, .check-left, .check-far) {
+    display: none;
+  }
+
+  .ui.is-top[data-card='card'] .check {
+    display: none;
+    transition: none;
+  }
+}
+
+/* The shortest screens: the stick reaches up to here. The pause menu's row has the count. */
+@media (max-height: 340px) {
+  .ui .check {
+    display: none;
+  }
+}
+
+/* ----------------------------------------------------- on the HUD's card */
+
+/* The line: along the card's lower edge, between the rounded corners it clips to. */
+.card[data-kind='card'][data-check]::after {
+  content: '';
+  position: absolute;
+  right: 18px;
+  bottom: 0;
+  left: 18px;
+  height: 2px;
+  background: var(--card-accent, var(--accent-2));
+  transform: scaleX(var(--check-read, 0));
+  transform-origin: 0 50%;
+  transition: transform 0.15s linear;
+}
+
+.card[data-kind='card'][data-check='seen']::after {
+  transform: none;
+  transition: none;
+}
+
+/* The word: in the card's top right corner, in the kicker's type. (The card is the positioned box.) */
+.card[data-kind='card'][data-check] .card-body::after {
+  content: 'reading';
+  content: 'reading' / '';
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  color: var(--muted);
+  font: 600 10.5px/1.2 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.card[data-kind='card'][data-check='seen'] .card-body::after {
+  content: 'seen';
+  content: 'seen' / '';
+  color: var(--card-accent, var(--accent-2));
+}
+
+/* 68 px kept clear for it on the right of the card's first line: the kicker, or the title where there is none. */
+.card[data-kind='card'][data-check] .card-kicker,
+.card[data-kind='card'][data-check] .card-kicker[hidden] + .card-title {
+  padding-right: 68px;
+}
+
+/* Where the card's own padding is smaller, the word goes with it (hud.css: .is-top .card-body). */
+@media (max-width: 720px) {
+  .is-top .card[data-kind='card'][data-check] .card-body::after {
+    top: 12px;
+    right: 16px;
+  }
+}
+
+@media (max-height: 500px) {
+  .is-top .card[data-kind='card'][data-check] .card-body::after {
+    top: 9px;
+    right: 14px;
+    font-size: 9.5px;
+  }
+}
+
+/* Reduced motion: no line that grows. It is drawn whole once the card is seen; the word says the rest. */
+.ui.is-reduced .card[data-kind='card'][data-check='reading']::after {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui .card[data-kind='card'][data-check='reading']::after {
+    display: none;
+  }
+}
+
+/* ----------------------------------------------------------- pause overlay */
+
+/* On the college row's model: quieter than the settings above it. The line of what is left takes a row of its own. */
+.setting.setting-check {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 36px;
+  padding: 6px 0 8px;
+}
+
+.setting-check .setting-label {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.setting-check-count {
+  margin-left: auto;
+  color: var(--ink-soft);
+  font: 600 11px/1.2 var(--font-mono);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+
+.setting-check-left {
+  flex: 0 0 100%;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* ------------------------------------------------------------- page view */
+
+/* The list under the welcome's words. */
+.pg-check {
+  display: grid;
+  gap: 8px;
+  max-width: 66ch;
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.pg-check-h {
+  color: var(--accent-2);
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.pg-check-count {
+  font-weight: 600;
+}
+
+.pg-check-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+.pg-check-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9375rem;
+}
+
+.pg-check-n {
+  color: var(--muted);
+  font: 500 12px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pg-check-more {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* Where a line of the list jumps to: the heading comes to rest clear of the bar that stays at the
+   top (the figure of .pg-world, page.css), and shows no ring when the jump gives it the focus, as
+   the page's other headings show none. Only where the list is: nothing here matches on an
+   ordinary visit. Reckoned, not driven: the heading lands about 13 px under a bar of 62 px and
+   its line, with the top edge of a world's frame behind the bar. */
+.pg-apply-part .pg-h3,
+.pg-main:has(.pg-check) .pg-world-titles .pg-h3 {
+  scroll-margin-top: calc(var(--safe-t) + 76px);
+}
+
+.ui .pg-apply-part .pg-h3:focus-visible {
+  outline: none;
+}
+
+/* "Mark as seen", at the foot of a counted card, and the list's "Start over": two small buttons of one make. */
+.ui .pg-read,
+.ui .pg-check-reset {
+  width: fit-content;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--raise);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+/* To the right, under the card's text: a project's card is a column, a story card a grid. */
+.ui .pg-read {
+  align-self: flex-end;
+  justify-self: end;
+  margin-top: 4px;
+}
+
+.ui .pg-read[aria-pressed='true'] {
+  border-color: var(--accent-here, var(--accent-2));
+  background: color-mix(in srgb, var(--accent-here, var(--accent-2)) 12%, transparent);
+  color: var(--ink);
+}
+
+@media (hover: hover) {
+  .ui .pg-read:hover,
+  .ui .pg-check-reset:hover {
+    border-color: var(--accent-2);
+    background: color-mix(in srgb, var(--accent-2) 12%, transparent);
+  }
+}
+
+/* Finger-sized, as the other small buttons are there. */
+@media (pointer: coarse) {
+  .setting.setting-check {
+    min-height: 46px;
+  }
+
+  .ui .pg-read,
+  .ui .pg-check-reset {
+    min-height: 40px;
+    padding: 0 13px;
+    font-size: 13.5px;
+  }
+}
+
+/* On paper the application is read, not counted. */
+@media print {
+  .pg-check,
+  .pg-read {
+    display: none !important;
+  }
+}

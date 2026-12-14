@@ -23,16 +23,17 @@ import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { PALETTE } from '../../config';
 import { formatResult } from '../../core/activities';
+import { carveBreakable } from '../breakage';
 import { glow } from '../materials';
 import { createPropSet, headingTo, makeBillboard, makeGateway, makePylon, makeTank, paintMaterial, spawnProp } from '../props';
 import { makeLabel } from '../text';
-import type { ActivityDef, AudioSystem, CardData, DynamicHandle, GameContext, GameEvents, Interactable, RoverSystem, SfxName, System } from '../../types';
+import type { ActivityDef, AudioSystem, BreakableHandle, CardData, DynamicHandle, GameContext, GameEvents, Interactable, RoverSystem, SfxName, System } from '../../types';
 import { makeChalkboard, type BoardRow } from './gym/board';
 import { makeBag, makeBarbell, makeDumbbell, makeKettlebell, makePlate, makeSled, makeTyre, PLATE, TYRE, type Equipment } from './gym/equipment';
 import { BOARD, BOT, BOXES, CENTER_X, CENTER_Z, COURT, GATE_F, H0, LANE, RACK, RIG, ZONE, acrossOf, alongOf, at, worldX, worldZ } from './gym/frame';
 import { makeGroundText } from './gym/groundtext';
 import { LooseSet, type Loose } from './gym/loose';
-import { Scenery, buildBot, buildBoxes, buildCourt, buildLamp, buildLane, buildPlaza, buildRack, buildRig, type Pole, type Solid } from './gym/scenery';
+import { LAMP, Scenery, buildBot, buildBoxes, buildCourt, buildLamp, buildLane, buildPlaza, buildRack, buildRig, type Pole, type Solid } from './gym/scenery';
 
 const SLED_ID = 'gym.sled';
 const SHUTTLE_ID = 'gym.shuttle';
@@ -110,6 +111,19 @@ const LIT = 2.1;
 
 type Mode = 'free' | 'sled' | 'shuttle';
 
+/**
+ * An upright many-sided prism between two heights, as a collision shape: a pole that falls over
+ * comes to rest on one of its flats (a true cylinder rocks on its side for ever).
+ */
+function prism(R: typeof RAPIER, radius: number, y0: number, y1: number, sides: number): RAPIER.ColliderDesc {
+  const points = new Float32Array(sides * 6);
+  for (let i = 0; i < sides; i++) {
+    const a = ((i + 0.5) / sides) * Math.PI * 2;
+    points.set([Math.sin(a) * radius, y0, Math.cos(a) * radius, Math.sin(a) * radius, y1, Math.cos(a) * radius], i * 6);
+  }
+  return R.ColliderDesc.convexHull(points) ?? R.ColliderDesc.cuboid(radius * 0.7, (y1 - y0) / 2, radius * 0.7).setTranslation(0, (y0 + y1) / 2, 0);
+}
+
 export function createGymZone(ctx: GameContext): System {
   const detail = ctx.quality.settings.detail;
   const rich = detail >= 0.6;
@@ -169,7 +183,9 @@ export function createGymZone(ctx: GameContext): System {
   // The trainer faces the pad its note is read from.
   const notePad = { f: -6.6, r: 8.2 };
   buildBot(scenery, pole, Math.atan2(BOT.r - notePad.r, notePad.f - BOT.f));
-  for (const [f, r] of [[4.6, 22.5], [-4.6, 22.5], [-9.2, -21.6], [-21.2, -15.8]] as const) buildLamp(scenery, pole, f, r);
+  /** The yard lamps: [f, r]. */
+  const lampSpots = [[4.6, 22.5], [-4.6, 22.5], [-9.2, -21.6], [-21.2, -15.8]] as const;
+  for (const [f, r] of lampSpots) buildLamp(scenery, f, r);
 
   const spawnPoint = ZONE.spawn;
   const gateX = worldX(GATE_F, 0);
@@ -212,6 +228,48 @@ export function createGymZone(ctx: GameContext): System {
   scenery.build(frame);
   const textMesh = groundText.build();
   if (textMesh) frame.add(textMesh);
+
+  // The yard lamps are street furniture: rammed, each snaps off its foot and falls. They are
+  // drawn in the merged meshes, so each is cut out of those when it breaks; its collider is
+  // made here, for the breakables service to switch off and on.
+  const lampColliders: RAPIER.Collider[] = [];
+  const lampBreaks: BreakableHandle[] = [];
+  const lampMeshes = [scenery.structures, scenery.glowMesh(LAMP.color, LAMP.glow)].filter((mesh): mesh is THREE.Mesh => mesh !== null);
+  // What falls is everything above the foot; its shapes are measured from its middle.
+  const lampCut = groundY + LAMP.foot + 0.01;
+  const lampTop = groundY + LAMP.height + 0.2;
+  const lampMiddle = (lampCut + lampTop) / 2;
+  for (const [f, r] of lampSpots) {
+    const x = worldX(f, r);
+    const z = worldZ(f, r);
+    const post = ctx.physics.addStatic(R.ColliderDesc.cylinder(LAMP.height / 2, LAMP.radius), {
+      position: { x, y: groundY + LAMP.height / 2, z },
+      friction: 0.6,
+    });
+    lampColliders.push(post);
+    lampBreaks.push(
+      carveBreakable(ctx, {
+        kind: 'post',
+        lit: true,
+        meshes: lampMeshes,
+        // Wide enough for the hood whichever way the yard is turned; nothing else stands this close.
+        region: { x, z, halfX: 0.5, halfZ: 0.5, y0: groundY - 0.05, y1: lampTop },
+        stumpTop: lampCut,
+        colliders: [post],
+        radius: 0.45,
+        height: LAMP.height,
+        // The shaft, and the hood that keeps the fallen head off the ground.
+        shapes: () => [
+          prism(R, 0.09, lampCut + 0.1 - lampMiddle, groundY + LAMP.height - 0.45 - lampMiddle, 6),
+          prism(R, 0.4, groundY + LAMP.height - 0.42 - lampMiddle, groundY + LAMP.height + 0.06 - lampMiddle, 8),
+        ],
+      }),
+    );
+  }
+  /** A run starts with every lamp standing: nothing lies across a mark, the lane or the court. */
+  const standLamps = (): void => {
+    for (const handle of lampBreaks) handle.restore();
+  };
 
   // The prize light over the top box.
   const topBox = BOXES.heights.length - 1;
@@ -544,7 +602,7 @@ export function createGymZone(ctx: GameContext): System {
     update(dt: number, rover: RoverSystem): void;
   }
   const makeRetry = (id: string, prompt: string, start: () => void, near: (x: number, z: number) => boolean): Retry => {
-    const item: Interactable = { id, position: new THREE.Vector3(), radius: RETRY.radius, prompt, onActivate: start };
+    const item: Interactable = { id, position: new THREE.Vector3(), radius: RETRY.radius, prompt, yields: true, onActivate: start };
     let left = 0;
     let riding = 0;
     const withdraw = (): void => {
@@ -595,6 +653,7 @@ export function createGymZone(ctx: GameContext): System {
     ctx.activities.start(SLED_ID);
     sledRetry.withdraw();
     shuttleRetry.withdraw();
+    standLamps();
     rover.teleport(worldX(LANE.mark, LANE.r), worldZ(LANE.mark, LANE.r), H0);
     loose.homeWhere(inLane);
     sled.reset({ asleep: true });
@@ -625,6 +684,7 @@ export function createGymZone(ctx: GameContext): System {
     ctx.activities.start(SHUTTLE_ID);
     sledRetry.withdraw();
     shuttleRetry.withdraw();
+    standLamps();
     rover.teleport(worldX(COURT.start - 1.4, COURT.r), worldZ(COURT.start - 1.4, COURT.r), H0);
     loose.homeWhere(inCourt);
     hold(true);
@@ -855,13 +915,23 @@ export function createGymZone(ctx: GameContext): System {
     ctx.events.on('activity:cancel', ({ id, restart }) => {
       if (id !== SLED_ID && id !== SHUTTLE_ID) return;
       endRun(false);
-      // Replaced by a fresh start: that one is already on its way.
-      if (!restart) (id === SLED_ID ? sledRetry : shuttleRetry).offer();
+      // Replaced by a fresh start: that one is already on its way. Called off because the rover
+      // left for another world: nobody is here to go again.
+      if (!restart && ctx.worlds.current.id === ZONE.world) (id === SLED_ID ? sledRetry : shuttleRetry).offer();
     }),
     ctx.events.on('activity:records', refreshRecords),
-    // The reset key puts the rover back at the gate: that run is over.
-    ctx.events.on('rover:respawn', () => {
-      if (mode !== 'free') ctx.activities.cancel('Rover reset');
+    // The reset key puts the rover back at the gate, and so does a recall: that run is over.
+    ctx.events.on('rover:respawn', ({ cause }) => {
+      if (mode !== 'free') ctx.activities.cancel(cause === 'reset' ? 'Rover reset' : cause === 'range' ? 'Rover recalled from the rim' : 'Rover recalled');
+    }),
+    // Gone to another world: the yard is not updated until the rover is back, so nothing may be
+    // left half done. (The activity service has cancelled a run of ours by now, and that cancel
+    // offers "again" where the rover was: there is nobody left to take it.)
+    ctx.events.on('world:change', () => {
+      endRun(false);
+      hold(false);
+      sledRetry.withdraw();
+      shuttleRetry.withdraw();
     }),
   ];
 
@@ -919,6 +989,8 @@ export function createGymZone(ctx: GameContext): System {
     get mode(): Mode {
       return mode;
     },
+    /** The yard lamps: where each stands, and its break handle. */
+    lamps: lampSpots.map(([f, r], i) => ({ x: worldX(f, r), z: worldZ(f, r), handle: lampBreaks[i] })),
   };
 
   /* ---------------------------------------------------------------- loop */
@@ -1065,6 +1137,9 @@ export function createGymZone(ctx: GameContext): System {
       ctx.physics.remove(sled);
       sledMesh.removeFromParent();
       loose.dispose();
+      // While their colliders still exist: a lamp lying broken is stood up before it is forgotten.
+      for (const handle of lampBreaks) handle.remove();
+      for (const collider of lampColliders) ctx.physics.removeStatic(collider);
       for (const collider of statics) ctx.physics.removeStatic(collider);
       for (const geometry of geometries) geometry.dispose();
       prizeGeometry.dispose();

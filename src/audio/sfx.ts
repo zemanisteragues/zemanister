@@ -38,7 +38,13 @@ const MIN_GAP: Record<OneShot, number> = {
   cutoff: 0.5,
   latch: 0.15,
   hatch: 0.3,
+  // A flurry of flashes is one long roll, not a clap for each.
+  thunder: 1.5,
+  // Two rocks of a shower never land within two seconds of each other; this is for a doubled trigger.
+  strike: 0.25,
 };
+/** Hopping from world to world on the map must not stack one arrival figure on the next. */
+const ARRIVE_GAP = 1.5;
 const IMPACT_GAP_ANY = 0.035;
 const IMPACT_GAP_KIND = 0.075;
 /** Rate-limit keys of the impact voices (they share the table with the named sounds). */
@@ -71,6 +77,8 @@ const FANFARE_RUN = [15, 17, 18, 20, 22] as const;
 const RECORD_SPARKLE = [25, 27, 28, 30] as const;
 /** How many times a second the pea of the referee's whistle rattles round. */
 const WHISTLE_TRILL_HZ = 37;
+/** Level of a clap of thunder of size 1, overhead. */
+const THUNDER_LEVEL = 0.62;
 
 interface Voice {
   out: GainNode;
@@ -105,6 +113,7 @@ export class SfxPlayer {
   private readonly ctx: BaseAudioContext;
   private readonly lastPlayed = new Map<string, number>();
   private lastImpact = -1;
+  private lastArrival = -1;
   private radio: StaticVoice | null = null;
 
   constructor(
@@ -129,6 +138,8 @@ export class SfxPlayer {
   play(name: OneShot, volume = 1, rate = 1, pan = 0, gain = 1): boolean {
     if (name === 'zone') return this.chime(HOME_CHIME, volume * gain, rate);
     if (name === 'splash') return this.splash(volume, pan, gain, rate);
+    // Its `rate` is its distance: 1 a crack overhead, 0.5 and below the most distant roll.
+    if (name === 'thunder') return this.thunder(volume, pan, gain, clamp(2 * (1 - rate), 0, 1));
     const level = volume * gain;
     if (level <= 0.001 || !this.allow(name, MIN_GAP[name])) return false;
     const ui = UI_SOUNDS.has(name);
@@ -420,6 +431,18 @@ export class SfxPlayer {
         this.hiss(v, 'lowpass', at + 0.8, 0.1, 900 * r, 300 * r, 0.6, 0.3, 0.003);
         return true;
       }
+      case 'strike': {
+        // A rock landing. No air carries it: what is heard is the ground, through the wheels.
+        const v = this.begin(level, ui, p, 0.25);
+        if (!v) return false;
+        this.tone(v, 'sine', at, 0.7, 96 * r, 30, 0.5, 0.004);
+        // Small speakers cannot play the sub thump, so a mid layer carries the hit for them.
+        this.tone(v, 'triangle', at, 0.16, 210 * r, 90 * r, 0.12, 0.004);
+        this.hiss(v, 'lowpass', at, 1.4, 520 * r, 90, 0.5, 0.5, 0.01);
+        // Grit raining back, a moment later.
+        this.hiss(v, 'bandpass', at + 0.12, 0.9, 2400 * r, 900, 1.2, 0.1, 0.05);
+        return true;
+      }
     }
   }
 
@@ -449,9 +472,12 @@ export class SfxPlayer {
    */
   arrive(notes: readonly number[], root: number, volume = 1): boolean {
     if (volume <= 0.001) return false;
+    const now = this.ctx.currentTime;
+    const before = this.lastArrival;
+    if (before >= 0 && now - before < ARRIVE_GAP) return false;
     const v = this.begin(volume, false, 0, 0.55, 0.3);
     if (!v) return false;
-    const now = this.ctx.currentTime;
+    this.lastArrival = now;
     this.lastPlayed.set('zone', now);
     this.last = 'arrive';
     const at = now + 0.005;
@@ -581,6 +607,41 @@ export class SfxPlayer {
       const start = at + 0.09 + Math.random() * (0.2 + 0.5 * s);
       const hz = rand(520, 1100) * r;
       this.tone(v, 'sine', start, rand(0.05, 0.08), hz, hz * rand(1.5, 2), 0.05, 0.004);
+    }
+    return true;
+  }
+
+  /**
+   * Thunder. `size` 0 … 1.5 is how big the clap is; `far` 0 … 1 how far off: overhead it
+   * opens with the crack of the bolt, far away the crack is gone, the body comes in slowly
+   * and what is left is the roll. Under it a sub drop for the speakers that have one and a
+   * band above it for the ones that do not, and three echoes of the body rolling away.
+   * @param gain Extra attenuation (distance from the rover).
+   */
+  thunder(size: number, pan = 0, gain = 1, far = 0.6): boolean {
+    const s = clamp(size, 0, 1.5);
+    const f = clamp(far, 0, 1);
+    const volume = THUNDER_LEVEL * s ** 0.8 * (1 - 0.45 * f) * gain;
+    if (volume < 0.02 || !this.allow('thunder', MIN_GAP.thunder)) return false;
+    const v = this.begin(volume, false, this.reducedMotion ? pan * 0.4 : pan, 0.5);
+    if (!v) return false;
+    const near = 1 - f;
+    const at = this.ctx.currentTime + 0.005;
+    if (near > 0.15) {
+      this.hiss(v, 'highpass', at, 0.09, 2600, 2600, 0.7, 0.4 * near, 0.001);
+      this.hiss(v, 'bandpass', at, 0.24, 1700, 420, 0.8, 0.55 * near, 0.002);
+    }
+    // Sound takes its time over the distance, and arrives with its edges worn off.
+    const body = at + 0.3 * f;
+    const swell = 0.02 + 0.3 * f;
+    this.hiss(v, 'lowpass', body, 2.2 + 1.3 * f, 520 - 200 * f, 110, 0.6, 0.8, swell);
+    this.tone(v, 'sine', body, 1.5, 62, 33, 0.36, swell);
+    // The band a speaker with no bass plays: without it a distant roll would be nothing at all there.
+    this.hiss(v, 'bandpass', body, 1.8 + 0.7 * f, 460, 240, 0.7, 0.75, swell);
+    let roll = body + 0.5;
+    for (let i = 0; i < 3; i++) {
+      this.hiss(v, 'lowpass', roll, rand(0.7, 1.2), rand(320, 480), 150, 0.6, 0.5 * 0.72 ** i, 0.09 + 0.1 * f);
+      roll += rand(0.38, 0.62);
     }
     return true;
   }
@@ -851,6 +912,9 @@ export class SfxPlayer {
   }
 
   private shape(gain: AudioParam, at: number, duration: number, peak: number, attack: number, sustain: boolean): void {
+    // Shut until its first event: a source that starts a sample ahead of `at` would otherwise
+    // put that one sample out at full level, a tick before a sound that swells in.
+    gain.value = 0;
     gain.setValueAtTime(0, at);
     gain.linearRampToValueAtTime(peak, at + attack);
     if (sustain) {
@@ -872,6 +936,7 @@ export class SfxPlayer {
     const end = at + duration;
 
     const envelope = ctx.createGain();
+    envelope.gain.value = 0;
     envelope.gain.setValueAtTime(0, at);
     envelope.gain.linearRampToValueAtTime(peak, at + 0.018);
     envelope.gain.setValueAtTime(peak, end - 0.07);

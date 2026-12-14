@@ -12,20 +12,43 @@
  *
  * The whole place is a few merged and instanced meshes hanging off one root group whose frame
  * is described in contact/layout.ts; the kit supplies the beacon pads, the loose equipment and
- * the solar array.
+ * the solar array. The lanterns on the joint posts and on the mast plinth are the one thing
+ * here that breaks: a rover that reaches one (off a hop, or by ramming what it stands on flat
+ * out) knocks it off, and it is cut out of the merged meshes for as long as it lies broken.
+ *
+ * DRAW CALLS. The view from this place's spawn is where the Moon draws most, and it stood
+ * within three calls of the budget scripts/perf.mjs holds it to. So what the kit stands here
+ * is drawn with the place, not beside it. The stations' pads are one row (`PropSet.beacons`:
+ * rings, columns and ripples instanced, three calls for any number of stations where a pad
+ * apiece is four each). What stands still of the kit's props is poured into the place's own
+ * three merged meshes before they are built (`absorb` in contact/build.ts): the plates of
+ * every pad, and the solar array with its lamp. The greeting is read from both sides as one
+ * mesh, not two. Left as they are: the six loose props (each a body of its own), the dishes
+ * and the lights (instanced already), the hello pad's ring, column, ripple and marker (they
+ * pulse; the marker is shown and hidden by itself), and the screens (a texture each). On the
+ * high tier that is 28 calls in the main pass and 9 more in the shadow pass with the whole
+ * place in view and no channel open, where it was 45 and 10. Reckoned, not driven.
+ *
+ * DEBUG. `__zemanister.systems['zone:contact'].debug.draws`: what the place hands the renderer
+ * as it stands, counted when read: `main`, the draw calls of the main pass, and `casters`,
+ * those of them the shadow pass draws again.
  */
 import * as THREE from 'three';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import { PALETTE, zoneById } from '../../config';
 import type { ContactLink } from '../../content';
+import { carveBreakable } from '../breakage';
 import { holo } from '../materials';
 import { createPropSet, makeBarrel, makeCanister, makeCrate, makeSolarArray, type PropMeta } from '../props';
 import { PLANET_DIRECTION, SUN_DIRECTION } from '../sky/shared';
 import { makeLabel } from '../text';
-import type { CardData, GameContext, System } from '../../types';
+import type { BreakableHandle, CardData, GameContext, Interactable, System } from '../../types';
 import {
+  LANTERN,
   NAME_SLAB,
   POST_TOP,
   SCREEN_PROUD,
+  absorb,
   buildBigDish,
   buildCables,
   buildGroundMarks,
@@ -38,12 +61,13 @@ import {
   buildSignalBars,
   buildStation,
   createBuild,
+  shadePools,
   signCentre,
 } from './contact/build';
 import { planLayout } from './contact/layout';
 import { fromFrame, lightMaterial, paintMaterial } from './contact/sculpt';
 import { createSignal, singlePass, type SignalState } from './contact/signal';
-import { glyphFor, makeNameBoard, makeStationSigns, type StationSign } from './contact/signs';
+import { faceBothWays, glyphFor, makeNameBoard, makeStationSigns, type StationSign } from './contact/signs';
 
 const ZONE_ID = 'contact';
 /** The bank is laid out for this many stations at most; entries beyond that are left to the plain page view. */
@@ -52,6 +76,8 @@ const MAX_STATIONS = 8;
 const GREETING_REACH = 10.4;
 /** Height of the greeting's lower edge (it bobs a few centimetres either way). */
 const GREETING_CLEARANCE = 3.3;
+/** Radius of the pool of light under a lantern. */
+const POOL_RADIUS = 2.8;
 
 function opensIn(href: string): { where: string; verb: string } {
   if (/^mailto:/i.test(href)) return { where: 'In your mail app', verb: 'Write' };
@@ -66,7 +92,7 @@ function promptFor(link: ContactLink): string {
   return `Open ${link.label}`;
 }
 
-export function createContactZone(ctx: GameContext): System {
+export function createContactZone(ctx: GameContext): System & { readonly debug: { readonly draws: { main: number; casters: number } } } {
   const zone = zoneById(ZONE_ID);
   const accent = zone.color;
   const links = ctx.content.contact.slice(0, MAX_STATIONS);
@@ -96,36 +122,11 @@ export function createContactZone(ctx: GameContext): System {
   root.name = 'comms-array';
   const owned: { dispose(): void }[] = [];
 
+  // The three merged meshes these draw are made further down ("merged meshes"), once the kit
+  // props that stand in the array have given them their still parts.
   const paint = paintMaterial();
   const lamps = lightMaterial();
-  const structureGeometry = build.structure.build();
-  const groundGeometry = build.ground.build();
-  const glowGeometry = build.glow.build();
-  const structure = new THREE.Mesh(structureGeometry, paint);
-  structure.name = 'structures';
-  structure.castShadow = true;
-  structure.receiveShadow = true;
-  const ground = new THREE.Mesh(groundGeometry, paint);
-  ground.name = 'ground-marks';
-  ground.receiveShadow = true;
-  const glowMesh = new THREE.Mesh(glowGeometry, lamps);
-  glowMesh.name = 'lamps';
-  root.add(structure, ground, glowMesh);
-  owned.push(paint, lamps, structureGeometry, groundGeometry, glowGeometry);
-
-  if (build.lod > 0) {
-    const poolGeometry = buildPools(build.lamps, 2.8).build();
-    const poolMaterial = singlePass(holo(PALETTE.accent3, 0.26).clone());
-    poolMaterial.vertexColors = true;
-    // The pools lie on the ground: keep them from z-fighting with it.
-    poolMaterial.polygonOffset = true;
-    poolMaterial.polygonOffsetFactor = -2;
-    poolMaterial.polygonOffsetUnits = -2;
-    const pools = new THREE.Mesh(poolGeometry, poolMaterial);
-    pools.name = 'lamp-pools';
-    root.add(pools);
-    owned.push(poolGeometry, poolMaterial);
-  }
+  owned.push(paint, lamps);
 
   /* --------------------------------------------------------------- signs */
 
@@ -164,9 +165,12 @@ export function createContactZone(ctx: GameContext): System {
   // A greeting hanging over the first beacon the visitor meets, high enough to drive under.
   // Only where the bank leaves the axis open: with a station dead ahead it would hang across
   // that station's screen.
-  const hello = layout.aisle ? makeLabel('SAY HELLO', { height: 0.5, weight: 700, letterSpacing: 0.12, plate: true, doubleSided: true, fontSize: 96 }) : null;
+  const hello = layout.aisle ? makeLabel('SAY HELLO', { height: 0.5, weight: 700, letterSpacing: 0.12, plate: true, fontSize: 96 }) : null;
   const helloHeight = hello ? GREETING_CLEARANCE + hello.height / 2 : 0;
   if (hello) {
+    // Read from behind as well, on the way out: both faces in the one mesh, where the kit's
+    // two-sided label is two meshes.
+    faceBothWays(hello.object.geometry);
     hello.object.position.set(layout.hello[0], helloHeight, layout.hello[1]);
     hello.object.rotation.y = Math.PI;
     root.add(hello.object);
@@ -239,9 +243,11 @@ export function createContactZone(ctx: GameContext): System {
     return { x: p.x, z: p.z, heading: layout.heading + heading, y };
   };
 
-  // Power for the array: panels turned square to the sun.
+  // Power for the array: panels turned square to the sun. It stands still and does not break,
+  // so its frame and panels join the structures and its lamp the lamps; its colliders stay
+  // the kit's.
   const solar = toWorld(layout.solar[0], layout.solar[1]);
-  props.place(makeSolarArray({ panels: 3 }), { x: solar.x, z: solar.z, heading: Math.atan2(-SUN_DIRECTION.x, -SUN_DIRECTION.z) });
+  absorb(build, props.place(makeSolarArray({ panels: 3 }), { x: solar.x, z: solar.z, heading: Math.atan2(-SUN_DIRECTION.x, -SUN_DIRECTION.z) }), toLocal);
 
   // Loose equipment: spares by the hut, gas by the solar array, a drum by the left-hand dish.
   props.spawn(makeCrate({ size: 'large' }), at(11.6, -13.1, 0.25));
@@ -255,22 +261,11 @@ export function createContactZone(ctx: GameContext): System {
 
   /* -------------------------------------------------------- interactables */
 
-  /**
-   * A kit beacon pad wired to an interactable. The pad's light column and ripple are its own
-   * double-sided additive materials, each drawn twice by default; with up to nine pads here
-   * that is worth halving (see `singlePass`).
-   */
-  const beacon: typeof props.beacon = (item, opts) => {
-    const pad = props.beacon(item, opts);
-    pad.object.traverse((node) => {
-      const material = (node as THREE.Mesh).material;
-      if (material instanceof THREE.Material && material.blending === THREE.AdditiveBlending) singlePass(material);
-    });
-    return pad;
-  };
-
+  // The stations' pads are one row: a kit pad apiece is four draw calls (plate, ring, column,
+  // ripple), a row of any length is three once its plates lie in the ground markings. Each
+  // pad of the row looks and moves like a pad of its own without a marker.
   const seen = new Set<string>();
-  links.forEach((link, i) => {
+  const channels = links.map((link, i): Interactable => {
     const station = layout.stations[i];
     let id = `${ZONE_ID}-${link.id}`;
     if (seen.has(id)) id = `${id}-${i + 1}`;
@@ -284,27 +279,27 @@ export function createContactZone(ctx: GameContext): System {
       links: [{ label: verb, href: link.href }],
       accent,
     };
-    beacon(
-      {
-        id,
-        position: toWorld(station.pad[0], station.pad[1]),
-        radius: layout.focusRadius,
-        prompt: promptFor(link),
-        card,
-        href: link.href,
-        onFocus: () => {
-          state.focused = i;
-        },
-        onBlur: () => {
-          if (state.focused === i) state.focused = -1;
-        },
+    return {
+      id,
+      position: toWorld(station.pad[0], station.pad[1]),
+      radius: layout.focusRadius,
+      prompt: promptFor(link),
+      card,
+      href: link.href,
+      onFocus: () => {
+        state.focused = i;
       },
-      { radius: layout.padRadius, color: accent, marker: false },
-    );
+      onBlur: () => {
+        if (state.focused === i) state.focused = -1;
+      },
+    };
   });
+  if (channels.length > 0) absorb(build, props.beacons(channels, { radius: layout.padRadius, color: accent }).object, toLocal);
 
+  // The hello pad is a pad of its own: another size, another colour, and a marker that this
+  // place shows and hides. Only its plate joins the ground markings.
   const first = links[0];
-  const helloPad = beacon(
+  const helloPad = props.beacon(
     {
       id: `${ZONE_ID}-hello`,
       position: toWorld(layout.hello[0], layout.hello[1]),
@@ -335,9 +330,138 @@ export function createContactZone(ctx: GameContext): System {
   );
   // The pad itself is a group of flat parts; the one mesh directly under its root is the marker.
   helloMarker = helloPad.object.children.find((child) => (child as THREE.Mesh).isMesh);
+  absorb(build, helloPad.object, toLocal);
+
+  /* --------------------------------------------------------- merged meshes */
+
+  // Built last of the hardware: by now the solar array and the plate of every pad are in.
+  const structureGeometry = build.structure.build();
+  const groundGeometry = build.ground.build();
+  const glowGeometry = build.glow.build();
+  const structure = new THREE.Mesh(structureGeometry, paint);
+  structure.name = 'structures';
+  structure.castShadow = true;
+  structure.receiveShadow = true;
+  const ground = new THREE.Mesh(groundGeometry, paint);
+  ground.name = 'ground-marks';
+  ground.receiveShadow = true;
+  const glowMesh = new THREE.Mesh(glowGeometry, lamps);
+  glowMesh.name = 'lamps';
+  root.add(structure, ground, glowMesh);
+  owned.push(structureGeometry, groundGeometry, glowGeometry);
+
+  let poolGeometry: THREE.BufferGeometry | null = null;
+  if (build.lod > 0) {
+    poolGeometry = buildPools(build.lamps, POOL_RADIUS).build();
+    const poolMaterial = singlePass(holo(PALETTE.accent3, 0.26).clone());
+    poolMaterial.vertexColors = true;
+    // The pools lie on the ground: keep them from z-fighting with it.
+    poolMaterial.polygonOffset = true;
+    poolMaterial.polygonOffsetFactor = -2;
+    poolMaterial.polygonOffsetUnits = -2;
+    const pools = new THREE.Mesh(poolGeometry, poolMaterial);
+    pools.name = 'lamp-pools';
+    root.add(pools);
+    owned.push(poolGeometry, poolMaterial);
+  }
+
+  /* ------------------------------------------------------------ lanterns */
+
+  // One collider per lantern, in the world, so that each can be knocked off by itself: the
+  // post and the head fall as one with the lamp dark, the little plinth stays on what the
+  // lantern stood on, and its halo and its pool of light go out with it.
+  const lanternColliders: RAPIER.Collider[] = [];
+  const fragile: { name: string; x: number; z: number; handle: BreakableHandle }[] = [];
+  const lampOut = build.lamps.map(() => false);
+  /** The pools as built, with every lantern lit: written back as they were once none is out. */
+  const poolColour = poolGeometry ? (poolGeometry.getAttribute('color') as THREE.BufferAttribute) : null;
+  const poolWhole = poolColour ? (poolColour.array as Float32Array).slice() : null;
+  const setLantern = (index: number, lit: boolean): void => {
+    lampOut[index] = !lit;
+    signal.setLampLit(index, lit);
+    if (!poolGeometry || !poolColour || !poolWhole) return;
+    if (lampOut.some((out) => out)) {
+      shadePools(poolGeometry, build.lamps, POOL_RADIUS, lampOut);
+    } else {
+      (poolColour.array as Float32Array).set(poolWhole);
+      poolColour.needsUpdate = true;
+    }
+  };
+  const R = ctx.rapier;
+  build.lamps.forEach((lamp, index) => {
+    const foot = toWorld(lamp.x, lamp.z);
+    const { foot: base, top } = lamp;
+    const collider = ctx.physics.addStatic(R.ColliderDesc.cylinder((top - base) / 2, LANTERN.radius), {
+      position: { x: foot.x, y: foot.y + (top + base) / 2, z: foot.z },
+      friction: 0.8,
+    });
+    lanternColliders.push(collider);
+    const cut = base + LANTERN.plinth;
+    const middle = (cut + top + LANTERN.finial) / 2;
+    /** An upright many-sided prism: a true cylinder on its side never quite stops rolling. */
+    const prism = (radius: number, y0: number, y1: number, sides: number): RAPIER.ColliderDesc => {
+      const points = new Float32Array(sides * 6);
+      for (let i = 0; i < sides * 2; i++) {
+        const a = ((i % sides) + 0.5) * ((Math.PI * 2) / sides);
+        points.set([Math.sin(a) * radius, (i < sides ? y0 : y1) - middle, Math.cos(a) * radius], i * 3);
+      }
+      return R.ColliderDesc.convexHull(points) ?? R.ColliderDesc.cuboid(radius, (y1 - y0) / 2, radius).setTranslation(0, (y0 + y1) / 2 - middle, 0);
+    };
+    fragile.push({
+      name: base > 1 ? 'post-lantern' : 'plinth-lantern',
+      x: foot.x,
+      z: foot.z,
+      handle: carveBreakable(ctx, {
+        kind: 'post',
+        lit: true,
+        meshes: [structure, glowMesh],
+        // Just wide enough for the hood (an octagon 0.4 m across the flats, square to the
+        // zone's frame), and only from the lantern's own foot up: what it stands on stays.
+        region: { x: foot.x, z: foot.z, halfX: 0.41, halfZ: 0.41, heading: layout.heading, y0: foot.y + base - 0.02, y1: foot.y + top + LANTERN.finial },
+        stumpTop: foot.y + cut,
+        colliders: [collider],
+        mass: 12,
+        // The shaft, and the hood that keeps the fallen head off the ground.
+        shapes: () => [prism(0.09, cut + 0.06, top - 0.45, 6), prism(0.4, top - 0.42, top + 0.06, 8)],
+        onBreak: () => setLantern(index, false),
+        onRestore: () => setLantern(index, true),
+      }),
+    });
+  });
+  // For tests and the console: `scene.getObjectByName('zone-contact').userData.breakables`.
+  props.group.userData.breakables = fragile;
+
+  /* ---------------------------------------------------------------- debug */
+
+  const draws = { main: 0, casters: 0 };
+  /** Count what the place hands the renderer as it stands (see DEBUG in the header). On request only, never in a frame. */
+  const census = (): { main: number; casters: number } => {
+    draws.main = draws.casters = 0;
+    props.group.traverseVisible((node) => {
+      const drawn = (node as THREE.Mesh).isMesh || (node as THREE.Points).isPoints || (node as THREE.Sprite).isSprite;
+      // What the far-cull has left out (a layer mask of nothing) and an empty batch are not drawn.
+      if (!drawn || !node.layers.test(ctx.camera.layers) || (node as THREE.InstancedMesh).count === 0) return;
+      draws.main++;
+      if (node.castShadow && ctx.quality.settings.shadows) draws.casters++;
+    });
+    return draws;
+  };
 
   return {
+    debug: {
+      get draws() {
+        return census();
+      },
+    },
     update: (dt, elapsed) => props.update(dt, elapsed),
-    dispose: () => props.dispose(),
+    dispose() {
+      // First, while the colliders and the meshes still exist: what lies broken is put back.
+      for (const { handle } of fragile) handle.remove();
+      fragile.length = 0;
+      delete props.group.userData.breakables;
+      for (const collider of lanternColliders) ctx.physics.removeStatic(collider);
+      lanternColliders.length = 0;
+      props.dispose();
+    },
   };
 }

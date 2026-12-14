@@ -14,10 +14,16 @@
  *
  * Broken props come back out of sight (see `mayReturn`), and at once when the visitor changes
  * worlds, fast-travels or starts an activity where they lie.
+ *
+ * A prop may also be broken by hand (`BreakableHandle.break`), and QUIETLY: by something that
+ * is not the visitor's doing (Earth's big wave over the deck chairs). A quiet break topples
+ * the prop and brings it back by the same rules, but is not counted in `total` and sends no
+ * 'prop:break': whoever breaks it makes its own noise.
  */
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { worldAt, zoneById } from '../config';
+import { WORLDS, worldAt, zoneById } from '../config';
+import { EDGE, edgeFall } from '../contract/edge';
 import { TUNING } from '../vehicle/tuning';
 import { createBreakFx, type BreakFx } from '../world/breakage';
 import type { EventBus } from './events';
@@ -40,6 +46,8 @@ export type BreakablesSystem = System &
   BreakablesApi & {
     /** Called once the context exists (the service is created before it, like `interactions`). */
     attach(ctx: GameContext): void;
+    /** Props registered now, on one world or on all: for checks that a world left nothing behind. */
+    registered(world?: WorldId): number;
   };
 
 /** Speed (m/s) of the hull where it meets the prop at which each kind gives way. */
@@ -86,6 +94,22 @@ const ACTIVITY_MARGIN = 10;
 /** A piece whose origin is this far under the ground has been pushed through it: it is removed. */
 const SUNK = 0.1;
 /**
+ * A piece that has gone off a deck is dropped this far above its world's `fallY - 20`, where
+ * the physics would fetch it home: fetched, a fallen pole stands upright on its prop's spot
+ * again as a loose body. More than the fastest piece falls in one step.
+ */
+const FLOOR_MARGIN = 3;
+/** The same for a piece thrown off the map: dropped this far short of where the physics fetches it (recallRadius + 12). */
+const STRAY_MARGIN = 9;
+/**
+ * And on a world that ends in its own curve, where the physics fetches a loose body
+ * `EDGE.loose` past the radius (the rover drives on out there and is carried round, and a
+ * piece it had pushed along would be left lying on bare ground in plain view, on one side of
+ * the carry only): a piece is dropped this far short of that. More than the fastest piece
+ * flies in one step.
+ */
+const STRAY_SHORT = 3;
+/**
  * A piece that has been all but still for this long is put to sleep. Left to themselves a
  * round shaft rocking on a facet, or a flag pole balanced on its cloth, stay awake for good.
  */
@@ -103,6 +127,14 @@ const MAX_SPIN = 9;
  * centre picks one): sideways at this share of the hit speed, dead centre and at the hull's edge.
  */
 const SIDE_THROW = [0.09, 0.2] as const;
+/**
+ * A post or a sign goes aside at least this fast (m/s), short of `SIDE_MOST` of the hit speed.
+ * Tapped at the speed it just gives way at, it would otherwise come down in front of the nose
+ * and be ploughed along. A sign's plate is wider than the rover and leaves at about its pace:
+ * it needs more, or it rides along over the roof.
+ */
+const SIDE_LEAST: Readonly<Record<BreakKind, number>> = { post: 2, sign: 3, cone: 0, rail: 0, panel: 0, mast: 0 };
+const SIDE_MOST = 0.45;
 /** A prop this far off the centre line, as a share of the hull's half width, has a side of its own. */
 const OFF_CENTRE = 0.15;
 /**
@@ -113,8 +145,24 @@ const OFF_CENTRE = 0.15;
 const LEAN = [2.4, 1.1] as const;
 /** Height of a piece's middle above where it was struck at which it counts as tall, metres. */
 const TALL = 1.5;
+/**
+ * A post or a panel that is not tall gets this share of the lean all the same. Struck through
+ * its middle it leaves upright, and one that can stand (a tripod, a row of boards struck end
+ * on) would then ride the bumper for as long as the rover drives. Less for what is broad
+ * across the rover's path, which the lean would only spin in its own plane. (A cone is meant
+ * to be punted as it stands.)
+ */
+const LEAN_LEAST: Readonly<Record<BreakKind, number>> = { post: 0.6, sign: 0, cone: 0, rail: 0, panel: 0.6, mast: 0 };
+/**
+ * A piece may ask to be driven through: `BreakPiece.hullFree`, in seconds (see
+ * `CarveDef.hullFree` in world/breakage). For that long, and until the rover is this far (metres,
+ * beyond the prop's own reach) from it, it does not touch the rover's hull.
+ */
+const HULL_CLEAR = 2.2;
+/** Length of a rope that never comes taut, metres (see `shatter`). */
+const SLACK = 1e6;
 
-const STORE_KEY = 'outpost.stats.v1';
+const STORE_KEY = 'zemanister.stats.v1';
 
 /** An oriented box: centre, its three axes as rows, half sizes. */
 interface Box {
@@ -269,9 +317,13 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
 
   const cells = new Map<number, Entry[]>();
   const byCollider = new Map<number, Entry>();
+  /** Every registered prop by the world it stands on: what `forget` lets go of. */
+  const byWorld = new Map<WorldId, Set<Entry>>();
   /** Broken props, oldest first; and those of them whose pieces still lie about. */
   const brokenList: Entry[] = [];
   const fallen: Entry[] = [];
+  /** Pieces the rover is driving through: the joint that keeps each off its hull, when and how far away that ends. */
+  const passes: { joint: RAPIER.ImpulseJoint; body: RAPIER.RigidBody; until: number; clear: number }[] = [];
   let total = readTotal();
   let time = 0;
   let sinceReturn = 0;
@@ -303,6 +355,7 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
   const probe = new rapier.Cuboid(1, 1, 1);
   const probeAt = { x: 0, y: 0, z: 0 };
   const UPRIGHT = { x: 0, y: 0, z: 0, w: 1 };
+  const ORIGIN = { x: 0, y: 0, z: 0 };
 
   const file = (entry: Entry): void => {
     const x0 = Math.floor((entry.x - entry.reach) / CELL);
@@ -322,6 +375,12 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
       }
     }
     for (const collider of entry.def.colliders) byCollider.set(collider.handle, entry);
+    let list = byWorld.get(entry.world);
+    if (!list) {
+      list = new Set();
+      byWorld.set(entry.world, list);
+    }
+    list.add(entry);
   };
 
   const unfile = (entry: Entry): void => {
@@ -336,6 +395,7 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
     for (const collider of entry.def.colliders) {
       if (byCollider.get(collider.handle) === entry) byCollider.delete(collider.handle);
     }
+    byWorld.get(entry.world)?.delete(entry);
     entry.gone = true;
   };
 
@@ -426,8 +486,9 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
    * Set a new piece moving as the hit would: an impulse at the struck point along the hull's
    * velocity, sized so that point leaves a little faster than the hull. A post struck near its
    * foot has that end kicked on and turns over; a cone struck through its middle is punted.
+   * What it gets besides depends on its `kind` (see `SIDE_LEAST`, `LEAN_LEAST`).
    */
-  const kick = (body: RAPIER.RigidBody, hit: BreakHit, side: number, coin: number): void => {
+  const kick = (body: RAPIER.RigidBody, hit: BreakHit, side: number, coin: number, kind: BreakKind): void => {
     let dx = hit.velocity.x;
     // Never down: a rover landing on a prop must not drive the pieces into the ground.
     let dy = Math.max(0, hit.velocity.y);
@@ -480,13 +541,20 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
       const tz = dz / flat;
       const off = Math.abs(side);
       const to = off >= OFF_CENTRE ? Math.sign(side) : coin;
-      const aside = to * hit.speed * (SIDE_THROW[0] + (SIDE_THROW[1] - SIDE_THROW[0]) * off);
+      const aside = to * Math.max(hit.speed * (SIDE_THROW[0] + (SIDE_THROW[1] - SIDE_THROW[0]) * off), Math.min(SIDE_LEAST[kind], hit.speed * SIDE_MOST));
       // The rover's right is travel x up.
       lin.x += -tz * aside;
       lin.z += tx * aside;
       body.worldCom(scratch);
       const tall = Math.min(1, Math.max(0, (scratch.y - hit.point.y) / TALL));
-      const lean = to * tall * (LEAN[0] + (LEAN[1] - LEAN[0]) * Math.min(1, hit.speed / 22));
+      // How hard the piece is to turn about the direction of travel, against the level line
+      // across it: a row of boards struck end on rolls over, struck square it does not. (Read
+      // at once: the matrix is a view of a buffer the next call into the physics reuses.)
+      const inertia = body.effectiveAngularInertia();
+      const along = inertia.m11 * tx * tx + 2 * inertia.m13 * tx * tz + inertia.m33 * tz * tz;
+      const across = inertia.m11 * tz * tz - 2 * inertia.m13 * tx * tz + inertia.m33 * tx * tx;
+      const slim = along > 1e-9 ? Math.min(1, across / along) : 1;
+      const lean = to * Math.max(tall, LEAN_LEAST[kind] * slim) * (LEAN[0] + (LEAN[1] - LEAN[0]) * Math.min(1, hit.speed / 22));
       // About the direction of travel: the top goes over to that side.
       ang.x += tx * lean;
       ang.z += tz * lean;
@@ -501,8 +569,11 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
   /**
    * Break one prop. `side` is where it stood across the rover's path, -1 (left edge of the
    * hull) … +1. Returns false when it did not break (already down, or nothing to topple).
+   * `quiet`: it was not the visitor who broke it (a wave: `BreakableHandle.break`). It goes
+   * over and comes back like any other, but it is not counted among the props knocked over and
+   * 'prop:break' is not sent, so nothing shakes, sounds or is announced.
    */
-  const shatter = (entry: Entry, hit: BreakHit, side: number): boolean => {
+  const shatter = (entry: Entry, hit: BreakHit, side: number, quiet = false): boolean => {
     if (entry.broken || entry.gone) return false;
     const def = entry.def;
     for (const collider of def.colliders) if (collider.isValid()) collider.setEnabled(false);
@@ -510,7 +581,7 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
     try {
       pieces = def.shatter(hit);
     } catch (err) {
-      console.error('[outpost] a breakable prop failed to shatter', err);
+      console.error('[zemanister] a breakable prop failed to shatter', err);
     }
     if (pieces.length === 0) {
       // Nothing to topple (its owner has merged it into a batch since, say): it stays whole
@@ -522,8 +593,10 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
     entry.broken = true;
     entry.brokenAt = time;
     brokenList.push(entry);
-    total++;
-    writeTotal(total);
+    if (!quiet) {
+      total++;
+      writeTotal(total);
+    }
 
     const root = ctx ? ctx.worlds.root(entry.world) : scene;
     for (const piece of pieces) {
@@ -540,9 +613,18 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
       });
       // Drawn with its world, like the prop it came from (the group has no transform of its own).
       root.add(piece.object);
-      kick(handle.body, hit, side, entry.coin);
+      kick(handle.body, hit, side, entry.coin, def.kind);
       entry.pieces.push(handle);
       entry.quiet.push(0);
+      const free = piece.hullFree ?? 0;
+      const chassis = ctx?.rover?.body;
+      if (free > 0 && chassis) {
+        // The physics lets two bodies pass through each other only by way of a joint between
+        // them that says so: here a rope far too long ever to come taut.
+        const joint = world.createImpulseJoint(rapier.JointData.rope(SLACK, ORIGIN, ORIGIN), handle.body, chassis, false);
+        joint.setContactsEnabled(false);
+        passes.push({ joint, body: handle.body, until: time + free, clear: entry.reach + HULL_CLEAR });
+      }
     }
     fallen.push(entry);
     while (fallen.length > MAX_FALLEN) clearPieces(fallen[0]);
@@ -556,13 +638,15 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
       }
       fx.burst(hit.point, hit.velocity, def.kind, lamp);
     }
-    events.emit('prop:break', {
-      kind: def.kind,
-      position: new THREE.Vector3(entry.x, entry.y, entry.z),
-      speed: hit.speed,
-      lit: def.lit === true,
-      total,
-    });
+    if (!quiet) {
+      events.emit('prop:break', {
+        kind: def.kind,
+        position: new THREE.Vector3(entry.x, entry.y, entry.z),
+        speed: hit.speed,
+        lit: def.lit === true,
+        total,
+      });
+    }
     return true;
   };
 
@@ -573,7 +657,7 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
     try {
       entry.def.restore();
     } catch (err) {
-      console.error('[outpost] a breakable prop failed to restore', err);
+      console.error('[zemanister] a breakable prop failed to restore', err);
     }
     entry.broken = false;
     const i = brokenList.indexOf(entry);
@@ -817,6 +901,22 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
     for (const entry of [...brokenList]) restore(entry);
   };
 
+  /**
+   * Let go of every prop of a world. Broken ones are put back first, while the batches and
+   * instances their owners restore into still exist; their owners' own `remove()` is then a no-op.
+   */
+  const forget = (id: WorldId): number => {
+    const list = byWorld.get(id);
+    if (!list || list.size === 0) return 0;
+    const entries = [...list];
+    for (const entry of entries) {
+      restore(entry);
+      unfile(entry);
+    }
+    byWorld.delete(id);
+    return entries.length;
+  };
+
   /* ------------------------------------------------------------------ api */
 
   const add = (def: BreakableDef): BreakableHandle => {
@@ -861,7 +961,7 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
       get broken() {
         return entry.broken;
       },
-      break(hit) {
+      break(hit, opts) {
         // By default a push from where the rover is, at the speed the prop just gives way at.
         const rover = ctx?.rover;
         let dx = rover ? entry.x - rover.position.x : 0;
@@ -884,6 +984,7 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
             speed,
           },
           0,
+          opts?.quiet === true,
         );
       },
       restore: () => restore(entry),
@@ -927,6 +1028,13 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
     },
     add,
     restoreAll,
+    forget,
+    registered(id) {
+      if (id) return byWorld.get(id)?.size ?? 0;
+      let count = 0;
+      for (const list of byWorld.values()) count += list.size;
+      return count;
+    },
     get broken() {
       return brokenList.length;
     },
@@ -937,7 +1045,8 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
       time += dt;
       const rover = ctx?.rover;
       const body = rover?.body;
-      if (body && !rover.stowed && body.isEnabled()) {
+      const driving = body !== undefined && !rover?.stowed && body.isEnabled();
+      if (body && driving) {
         body.translation(p);
         body.rotation(q);
         if (near && prevSpeed >= SLOWEST) readContacts(body);
@@ -955,17 +1064,41 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
         near = false;
       }
 
-      // The pieces that are still moving. One pushed through the ground is removed (the physics
-      // would stand it back up where it fell from); one that has come to rest is put to sleep.
+      // What the rover drove through takes up with its hull again, once its time is up and the
+      // rover has left it behind: let go with the hull still inside it, the two would be
+      // thrown apart. (A piece that has been removed took its joint with it.)
+      for (let i = passes.length - 1; i >= 0; i--) {
+        const pass = passes[i];
+        if (pass.joint.isValid()) {
+          if (time < pass.until) continue;
+          if (driving) {
+            pass.body.translation(scratch);
+            if ((scratch.x - p.x) ** 2 + (scratch.z - p.z) ** 2 < pass.clear * pass.clear) continue;
+          }
+          world.removeImpulseJoint(pass.joint, false);
+        }
+        passes.splice(i, 1);
+      }
+
+      // The pieces that are still moving. One pushed through the ground, fallen off a deck or
+      // thrown off the map is removed (the physics would stand it back up where it fell from);
+      // one that has come to rest is put to sleep.
       const terrain = ctx?.terrain;
       for (let i = 0; i < fallen.length; i++) {
         const pieces = fallen[i].pieces;
         const quiet = fallen[i].quiet;
+        const home = WORLDS[fallen[i].world];
+        const floor = home.fallY - 20 + FLOOR_MARGIN;
+        const edge = edgeFall(home) !== null ? home.radius + EDGE.loose - STRAY_SHORT : home.recallRadius + STRAY_MARGIN;
         for (let k = pieces.length - 1; k >= 0; k--) {
           const piece = pieces[k].body;
           if (piece.isSleeping()) continue;
           piece.translation(scratch);
-          if (terrain && scratch.y < terrain.heightAt(scratch.x, scratch.z) - SUNK) {
+          const gone =
+            scratch.y < floor ||
+            (scratch.x - home.center[0]) ** 2 + (scratch.z - home.center[1]) ** 2 > edge * edge ||
+            (terrain !== undefined && scratch.y < terrain.heightAt(scratch.x, scratch.z) - SUNK);
+          if (gone) {
             dropPiece(pieces[k]);
             pieces.splice(k, 1);
             quiet.splice(k, 1);
@@ -997,6 +1130,7 @@ export function createBreakables(scene: THREE.Scene, physics: PhysicsApi, events
     },
     dispose() {
       restoreAll();
+      passes.length = 0;
       fx?.dispose();
       fx = null;
     },

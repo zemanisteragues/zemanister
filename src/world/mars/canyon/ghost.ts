@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { ZONE } from './course';
 
-const STORAGE_KEY = 'outpost.canyon.v1';
+const STORAGE_KEY = 'zemanister.canyon.v1';
 /** Samples per second while recording. */
 const RATE = 15;
 /** x, y, z, heading, pitch. */

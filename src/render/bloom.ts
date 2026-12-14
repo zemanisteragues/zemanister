@@ -18,6 +18,18 @@ import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 const LEVELS = 5;
 
 /**
+ * What glows, and how strongly: written by the sky from the look on show (a bright day sky
+ * raises the threshold and thins the glow, so holograms over it do not wash to white), read
+ * by both passes every frame. Plain uniforms: changing them compiles nothing.
+ */
+export const GLOW = {
+  /** Anything brighter than this (display-linear, 1 = white) glows. Just under 1 so soft teal lamps still register. */
+  threshold: 0.95,
+  /** How much of the glow is added back onto the picture. */
+  strength: 0.9,
+};
+
+/**
  * Alpha written (additively) by point sprites that must stay sharp: stars, dust motes.
  * Edge smoothing would smear a three-pixel dot into a cross, so the composite pass leaves
  * alone any pixel whose neighbourhood carries more alpha than opaque geometry ever writes.
@@ -204,8 +216,6 @@ function quadMaterial(name: string, fragmentShader: string, uniforms: Record<str
 }
 
 export class BloomPass extends Pass {
-  /** Anything brighter than this (display-linear, 1 = white) glows. Just under 1 so soft teal lamps still register. */
-  threshold = 0.95;
   /** How much each wider blur level contributes relative to the one below it: lower is tighter. */
   spread = 0.72;
   /** Bloom resolution relative to the scene buffer (level 0). Set before `setSize`. */
@@ -240,7 +250,7 @@ export class BloomPass extends Pass {
     this.bright = quadMaterial('BloomBright', BRIGHT_FRAGMENT, {
       tScene: { value: null },
       uTap: { value: this.tap },
-      uThreshold: { value: this.threshold },
+      uThreshold: { value: GLOW.threshold },
     });
     this.down = quadMaterial('BloomDown', DOWN_FRAGMENT, {
       tSource: { value: null },
@@ -288,7 +298,7 @@ export class BloomPass extends Pass {
     renderer.autoClear = false;
 
     this.bright.uniforms.tScene.value = readBuffer.texture;
-    this.bright.uniforms.uThreshold.value = this.threshold;
+    this.bright.uniforms.uThreshold.value = GLOW.threshold;
     quad.material = this.bright;
     renderer.setRenderTarget(levels[0]);
     quad.render(renderer);
@@ -324,6 +334,11 @@ export class BloomPass extends Pass {
     renderer.autoClear = autoClear;
   }
 
+  /** Give the blur's buffers back and keep the programs: three allocates the buffers again on the next render. */
+  release(): void {
+    for (const level of this.levels) level.dispose();
+  }
+
   override dispose(): void {
     for (const level of this.levels) level.dispose();
     this.bright.dispose();
@@ -335,47 +350,92 @@ export class BloomPass extends Pass {
 
 /** Final pass: scene (+ optional edge smoothing) + glow → the canvas. */
 export class CompositePass extends Pass {
-  strength = 0.9;
-
   private readonly quad = new FullScreenQuad();
-  private readonly material: THREE.ShaderMaterial;
-  private smoothing = false;
+  /**
+   * The pass with and without edge smoothing: the same source, one program each. Two
+   * materials rather than one whose define is flipped, because a flipped define links its
+   * program in the frame that first draws it, and that frame is one the visitor drives through.
+   */
+  private readonly plain: THREE.ShaderMaterial;
+  private readonly smoothed: THREE.ShaderMaterial;
+  private readonly uniforms: {
+    tScene: THREE.IUniform<THREE.Texture | null>;
+    tBloom: THREE.IUniform<THREE.Texture | null>;
+    uStrength: THREE.IUniform<number>;
+    uPixel: THREE.IUniform<THREE.Vector2>;
+  };
+  private readonly savedViewport = new THREE.Vector4();
+  private readonly savedScissor = new THREE.Vector4();
 
   constructor(private readonly bloom: BloomPass) {
     super();
     this.needsSwap = false;
-    this.material = quadMaterial('BloomComposite', COMPOSITE_FRAGMENT, {
+    this.uniforms = {
       tScene: { value: null },
       tBloom: { value: null },
-      uStrength: { value: this.strength },
+      uStrength: { value: GLOW.strength },
       uPixel: { value: new THREE.Vector2(1, 1) },
-    });
-    this.quad.material = this.material;
+    };
+    // One set of uniforms for both: whichever draws reads the same values.
+    this.plain = quadMaterial('BloomComposite', COMPOSITE_FRAGMENT, this.uniforms);
+    this.smoothed = quadMaterial('BloomCompositeSmoothed', COMPOSITE_FRAGMENT, this.uniforms);
+    this.smoothed.defines.EDGE_SMOOTHING = '';
+    this.quad.material = this.plain;
   }
 
-  /** Anti-alias in this pass. For when the scene buffer is not multisampled. */
+  /** Anti-alias in this pass. For when the scene buffer is not multisampled. Links nothing once `warm` has run. */
   setEdgeSmoothing(enabled: boolean): void {
-    if (enabled === this.smoothing) return;
-    this.smoothing = enabled;
-    if (enabled) this.material.defines.EDGE_SMOOTHING = '';
-    else delete this.material.defines.EDGE_SMOOTHING;
-    this.material.needsUpdate = true;
+    this.quad.material = enabled ? this.smoothed : this.plain;
+  }
+
+  /**
+   * Link both forms and draw each once, into one pixel of the canvas (where this pass, the
+   * last of the chain, writes). Call it while the loading card is up or just before a frame
+   * is drawn: the frame covers the pixel. After it, changing over costs nothing.
+   */
+  warm(renderer: THREE.WebGLRenderer): void {
+    const inUse = this.quad.material;
+    const target = renderer.getRenderTarget();
+    const viewport = renderer.getViewport(this.savedViewport);
+    const scissor = renderer.getScissor(this.savedScissor);
+    const scissorTest = renderer.getScissorTest();
+    const pixel = 1 / renderer.getPixelRatio();
+    try {
+      renderer.setRenderTarget(null);
+      renderer.setViewport(0, 0, pixel, pixel);
+      renderer.setScissor(0, 0, pixel, pixel);
+      renderer.setScissorTest(true);
+      // Nothing to read yet: the buffers may not exist. An unset sampler reads black.
+      this.uniforms.tScene.value = null;
+      this.uniforms.tBloom.value = null;
+      this.quad.material = this.plain;
+      this.quad.render(renderer);
+      this.quad.material = this.smoothed;
+      this.quad.render(renderer);
+    } finally {
+      this.quad.material = inUse;
+      renderer.setViewport(viewport);
+      renderer.setScissor(scissor);
+      renderer.setScissorTest(scissorTest);
+      renderer.setRenderTarget(target);
+    }
   }
 
   override setSize(width: number, height: number): void {
-    (this.material.uniforms.uPixel.value as THREE.Vector2).set(1 / width, 1 / height);
+    this.uniforms.uPixel.value.set(1 / width, 1 / height);
   }
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
-    const uniforms = this.material.uniforms;
+    const uniforms = this.uniforms;
     uniforms.tScene.value = readBuffer.texture;
     uniforms.tBloom.value = this.bloom.texture;
-    uniforms.uStrength.value = this.strength;
+    uniforms.uStrength.value = GLOW.strength;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.quad.render(renderer);
   }
 
   override dispose(): void {
-    this.material.dispose();
+    this.plain.dispose();
+    this.smoothed.dispose();
   }
 }

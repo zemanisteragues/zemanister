@@ -1,7 +1,7 @@
 /**
  * Every self-lit surface of the launch complex in ONE unlit mesh: the lamps that never change
  * (floodlight faces, strip lights, the mast's markers) and the lights that do (the plates, the
- * pad's studs, the rocket painted in front of the spawn, the beacon on the crane). The colour
+ * pad's studs, the lander painted in front of the spawn, the beacon on the crane). The colour
  * is carried per vertex, brighter than white where it should bloom; a changing light is a run
  * of vertices whose colours are rewritten, so all of them together cost one draw call and no
  * material is ever touched.

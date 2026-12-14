@@ -2,14 +2,25 @@
  * The rover's procedural model. Everything is built from a handful of merged, vertex-coloured
  * geometries so the whole vehicle costs a few dozen draw calls and no texture memory.
  *
+ * Every vertex is tagged with which of the rover's three paints its colour stands for, and the
+ * gain it was baked with (`geometry.userData.paint`, contract/outfit.ts): an outfit repaints by
+ * tag, and draws its pennant, lamps and lights inside the geometries built here (./outfit.ts),
+ * so what the rover wears adds no mesh and no draw call.
+ *
  * Frame: origin at the chassis centre, forward -Z, right +X, up +Y (ground is at -rideHeight).
  */
 import * as THREE from 'three';
 import { PALETTE } from '../config';
+import { PAINT, type PaintRole, type PaintTags } from '../contract/outfit';
+import { SEAT } from '../contract/seat';
+import { BEND_PARS, BEND_UNIFORM } from '../render/bend';
 import { glow, holo, mat } from '../world/materials';
+import { fitOutfit, type RigOutfit } from './outfit';
 import { TUNING, WHEELS, WHEEL_REST_Y } from './tuning';
 
 const P = PALETTE;
+/** Which of the rover's three paints a colour stands for (contract/outfit.ts): what an outfit repaints. Every other colour is fixed. */
+const ROLE: Readonly<Record<string, PaintRole>> = { [P.hull]: PAINT.hull, [P.hullShade]: PAINT.shade, [P.accent]: PAINT.accent };
 
 type Point = readonly [number, number];
 
@@ -35,17 +46,23 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 class Sculpt {
   private readonly positions: number[] = [];
   private readonly colors: number[] = [];
+  /** Per vertex: which paint its colour stands for and the gain it was baked with (`PaintTags`, left on the geometry by `build`). */
+  private readonly roles: number[] = [];
+  private readonly gains: number[] = [];
 
   /** Append `geometry` (consumed) in one colour. `gain` above 1 gives HDR colours for unlit glow parts. */
   add(geometry: THREE.BufferGeometry, color: string, matrix?: THREE.Matrix4, gain = 1): this {
     const flat = geometry.index ? geometry.toNonIndexed() : geometry;
     const position = flat.getAttribute('position');
     _color.set(color).multiplyScalar(gain);
+    const role = ROLE[color] ?? PAINT.fixed;
     for (let i = 0; i < position.count; i++) {
       _vert.fromBufferAttribute(position, i);
       if (matrix) _vert.applyMatrix4(matrix);
       this.positions.push(_vert.x, _vert.y, _vert.z);
       this.colors.push(_color.r, _color.g, _color.b);
+      this.roles.push(role);
+      this.gains.push(gain);
     }
     flat.dispose();
     if (flat !== geometry) geometry.dispose();
@@ -126,12 +143,14 @@ class Sculpt {
     return this;
   }
 
-  /** Append another sculpt, transformed, keeping its colours. */
+  /** Append another sculpt, transformed, keeping its colours and what they stand for. */
   merge(other: Sculpt, matrix: THREE.Matrix4): this {
     for (let i = 0; i < other.positions.length; i += 3) {
       _vert.set(other.positions[i], other.positions[i + 1], other.positions[i + 2]).applyMatrix4(matrix);
       this.positions.push(_vert.x, _vert.y, _vert.z);
       this.colors.push(other.colors[i], other.colors[i + 1], other.colors[i + 2]);
+      this.roles.push(other.roles[i / 3]);
+      this.gains.push(other.gains[i / 3]);
     }
     return this;
   }
@@ -142,13 +161,19 @@ class Sculpt {
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
+    geometry.userData.paint = { roles: Uint8Array.from(this.roles), gains: Float32Array.from(this.gains) } satisfies PaintTags;
     return geometry;
   }
 
   private tri(a: Point, az: number, b: Point, bz: number, c: Point, cz: number, color: string): void {
     _color.set(color);
+    const role = ROLE[color] ?? PAINT.fixed;
     this.positions.push(a[0], a[1], az, b[0], b[1], bz, c[0], c[1], cz);
-    for (let i = 0; i < 3; i++) this.colors.push(_color.r, _color.g, _color.b);
+    for (let i = 0; i < 3; i++) {
+      this.colors.push(_color.r, _color.g, _color.b);
+      this.roles.push(role);
+      this.gains.push(1);
+    }
   }
 }
 
@@ -207,8 +232,11 @@ const TUB: readonly (readonly [number, number, number, number, number, number, n
 
 const DECK_Y = 0.28;
 
-/** Where the camera mast stands and the head pivots. */
-const MAST = { x: 0, z: -0.7, top: 0.94 };
+/**
+ * Where the camera mast stands and the head pivots: the seat's own numbers (contract/seat.ts),
+ * so that the view from the rover's eye (core/camera/seat.ts) stands where the head is built.
+ */
+const MAST = { x: SEAT.pivot.x, z: SEAT.pivot.z, top: SEAT.pivot.y };
 const ANTENNA_BASE = new THREE.Vector3(-0.2, 0.3, 1.08);
 const ANTENNA_SEGMENTS = 3;
 const ANTENNA_SEGMENT_LENGTH = 0.45;
@@ -357,7 +385,8 @@ function buildTailLights(): THREE.BufferGeometry {
 
 /* ---------------------------------------------------------------------------------- head */
 
-const EYE = { x: 0.128, y: 0.135, z: -0.17 };
+/** The eyes in the head's own frame. Their height is the seat's (contract/seat.ts): the lens of the cockpit view stands at it. */
+const EYE = { x: 0.128, y: SEAT.up, z: -0.17 };
 
 function buildHead(): THREE.BufferGeometry {
   const s = new Sculpt();
@@ -578,6 +607,8 @@ export interface RoverRig {
   boostFlare: THREE.Mesh;
   /** Rover-owned material: set its colour to dim or brighten the tail lights. */
   tailLight: THREE.MeshBasicMaterial;
+  /** What the passport's stamps earn (vehicle/outfit.ts): paint, pennant, lamps, lights, all inside geometries built here. */
+  outfit: RigOutfit;
   /** Chassis-space positions of the hop nozzles and the boost nozzles. */
   thrusters: readonly (readonly [number, number, number])[];
   boosters: readonly (readonly [number, number, number])[];
@@ -619,19 +650,22 @@ export function buildRoverRig(): RoverRig {
   root.name = 'rover';
   const body = new THREE.Group();
   root.add(body);
-  body.add(
-    mesh(buildHull(), paint, true),
-    mesh(buildGloss(), gloss, true),
-    mesh(buildLamps(), lamp, false),
-    mesh(buildTailLights(), tailLight, false),
-  );
+  const hullGeo = buildHull();
+  const lampsGeo = buildLamps();
+  const hull = mesh(hullGeo, paint, true);
+  hull.name = 'rover-hull';
+  const lamps = mesh(lampsGeo, lamp, false);
+  lamps.name = 'rover-lamps';
+  body.add(hull, mesh(buildGloss(), gloss, true), lamps, mesh(buildTailLights(), tailLight, false));
 
   // Head.
   const head = new THREE.Group();
   head.position.set(MAST.x, MAST.top, MAST.z);
   const eyes = mesh(buildEyes(), lens, false);
   eyes.position.y = EYE.y;
-  const skull = mesh(buildHead(), paint, true);
+  const headGeo = buildHead();
+  const skull = mesh(headGeo, paint, true);
+  skull.name = 'rover-head';
   skull.receiveShadow = false;
   head.add(skull, eyes);
   body.add(head);
@@ -673,10 +707,13 @@ export function buildRoverRig(): RoverRig {
     root.add(parts);
     return parts;
   };
-  const wheels = instanced(buildWheel(), true);
-  const carriers = instanced(buildCarrier(), false);
+  const wheelGeo = buildWheel();
+  const wheels = instanced(wheelGeo, true);
+  const carrierGeo = buildCarrier();
+  const carriers = instanced(carrierGeo, false);
   const arms = instanced(buildArm(), false);
-  const shocks = instanced(buildShock(), false);
+  const shockGeo = buildShock();
+  const shocks = instanced(shockGeo, false);
   const pivots = WHEELS.map((def) => new THREE.Vector3(def.side * ARM_PIVOT.x, ARM_PIVOT.y, def.z));
   const mounts = WHEELS.map(
     (def) => new THREE.Vector3(def.side * (def.front ? SHOCK_MOUNT.front : SHOCK_MOUNT.rear), SHOCK_MOUNT.y, def.z),
@@ -717,6 +754,17 @@ export function buildRoverRig(): RoverRig {
   for (let i = 0; i < WHEELS.length; i++) poseWheel(i, WHEEL_REST_Y, 0, 0);
   commitWheels();
 
+  const outfit = fitOutfit({
+    paint: [hullGeo, headGeo, wheelGeo, carrierGeo, shockGeo, lampsGeo, whip, whipTip],
+    lamps: lampsGeo,
+    tip: whipTip,
+    tipJoint: antenna[ANTENNA_SEGMENTS - 1],
+    segment: ANTENNA_SEGMENT_LENGTH,
+    bar: { width: SOLAR.width, length: SOLAR.length, y: SOLAR.y, z: SOLAR.z, tilt: SOLAR.tilt },
+    // The sill light's own place (buildLamps).
+    strip: { x: 0.538, y: 0.085, z: 0.01, roll: 0.165 },
+  });
+
   return {
     root,
     body,
@@ -726,6 +774,7 @@ export function buildRoverRig(): RoverRig {
     thrusterFlare,
     boostFlare,
     tailLight,
+    outfit,
     thrusters: THRUSTERS,
     boosters: BOOSTERS,
     poseWheel,
@@ -772,19 +821,45 @@ export function buildGhostGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
+/**
+ * The rover at rest as bare positions, three to a corner and three corners to a triangle, for a
+ * check that asks whether a lens cuts it (core/camera/seat.ts, `debug.selfInView`): `body` in
+ * the body's frame (hull, deck gear, lamps), `head` in the head's own (skull and eyes).
+ * Allocates: never called in play.
+ */
+export function buildSelfPositions(): { body: Float32Array; head: Float32Array } {
+  const body: number[] = [];
+  const head: number[] = [];
+  const append = (into: number[], geometry: THREE.BufferGeometry, lift: number): void => {
+    const position = geometry.getAttribute('position');
+    for (let i = 0; i < position.count; i++) into.push(position.getX(i), position.getY(i) + lift, position.getZ(i));
+    geometry.dispose();
+  };
+  append(body, buildHull(), 0);
+  append(body, buildGloss(), 0);
+  append(body, buildLamps(), 0);
+  append(head, buildHead(), 0);
+  // (The eyes' mesh hangs at eye height in the head: see `buildRoverRig`.)
+  append(head, buildEyes(), EYE.y);
+  return { body: Float32Array.from(body), head: Float32Array.from(head) };
+}
+
 const GHOST_VERTEX = /* glsl */ `
   varying vec3 vView;
   varying float vHeight;
+  ${BEND_PARS}
   void main() {
     vHeight = position.y;
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     vView = mvPosition.xyz;
-    gl_Position = projectionMatrix * mvPosition;
+    // Drawn where the world it drives on is drawn (the bend); its facets are those of the ghost as it stands.
+    gl_Position = projectionMatrix * zemanisterBent(mvPosition);
   }
 `;
 
 const GHOST_FRAGMENT = /* glsl */ `
   uniform vec3 uColor;
+  uniform float uFade;
   varying vec3 vView;
   varying float vHeight;
   void main() {
@@ -792,7 +867,7 @@ const GHOST_FRAGMENT = /* glsl */ `
     vec3 n = normalize(cross(dFdx(vView), dFdy(vView)));
     float rim = 1.0 - abs(dot(n, normalize(vView)));
     float lines = 0.86 + 0.14 * step(0.5, fract(vHeight * 14.0));
-    gl_FragColor = vec4(uColor * (0.55 + 1.1 * rim * rim) * lines, 0.3 + 0.5 * rim);
+    gl_FragColor = vec4(uColor * (0.55 + 1.1 * rim * rim) * lines, (0.3 + 0.5 * rim) * uFade);
     #include <colorspace_fragment>
   }
 `;
@@ -801,10 +876,13 @@ const GHOST_FRAGMENT = /* glsl */ `
  * A see-through copy of the rover for replays: `geometry` drawn twice, first into the depth
  * buffer alone so that only its nearest surfaces show, then tinted. No shadows, no physics.
  * `userData.dispose()` removes it and frees its materials (the geometry belongs to the caller).
+ * `userData.fade` is `{ value }`, 0 … 1 and 1 at first: how much of it shows. `userData.tint(color)`
+ * recolours it. A ghost wears no outfit.
  */
 export function createGhost(geometry: THREE.BufferGeometry, color: string): THREE.Group {
+  const fade = { value: 1 };
   const tint = new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: new THREE.Color(color) } },
+    uniforms: { uColor: { value: new THREE.Color(color) }, uFade: fade, zemanisterBend: BEND_UNIFORM },
     vertexShader: GHOST_VERTEX,
     fragmentShader: GHOST_FRAGMENT,
     transparent: true,
@@ -813,6 +891,9 @@ export function createGhost(geometry: THREE.BufferGeometry, color: string): THRE
   });
   // The same program as the tint, so both passes land on exactly the same depths. It is in the
   // see-through queue too: drawn with the solid world it would cut a hole in the sky behind it.
+  // (Both are drawn in the picture, so both are bent, by the one array: a clone is handed a
+  // typed array as it is. Neither is a shadow's depth material, which must not be: a ghost
+  // casts no shadow.)
   const depth = tint.clone();
   depth.colorWrite = false;
   depth.depthWrite = true;
@@ -828,6 +909,11 @@ export function createGhost(geometry: THREE.BufferGeometry, color: string): THRE
     ghost.removeFromParent();
     tint.dispose();
     depth.dispose();
+  };
+  // How much of it shows (0 … 1), and its colour, for whoever replays with it (core/ghosts.ts). Left alone, it looks as it always did.
+  ghost.userData.fade = fade;
+  ghost.userData.tint = (next: string): void => {
+    (tint.uniforms.uColor.value as THREE.Color).set(next);
   };
   return ghost;
 }

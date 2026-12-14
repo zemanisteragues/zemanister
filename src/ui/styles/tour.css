@@ -1,0 +1,399 @@
+/*
+ * The Grand Tour on the page (src/ui/tour.ts): the strip that heads the HUD's top-centre column
+ * while a tour is armed, running or just finished, and the tour's panel in the passport dialog.
+ * (Its card in the records is drawn by the records' own rules: overlay.css.)
+ *
+ * THE STRIP is one row, 30 px high. `.tour` itself is only the measure: it spans the column and
+ * is a size container, so that the strip inside it can show its wide form (two rows of pips
+ * where the column is at least 420 px wide; a range as well from 560 px) and its narrow form
+ * (about 220 px: a dot, the clock, the count and one cell) everywhere else. It takes no pointer
+ * and no focus.
+ *
+ * Rules it keeps: nothing here puts a transform, a filter or containment on .hud or .hud-stack
+ * (hud.css); the strip's figures are tabular, so a clock that changes ten times a second does
+ * not make the row breathe; under reduced motion (`.is-reduced`, and base.css for the system's
+ * own preference) nothing pulses, flashes or slides.
+ */
+
+.tour {
+  display: none;
+  flex: none;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  container: tour / inline-size;
+}
+
+.tour.is-on {
+  display: flex;
+}
+
+.tour-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 3px 14px 3px 12px;
+  border-radius: 15px;
+  font: 600 12px/1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  animation: tour-in 0.3s var(--ease-out);
+}
+
+@keyframes tour-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+.tour-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-2) 24%, transparent);
+}
+
+/* The clock runs: the dot beats once a second. Held by a world that is still building, it stands still. */
+.tour[data-state='running'] .tour-dot {
+  animation: tour-beat 1s ease-in-out infinite;
+}
+
+.tour.is-held .tour-dot {
+  animation: none;
+  background: var(--accent-3);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-3) 24%, transparent);
+}
+
+@keyframes tour-beat {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.tour-name {
+  flex: none;
+  color: var(--accent-2);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.tour-clock {
+  flex: none;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+
+.tour-tenth {
+  color: var(--ink-soft);
+  font-size: 0.8em;
+}
+
+.tour-count {
+  flex: none;
+  color: var(--muted);
+}
+
+.tour-cell {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.tour-cell:empty {
+  display: none;
+}
+
+.tour-cell[data-kind='gap'],
+.tour-cell[data-kind='penalty'] {
+  font-weight: 700;
+}
+
+.tour-cell[data-sign='ahead'] {
+  color: var(--good);
+}
+
+.tour-cell[data-sign='behind'] {
+  color: var(--accent-3);
+}
+
+.tour-cell[data-kind='held'] {
+  color: var(--accent-3);
+}
+
+.tour-cell[data-kind='ended'] {
+  color: var(--muted);
+}
+
+/* What each state shows. Armed: the name and where the clock starts. Running: the dot, the
+   clock, the count and the cell. Done: the name, the time and the verdict. Ended: the name
+   and why. */
+.tour[data-state='running'] .tour-name,
+.tour:is([data-state='armed'], [data-state='ended']) :is(.tour-clock, .tour-count),
+.tour[data-state='done'] :is(.tour-dot, .tour-count),
+.tour[data-state='ended'] .tour-dot {
+  display: none;
+}
+
+/* Where an armed clock starts is a whole clause: it may take a second row rather than be cut
+   short (the one state in which the strip is taller than its 30 px). */
+.tour[data-state='armed'] .tour-strip {
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 0;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  border-radius: 14px;
+}
+
+.tour[data-state='armed'] .tour-cell {
+  overflow: visible;
+  text-align: center;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+.tour.is-best .tour-strip {
+  border-color: color-mix(in srgb, var(--accent-2) 60%, transparent);
+  box-shadow:
+    var(--shadow),
+    0 0 22px color-mix(in srgb, var(--accent-2) 34%, transparent);
+}
+
+.tour.is-best .tour-cell {
+  color: var(--good);
+}
+
+/* The pips and the range: only in the wide form (the pips from 420 px of column, the range from
+   560 px: the container rules below), and only while the clock runs. */
+.tour-pips,
+.tour-far {
+  display: none;
+}
+
+.tour-pips {
+  flex: none;
+  gap: 3px;
+}
+
+.tour-mine,
+.tour-ghost {
+  display: flex;
+  gap: 3px;
+}
+
+.tour-pips i {
+  width: 7px;
+  height: 7px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
+.tour-mine i.is-on {
+  background: var(--world, var(--accent-2));
+}
+
+/* The world the tour suggests: outlined, and beating gently. */
+.tour-mine i.is-next {
+  border-color: var(--ink);
+  animation: tour-beat 1.4s ease-in-out infinite;
+}
+
+.tour-ghost i {
+  width: 7px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.tour-ghost i.is-on {
+  background: color-mix(in srgb, var(--accent-2) 70%, transparent);
+}
+
+.tour.no-best .tour-ghost {
+  display: none;
+}
+
+.tour-far {
+  flex: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+@container tour (min-width: 420px) {
+  .tour[data-state='running'] .tour-pips {
+    display: grid;
+  }
+}
+
+/* The range comes later than the pips. Everything in the strip but the cell keeps its width:
+   the dot, the clock, the count, the pips, "Tour ring 142 m", the gaps and the padding are
+   about 400 px, and the cell, which says which world to go for, wants about 160 more ("Next:
+   Saturn · wormhole"). Shown with the pips from 420 px, the range would cut the cell to a
+   letter or two. (On a desk with the toolbar's seven buttons the column is the window less
+   776 px, seat.css: the range comes in a window of 1336 px or more.) With nothing to range
+   it has no text and stays out of the row: shown empty, it would cost the strip a gap.
+   Reckoned, not driven. */
+@container tour (min-width: 560px) {
+  .tour[data-state='running'] .tour-far:not(:empty) {
+    display: inline;
+  }
+}
+
+/* Reduced motion: nothing beats, nothing slides in. */
+.tour.is-reduced :is(.tour-strip, .tour-dot, .tour-mine i) {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour :is(.tour-strip, .tour-dot, .tour-mine i) {
+    animation: none;
+  }
+}
+
+/* The strip's narrow form is about 220 px. Where the gap between the identity chip and the
+   toolbar is narrower than that, the stack takes the second row while the strip is on, exactly
+   as it does for a standing readout: these are hud.css's three rules for
+   `.hud-stack:has(> .readout.is-on)`, said again for the strip. Nothing moves while no tour is
+   armed. */
+
+/* Held sideways. A full card still takes the chip's place in the top row, with the strip over it. */
+@media (max-height: 500px) and (min-width: 701px) and (max-width: 1050px) {
+  .ui.is-top:not([data-card='card']) .hud-stack:has(> .tour.is-on) {
+    top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+    padding: 0 calc(var(--safe-r) + var(--pad) + var(--map-size) + var(--gap)) 0
+      calc(var(--safe-l) + var(--pad) + 152px + var(--gap));
+  }
+}
+
+/* A tablet upright, half a desktop screen. */
+@media (min-height: 501px) and (min-width: 721px) and (max-width: 943px) {
+  .hud-stack:has(> .tour.is-on) {
+    top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+    padding: 0 var(--pad);
+  }
+
+  .ui.is-top .hud-stack:has(> .tour.is-on) {
+    padding: 0 calc(var(--safe-r) + var(--pad) + var(--map-size) + var(--gap)) 0
+      calc(var(--safe-l) + var(--pad) + 152px + var(--gap));
+  }
+}
+
+/* ------------------------------------------------------------------ panel */
+
+/* The tour's panel in the passport dialog, between the stamps and the Rover panel. */
+.tp {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.tp-about {
+  max-width: 68ch;
+  margin-bottom: 14px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.tp-status {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.tp-best {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.tp-label {
+  color: var(--muted);
+  font: 600 10.5px/1 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.tp-runs,
+.tp-marks {
+  color: var(--muted);
+  font: 500 11.5px/1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tp-left {
+  margin-bottom: 12px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+}
+
+.tp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.tp-ask {
+  flex: 1 1 auto;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+/* On a phone the six columns are wider than the dialog: the table scrolls inside its own box. */
+.tp-scroll {
+  overflow-x: auto;
+}
+
+.tp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.tp-table :is(th, td) {
+  padding: 5px 10px 5px 0;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.tp-table thead th {
+  border-top: 0;
+  color: var(--muted);
+  font: 600 9.5px/1.3 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.tp-table tbody th {
+  color: var(--muted);
+  font: 500 11.5px/1.4 var(--font-mono);
+}
+
+.tp-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tp-gap {
+  font-weight: 700;
+}
+
+.tp-gap[data-sign='ahead'] {
+  color: var(--good);
+}
+
+.tp-gap[data-sign='behind'] {
+  color: var(--accent-3);
+}

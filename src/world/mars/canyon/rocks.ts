@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 import { WORLDS } from '../../../config';
-import { propMeta, type PropLike, type RockTones, type Sculpt } from '../../props';
+import type { RockTones, Sculpt } from '../../props';
 
 const G = WORLDS.mars.ground;
 
@@ -169,27 +169,4 @@ export function lintel(
     boxes.push({ at: [x, y + thick / 2, z], half: [width / 2, thick / 2, depth / 2], rotation: { x: q.x, y: q.y, z: q.z, w: q.w } });
   }
   return boxes;
-}
-
-/**
- * How far a kit prop turned to `heading` reaches from its origin in the direction (dx, dz):
- * the furthest point of the colliders it stands on. Used to set a rock exactly against a line.
- */
-export function reachOf(prop: PropLike, heading: number, dx: number, dz: number): number {
-  const object = prop instanceof THREE.Object3D ? prop : prop.object;
-  const meta = propMeta(object);
-  if (!meta) return 0;
-  const cos = Math.cos(heading);
-  const sin = Math.sin(heading);
-  let best = 0;
-  for (const spec of meta.fixed ?? meta.colliders) {
-    if (spec.shape !== 'hull') continue;
-    const points = spec.points;
-    for (let i = 0; i < points.length; i += 3) {
-      const x = points[i] * cos + points[i + 2] * sin;
-      const z = -points[i] * sin + points[i + 2] * cos;
-      best = Math.max(best, x * dx + z * dz);
-    }
-  }
-  return best;
 }

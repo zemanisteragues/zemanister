@@ -38,7 +38,7 @@ export class EventBus<E extends Record<string, unknown>> {
       try {
         (handler as Handler<E[K]>)(payload);
       } catch (err) {
-        console.error(`[outpost] handler for "${String(type)}" threw`, err);
+        console.error(`[zemanister] handler for "${String(type)}" threw`, err);
       }
     }
   }

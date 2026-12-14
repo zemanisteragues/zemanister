@@ -60,6 +60,21 @@ const SHORE_LAMPS: readonly (readonly [number, number])[] = [
   [-25, -23.5],
   [-20.6, 36],
 ];
+/** Height of a shore lamp, and the top of the foot that stays standing when one is knocked over. */
+const SHORE_LAMP_HEIGHT = 4.4;
+const SHORE_LAMP_FOOT = 0.34;
+
+/**
+ * One shore lamp, for the zone to make solid and breakable: where it stands in the lake frame
+ * (its foot is on the frame's y = 0), and its sizes. Its drawing is part of the merged meshes.
+ */
+export interface ShoreLamp {
+  x: number;
+  z: number;
+  height: number;
+  /** Top of the foot block, which is left behind as a stump. */
+  foot: number;
+}
 
 /** A hex colour scaled in brightness, for lights that share one material. */
 function dim(hex: string, k: number): string {
@@ -74,6 +89,14 @@ export interface SignalLight {
 export interface LakeBuild {
   /** In the lake frame: give it the frame's transform. Carries its colliders as kit metadata. */
   object: THREE.Group;
+  /** The two merged meshes: everything painted, and the lights that never change. */
+  body: THREE.Mesh;
+  fixed: THREE.Mesh;
+  /**
+   * The lamps round the shore. They are drawn in `body` and `fixed` but are NOT in the
+   * object's collider list: the zone gives each its own colliders, so that it can break.
+   */
+  shoreLamps: readonly ShoreLamp[];
   /** The duck on the float, a mesh of its own so it can be squeezed. */
   duck: THREE.Mesh;
   /** Under the timing board, facing the start. */
@@ -99,15 +122,11 @@ export function buildLake(detail: number): LakeBuild {
   const lampBlue = dim(BLUE, 1);
   const lampGlass = dim(PALETTE.glass, 0.62);
 
-  /** Lamp post standing at height `y`; with `base` it stands on the ground and is solid. */
+  /** Lamp post standing at height `y`; with `base` it stands on a foot block on the ground. */
   const lamp = (x: number, y: number, z: number, height: number, base: boolean): void => {
     if (base) {
       s.box(0.46, 0.24, 0.46, C.trim, { p: [x, y + 0.12, z] });
-      s.box(0.3, 0.1, 0.3, C.hull, { p: [x, y + 0.29, z] });
-      colliders.push(
-        { shape: 'cylinder', halfHeight: height / 2, radius: 0.12, at: [x, y + height / 2, z] },
-        { shape: 'box', half: [0.23, 0.12, 0.23], at: [x, y + 0.12, z] },
-      );
+      s.box(0.3, 0.1, 0.3, C.hull, { p: [x, y + SHORE_LAMP_FOOT - 0.05, z] });
     }
     s.cyl(0.06, 0.085, height - 0.5, 6, C.trimLight, { p: [x, y + (height - 0.5) / 2, z] });
     s.cyl(0.11, 0.11, 0.14, 6, BLUE, { p: [x, y + 1.2, z] });
@@ -410,7 +429,12 @@ export function buildLake(detail: number): LakeBuild {
 
   /* ----------------------------------------------------------- shore lamps */
 
-  for (const [x, z] of SHORE_LAMPS) lamp(x, 0, z, 4.4, true);
+  // Solid, but not through the list above: the zone makes their colliders (see ShoreLamp).
+  const shoreLamps: ShoreLamp[] = [];
+  for (const [x, z] of SHORE_LAMPS) {
+    lamp(x, 0, z, SHORE_LAMP_HEIGHT, true);
+    shoreLamps.push({ x, z, height: SHORE_LAMP_HEIGHT, foot: SHORE_LAMP_FOOT });
+  }
 
   /* ----------------------------------------------------------------- duck */
 
@@ -456,6 +480,9 @@ export function buildLake(detail: number): LakeBuild {
 
   return {
     object,
+    body,
+    fixed,
+    shoreLamps,
     duck,
     startLight: signal(startL),
     wallLight: signal(wallL),

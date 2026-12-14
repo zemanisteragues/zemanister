@@ -1271,7 +1271,7 @@ export function createDiscoveries(
   if (ctx.debug) {
     for (const item of ctx.interactions.all) {
       if (item.id.startsWith('scatter-') && site.zoneGap(item.position.x, item.position.z) < ZONE_MARGIN) {
-        console.warn(`[outpost] discovery "${item.id}" sits on a zone disc`);
+        console.warn(`[zemanister] discovery "${item.id}" sits on a zone disc`);
       }
     }
   }

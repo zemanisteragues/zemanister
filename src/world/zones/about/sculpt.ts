@@ -6,14 +6,16 @@
  * for a place: twenty static props are sixty draw calls before shadows. Everything that never
  * moves is therefore merged here by role: one lit mesh that casts shadows, one that only
  * receives them, one self-lit mesh and one additive mesh. Kit props are baked in after they have
- * given up their colliders, so they still look and collide exactly like the kit's.
+ * given up their colliders, so they still look and collide exactly like the kit's. A prop that
+ * the rover can knock down is baked like the rest; `place` hands back what is needed to cut it
+ * out of the merged meshes again for as long as it lies broken (see dressing.ts, the lamps).
  */
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { mat } from '../../materials';
 import { addStaticColliders, disposeProp, setOnGround } from '../../props';
 import type { Placement, PropLike } from '../../props';
-import type { GameContext } from '../../../types';
+import type { BreakableHandle, GameContext } from '../../../types';
 
 export type V3 = readonly [number, number, number];
 
@@ -72,6 +74,11 @@ export class Sculpt {
 
   get empty(): boolean {
     return this.idx.length === 0;
+  }
+
+  /** Index entries written so far: where the next part's triangles will start in the built geometry. */
+  get indexCount(): number {
+    return this.idx.length;
   }
 
   /** Everything added until the matching `pop` is placed inside this transform. */
@@ -289,6 +296,41 @@ export function bakePlate(batch: StaticBatch, pad: THREE.Object3D): void {
   }
 }
 
+/** Which of the batch's merged meshes a part went into. */
+export type BatchRole = 'solid' | 'flat' | 'glow' | 'additive';
+
+/** What `StaticBatch.place` leaves behind of a prop, for whoever wants to take the prop apart again. */
+export interface Placed {
+  /** The static colliders made for it. */
+  colliders: RAPIER.Collider[];
+  /** What could not be merged and stays an object of its own: a halo sprite, a label. */
+  loose: THREE.Object3D[];
+  /** The stretch of the additive mesh's index it wrote (its pool of light): first entry and how many. */
+  additive: { start: number; count: number };
+}
+
+/**
+ * Switch a stretch of a merged mesh's triangles off and on again without a draw call of its
+ * own: off, each triangle is collapsed onto its first corner; on, the index is written back.
+ */
+export function rangeSwitch(mesh: THREE.Mesh, start: number, count: number): (on: boolean) => void {
+  const index = mesh.geometry.getIndex();
+  if (!index || count <= 0) return () => undefined;
+  let saved: Uint32Array | null = null;
+  let shown = true;
+  return (on) => {
+    if (on === shown) return;
+    shown = on;
+    if (!saved) {
+      saved = new Uint32Array(count);
+      for (let i = 0; i < count; i++) saved[i] = index.getX(start + i);
+    }
+    for (let i = 0; i < count; i++) index.setX(start + i, saved[on ? i : i - (i % 3)]);
+    index.addUpdateRange(start, count);
+    index.needsUpdate = true;
+  };
+}
+
 /** Everything of a place that never moves, in world coordinates. */
 export class StaticBatch {
   /** Lit parts big enough to cast a shadow. */
@@ -304,6 +346,10 @@ export class StaticBatch {
   private readonly kept: THREE.Object3D[] = [];
   private readonly owners: THREE.Object3D[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly meshes = new Map<BatchRole, THREE.Mesh>();
+  private readonly jobs: (() => void)[] = [];
+  /** Breakable parts of the batch, with where each stands; removed (and so put back) before the colliders go. */
+  readonly fragile: { name: string; x: number; z: number; handle: BreakableHandle }[] = [];
 
   constructor(
     private readonly ctx: GameContext,
@@ -336,16 +382,19 @@ export class StaticBatch {
    * batch. Sprites and textured meshes cannot be merged; they are adopted as they are.
    * `shadow: false` files the prop under the parts that do not cast one.
    */
-  place(prop: PropLike, at: Placement, opts: { collide?: boolean; shadow?: boolean } = {}): void {
+  place(prop: PropLike, at: Placement, opts: { collide?: boolean; shadow?: boolean } = {}): Placed {
     const object = prop instanceof THREE.Object3D ? prop : prop.object;
     setOnGround(this.ctx, object, at);
     object.updateWorldMatrix(true, true);
-    if (opts.collide ?? true) this.colliders.push(...addStaticColliders(this.ctx, object));
-    this.bake(object, opts.shadow ?? true);
+    const colliders = (opts.collide ?? true) ? addStaticColliders(this.ctx, object) : [];
+    this.colliders.push(...colliders);
+    const start = this.additive.indexCount;
+    const loose = this.bake(object, opts.shadow ?? true);
+    return { colliders, loose, additive: { start, count: this.additive.indexCount - start } };
   }
 
-  /** Merge an object that already stands where it belongs (no colliders are made). */
-  bake(object: THREE.Object3D, shadow = true): void {
+  /** Merge an object that already stands where it belongs (no colliders are made). Returns what it could not merge. */
+  bake(object: THREE.Object3D, shadow = true): THREE.Object3D[] {
     object.updateWorldMatrix(true, true);
     const loose: THREE.Object3D[] = [];
     object.traverse((node) => {
@@ -375,27 +424,50 @@ export class StaticBatch {
     // With nothing adopted the prop's own resources (a cable's geometry, say) can go right away.
     if (loose.length === 0) disposeProp(object);
     else this.owners.push(object);
+    return loose;
+  }
+
+  /** One of the merged meshes, once `finish` has made them (null if nothing went into it). */
+  mesh(role: BatchRole): THREE.Mesh | null {
+    return this.meshes.get(role) ?? null;
+  }
+
+  /** Run `job` once the merged meshes exist, at the end of `finish`: for what has to point at them. */
+  whenBuilt(job: () => void): void {
+    this.jobs.push(job);
+  }
+
+  /** Hand over a breakable part of the batch: it is forgotten, and put back if broken, when the batch is disposed. */
+  keep(name: string, at: { x: number; z: number }, handle: BreakableHandle): void {
+    this.fragile.push({ name, x: at.x, z: at.z, handle });
   }
 
   /** Create the meshes. Call once, after everything was added. */
   finish(materials: PlaceMaterials): void {
-    const make = (sculpt: Sculpt, material: THREE.Material, cast: boolean, receive: boolean, name: string): void => {
+    const make = (role: BatchRole, sculpt: Sculpt, material: THREE.Material, cast: boolean, receive: boolean): void => {
       if (sculpt.empty) return;
       const geometry = sculpt.build();
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.name = name;
+      mesh.name = `static-${role}`;
       mesh.castShadow = cast;
       mesh.receiveShadow = receive;
       this.geometries.push(geometry);
+      this.meshes.set(role, mesh);
       this.group.add(mesh);
     };
-    make(this.solid, materials.paint, true, true, 'static-solid');
-    make(this.flat, materials.decal, false, true, 'static-flat');
-    make(this.glow, materials.glow, false, false, 'static-glow');
-    make(this.additive, materials.additive, false, false, 'static-additive');
+    make('solid', this.solid, materials.paint, true, true);
+    make('flat', this.flat, materials.decal, false, true);
+    make('glow', this.glow, materials.glow, false, false);
+    make('additive', this.additive, materials.additive, false, false);
+    for (const job of this.jobs) job();
+    this.jobs.length = 0;
   }
 
   dispose(): void {
+    // First, while the colliders and the meshes still exist: what lies broken is put back.
+    for (const { handle } of this.fragile) handle.remove();
+    this.fragile.length = 0;
+    this.meshes.clear();
     for (const collider of this.colliders) this.ctx.physics.removeStatic(collider);
     for (const object of this.owners) disposeProp(object);
     for (const node of this.kept) node.removeFromParent();

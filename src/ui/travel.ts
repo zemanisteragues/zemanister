@@ -1,9 +1,10 @@
 /**
  * Fast travel: the places of one world as short groups of tiles ("Portfolio", "Activities"), so
  * a dozen destinations stay scannable on a phone. Used by the pause overlay and the map dialog.
- * Every world's groups are built once; `sync` shows the ones of the world asked for.
+ * A world's groups are built the first time it is shown; `sync` shows the ones of the world
+ * asked for. Other worlds are not listed here: one "Worlds" button leads to the world picker.
  */
-import { WORLD_LIST, zoneById, type WorldDef, type ZoneDef } from '../config';
+import { WORLDS, type ZoneDef } from '../config';
 import type { ActivitiesApi, WorldId, ZoneId } from '../types';
 import { h } from './dom';
 import { ICONS } from './icons';
@@ -14,17 +15,17 @@ export interface TravelState {
   zone: ZoneId | null;
   /** The world whose places are listed. */
   world: WorldId;
-  /** The visitor has landed there: only such worlds get a button of their own (see `otherWorlds`). */
-  unlocked(id: WorldId): boolean;
+  /** Places of that world that are not built yet: marked, quietly, as still waking. */
+  waking?: ReadonlySet<string>;
 }
 
 export interface TravelList {
   readonly el: HTMLElement;
   /**
-   * With `otherWorlds`: a row of small buttons, one per other world the visitor has landed on,
-   * each going to that world's home. Not part of `el`: the owner places it (beside its heading).
+   * With `onWorlds`: one small button that opens the world picker. Not part of `el`: the owner
+   * places it (beside its heading).
    */
-  readonly others: HTMLElement | null;
+  readonly worlds: HTMLButtonElement | null;
   /** Show one world's places, mark where the rover is and what the visitor has achieved at each. */
   sync(state: TravelState, activities: ActivitiesApi): void;
 }
@@ -37,8 +38,8 @@ export interface TravelOptions {
   blurb?(zone: ZoneDef): string;
   /** The pointer or the keyboard focus is on a place (null: it left). */
   onPeek?(zone: ZoneDef | null): void;
-  /** Also offer the other worlds the visitor has landed on: see `TravelList.others`. */
-  otherWorlds?: boolean;
+  /** Also offer the way to the other worlds: see `TravelList.worlds`. */
+  onWorlds?(): void;
 }
 
 export interface TravelTile {
@@ -47,6 +48,7 @@ export interface TravelTile {
   medal: HTMLElement;
   medalName: HTMLElement;
   scoreText: HTMLElement;
+  waking: HTMLElement;
 }
 
 /** One place as a button that travels there. */
@@ -55,6 +57,7 @@ export function travelTile(zone: ZoneDef, options: Pick<TravelOptions, 'onTravel
   const scoreText = h('span');
   const medalName = h('span', 'sr-only');
   const score = h('span', { class: 'travel-score', attrs: { hidden: true } }, medal, scoreText, medalName);
+  const waking = h('span', { class: 'travel-waking', attrs: { hidden: true } }, h('span', { class: 'sr-only', text: ', ' }), 'Waking');
   const button = h(
     'button',
     { class: 'travel', attrs: { type: 'button', 'data-zone': zone.id } },
@@ -65,7 +68,7 @@ export function travelTile(zone: ZoneDef, options: Pick<TravelOptions, 'onTravel
       h('span', { class: 'travel-name', text: zone.name }),
       h('span', 'travel-here', h('span', { class: 'sr-only', text: 'You are ' }), 'here'),
     ),
-    h('span', 'travel-row', h('span', { class: 'travel-sub', text: zone.subtitle }), score),
+    h('span', 'travel-row', h('span', { class: 'travel-sub', text: zone.subtitle }), waking, score),
   );
   button.style.setProperty('--zone', zone.color);
   button.addEventListener('click', () => options.onTravel(zone.id));
@@ -79,23 +82,7 @@ export function travelTile(zone: ZoneDef, options: Pick<TravelOptions, 'onTravel
     button.addEventListener('focus', () => peek(zone));
     button.addEventListener('blur', () => peek(null));
   }
-  return { button, score, medal, medalName, scoreText };
-}
-
-/** A whole world as one destination, small enough to sit beside a heading: it goes to the world's home. */
-function worldButton(world: WorldDef, options: TravelOptions): HTMLButtonElement {
-  const home = zoneById(world.home);
-  const button = h(
-    'button',
-    { class: 'travel-world', attrs: { type: 'button', 'data-world': world.id } },
-    h('i', { class: 'travel-dot', attrs: { 'aria-hidden': true } }),
-    h('span', { text: world.name }),
-    h('span', { class: 'sr-only', text: `: travel to ${home.name}` }),
-    h('span', { class: 'ico', html: ICONS.arrow }),
-  );
-  button.style.setProperty('--zone', world.ground.groundLight);
-  button.addEventListener('click', () => options.onTravel(home.id));
-  return button;
+  return { button, score, medal, medalName, scoreText, waking };
 }
 
 function showScore(target: TravelTile, score: ZoneScore | null): void {
@@ -110,13 +97,16 @@ function showScore(target: TravelTile, score: ZoneScore | null): void {
 export function travelList(options: TravelOptions): TravelList {
   const tiles = new Map<ZoneId, TravelTile>();
   const groups: { world: WorldId; el: HTMLElement }[] = [];
-  const worldButtons: { world: WorldId; button: HTMLElement }[] = [];
+  const built = new Set<WorldId>();
   const el = h('div', 'travel-groups');
 
-  for (const world of WORLD_LIST) {
-    for (const group of zoneGroups(world.id)) {
+  /** A world's groups of tiles, made when the world is first listed. */
+  function build(world: WorldId): void {
+    if (built.has(world)) return;
+    built.add(world);
+    for (const group of zoneGroups(world)) {
       // Two worlds can both have "activities": the world is part of the id.
-      const labelId = `${options.prefix}-${world.id}-${group.id}`;
+      const labelId = `${options.prefix}-${world}-${group.id}`;
       const list = h('ul', { class: 'travel-list', attrs: { 'aria-labelledby': labelId } });
       for (const zone of group.zones) {
         const item = travelTile(zone, options);
@@ -132,44 +122,42 @@ export function travelList(options: TravelOptions): TravelList {
       }
       const section = h(
         'div',
-        { class: 'travel-group', attrs: { 'data-world': world.id } },
+        { class: 'travel-group', attrs: { 'data-world': world } },
         h('p', { class: 'travel-h', text: group.title, attrs: { id: labelId } }),
         list,
       );
-      groups.push({ world: world.id, el: section });
+      groups.push({ world, el: section });
       el.append(section);
     }
   }
 
-  let others: HTMLElement | null = null;
-  if (options.otherWorlds) {
-    others = h('div', { class: 'travel-worlds', attrs: { role: 'group', 'aria-label': 'Other worlds', hidden: true } });
-    for (const world of WORLD_LIST) {
-      const button = worldButton(world, options);
-      worldButtons.push({ world: world.id, button });
-      others.append(button);
-    }
+  let worlds: HTMLButtonElement | null = null;
+  if (options.onWorlds) {
+    worlds = h(
+      'button',
+      { class: 'travel-world', attrs: { type: 'button', 'aria-label': 'Worlds: every world, and the way to each' } },
+      h('span', { class: 'ico', html: ICONS.worlds }),
+      h('span', { text: 'Worlds' }),
+    );
+    worlds.addEventListener('click', options.onWorlds);
   }
 
   return {
     el,
-    others,
+    worlds,
     sync(state, activities) {
+      build(state.world);
       for (const group of groups) group.el.hidden = group.world !== state.world;
-      for (const [id, item] of tiles) {
-        const here = id === state.zone;
+      for (const zone of WORLDS[state.world].zones) {
+        const item = tiles.get(zone.id);
+        if (!item) continue;
+        const here = zone.id === state.zone;
         item.button.classList.toggle('is-here', here);
         if (here) item.button.setAttribute('aria-current', 'location');
         else item.button.removeAttribute('aria-current');
-        showScore(item, zoneScore(id, activities));
+        item.waking.hidden = !state.waking?.has(zone.id);
+        showScore(item, zoneScore(zone.id, activities));
       }
-      let offered = 0;
-      for (const other of worldButtons) {
-        const offer = other.world !== state.world && state.unlocked(other.world);
-        other.button.hidden = !offer;
-        if (offer) offered++;
-      }
-      if (others) others.hidden = offered === 0;
     },
   };
 }

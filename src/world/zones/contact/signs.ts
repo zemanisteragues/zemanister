@@ -1,6 +1,7 @@
 /**
  * The comms array's signage, drawn on canvas: one screen per transmitter station (a plain glyph
- * for the kind of channel, its label and its handle) and the name board at the entrance.
+ * for the kind of channel, its label and its handle) and the name board at the entrance. Also
+ * here: the second face of a sign that is read from both sides (`faceBothWays`).
  *
  * The glyphs are deliberately generic (an envelope, code brackets, people, a page, a globe, a
  * speech bubble): they say what kind of channel a station is without borrowing anybody's logo.
@@ -487,6 +488,39 @@ export function makeNameBoard(name: string, subtitle: string, width: number, hei
       texture.dispose();
     },
   };
+}
+
+/**
+ * Give a flat sign that faces -Z the same face towards +Z, in the one geometry: what the kit's
+ * two-sided label does with a second mesh behind the first (the same plane turned half round
+ * about Y), for one draw call where that is two. Done in place, so whoever owns the geometry
+ * still releases all of it. Call it before the geometry is first drawn.
+ */
+export function faceBothWays(geometry: THREE.BufferGeometry): void {
+  const index = geometry.getIndex();
+  if (!index) return;
+  const count = geometry.getAttribute('position').count;
+  for (const key of ['position', 'normal', 'uv'] as const) {
+    const front = geometry.getAttribute(key);
+    const size = front.itemSize;
+    const both = new Float32Array(front.array.length * 2);
+    both.set(front.array, 0);
+    both.set(front.array, front.array.length);
+    // Half a turn about Y: x and z change sign, of places and of normals alike. The texture reads as it did.
+    if (key !== 'uv') {
+      for (let i = count; i < count * 2; i++) {
+        both[i * size] = -both[i * size];
+        both[i * size + 2] = -both[i * size + 2];
+      }
+    }
+    geometry.setAttribute(key, new THREE.BufferAttribute(both, size));
+  }
+  const corners = [...index.array];
+  for (let i = 0; i < index.count; i++) corners.push(index.getX(i) + count);
+  geometry.setIndex(corners);
+  // Whatever was measured was of the one face.
+  geometry.boundingBox = null;
+  geometry.boundingSphere = null;
 }
 
 /** V coordinate of the bright line in `makeBandTexture`. */

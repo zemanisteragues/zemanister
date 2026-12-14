@@ -31,7 +31,21 @@ export const ICONS = {
   rocket: stroke(
     '<path d="M12 3c2.6 2.3 3.8 5.2 3.8 8.4V16H8.2v-4.6C8.2 8.2 9.4 5.3 12 3z"/><path d="M8.2 12.5 5.5 15v3.5l2.7-1.3M15.8 12.5l2.7 2.5v3.5l-2.7-1.3"/><circle cx="12" cy="9.6" r="1.4"/><path d="M10.6 19v2M13.4 19v2"/>',
   ),
+  check: stroke('<path d="m5.5 12.5 4.2 4.2 8.8-9.4"/>'),
+  alert: stroke('<path d="M12 4.2 20.5 19h-17L12 4.2z"/><path d="M12 10v4.2M12 16.7v.1"/>'),
+  previous: stroke('<path d="m14.5 6-6 6 6 6"/>'),
+  next: stroke('<path d="m9.5 6 6 6-6 6"/>'),
+  /** Worlds on a string: the picker. */
+  worlds: stroke('<path d="M3 12h18"/><circle cx="7" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="13.5" cy="12" r="3.4"/><circle cx="19.5" cy="12" r="1.4" fill="currentColor" stroke="none"/>'),
   skip: solid('<path d="M4.5 6.2v11.6a.5.5 0 0 0 .8.4l7.2-5.3v4.9a.5.5 0 0 0 .8.4l7.4-5.8a.5.5 0 0 0 0-.8l-7.4-5.8a.5.5 0 0 0-.8.4v4.9L5.3 5.8a.5.5 0 0 0-.8.4z"/>'),
+  /** Photo mode: a camera body with its viewfinder hump and a round lens. */
+  camera: stroke(
+    '<path d="M4.5 8h3l1.6-2.2h5.8L16.5 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.3" r="3.2"/>',
+  ),
+  /** The cockpit view: the rover's head on its mast, two eyes. */
+  view: stroke('<rect x="4.5" y="6.5" width="15" height="8" rx="2.5"/><circle cx="9" cy="10.5" r="1.5"/><circle cx="15" cy="10.5" r="1.5"/><path d="M12 14.5v4M8.5 18.5h7"/>'),
+  /** The passport: a booklet with a round stamp on its cover and a line for the name. */
+  passport: stroke('<rect x="5.5" y="3.5" width="13" height="17" rx="2.2"/><circle cx="12" cy="10.2" r="3.1"/><path d="M9.2 16.6h5.6"/>'),
   /** The mark: a small moon with a signal-orange beacon. Palette colours, not currentColor. */
   mark: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="13" r="8" fill="${PALETTE.ground}"/><circle cx="8" cy="10.5" r="2" fill="${PALETTE.groundDark}"/><circle cx="13.5" cy="16" r="2.8" fill="${PALETTE.groundDark}"/><circle cx="19.5" cy="4.5" r="2.5" fill="${PALETTE.accent}"/></svg>`,
 } as const;

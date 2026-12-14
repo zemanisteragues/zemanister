@@ -20,22 +20,26 @@
  * Nearly everything static is merged into a handful of meshes in zone space (origin at the
  * zone centre): one painted, one glowing, one additive, two text layers, the wild crystals
  * and one unseen mesh that casts every crystal's shadow. Each formation adds its crystal skin
- * and heart (so it can light up on its own) and its kit beacon pad.
+ * and heart (so it can light up on its own) and its kit beacon pad. The survey team's four
+ * scanner tripods are part of the merged meshes too; the rover can knock one over, and it is
+ * then cut out of them (and its beam switched off) for as long as it lies broken.
  */
 import * as THREE from 'three';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import { PALETTE, zoneById } from '../../config';
+import { carveBreakable } from '../breakage';
 import { glow, holo, mat } from '../materials';
 import { createPropSet, headingTo, makeCanister, makeCrate, type ColliderSpec, type PropMeta } from '../props';
-import type { CardData, GameContext, System } from '../../types';
+import type { BreakableHandle, CardData, GameContext, System } from '../../types';
 import { makeTextAtlas, type AtlasText } from './skills/atlas';
-import { MeshBuilder, rng } from './skills/build';
+import { MeshBuilder, rangeSwitch, rng } from './skills/build';
 import { SIGN_POST, SIGN_WIDTH, addGatepost, addSign } from './skills/entrance';
 import { BEACON_DISTANCE, FOOTPRINT, MAX_SHARDS, PENNANT_LOCAL, buildFormation } from './skills/formation';
 import { MAX_FORMATIONS, createFieldFrame, distanceToCorridor, formationSpots, isClear, settle } from './skills/layout';
 import { MONOLITH_HEIGHT, buildMonolith, crystalShell } from './skills/monolith';
 import { createMotes, type MoteSource } from './skills/motes';
 import { createLooseShards, createPennants, type PennantSpot, type ShardSpot } from './skills/loose';
-import { addScanBeam, addStud, addTripod, type Layers } from './skills/parts';
+import { TRIPOD, addScanBeam, addStud, addTripod, tripodShapes, type Layers } from './skills/parts';
 
 /** Formation colours, left to right as seen on arrival. Neighbours always differ; yellow is kept for the monolith. */
 const HUES = [PALETTE.accent2, PALETTE.accent, PALETTE.accent4, PALETTE.danger, PALETTE.glass, PALETTE.accent, PALETTE.accent2, PALETTE.accent4] as const;
@@ -102,7 +106,7 @@ export function createSkillsZone(ctx: GameContext): System {
     .map((group) => ({ title: group.title.trim() || zone.subtitle, items: group.items.map((item) => item.trim()).filter(Boolean) }))
     .slice(0, MAX_FORMATIONS);
   if (ctx.content.skills.length > MAX_FORMATIONS) {
-    console.warn(`[outpost] the Crystal Field shows the first ${MAX_FORMATIONS} skill groups of ${ctx.content.skills.length}`);
+    console.warn(`[zemanister] the Crystal Field shows the first ${MAX_FORMATIONS} skill groups of ${ctx.content.skills.length}`);
   }
   const hueOf = (i: number): string => HUES[i % HUES.length];
   /** What each formation's tags say: every skill, or the first few and a "+N more". */
@@ -156,6 +160,12 @@ export function createSkillsZone(ctx: GameContext): System {
   setFrames(null);
 
   // Three scanners trained on it: two by the forecourt, one round the back.
+  /**
+   * The scanner tripods as they stand, for making them breakable once the merged meshes exist:
+   * where, which way the head looks, and the stretch of the additive and of the glowing layer
+   * that its beam and the beam's end marker were written to ([first index entry, count]).
+   */
+  const tripods: { x: number; z: number; yaw: number; pitch: number; beam?: readonly [number, number]; marker?: readonly [number, number] }[] = [];
   const lens = new THREE.Vector3();
   const hit = new THREE.Vector3();
   const mono = local(frame.monolith.x, frame.monolith.z);
@@ -163,12 +173,17 @@ export function createSkillsZone(ctx: GameContext): System {
     const at = frame.at(f, l);
     const reach = Math.hypot(at.x - frame.monolith.x, at.z - frame.monolith.z);
     const aim = 4.4 + rand() * 1.2;
-    addTripod(layers, fieldColliders, local(at.x, at.z), headingTo(at.x, at.z, frame.monolith.x, frame.monolith.z), Math.atan2(aim - 1.42, reach), lens);
+    const yaw = headingTo(at.x, at.z, frame.monolith.x, frame.monolith.z);
+    const pitch = Math.atan2(aim - TRIPOD.head, reach);
+    addTripod(layers, local(at.x, at.z), yaw, pitch, lens);
     obstacles.push([at.x, at.z, 1.3]);
     hit.set(mono[0], aim, mono[2]);
     hit.addScaledVector(lens.clone().sub(hit).normalize(), 1.15);
+    const beamFrom = layers.fx.indexCount;
     addScanBeam(layers.fx, lens, hit, PALETTE.accent2);
+    const markerFrom = layers.lines.indexCount;
     layers.lines.add(new THREE.OctahedronGeometry(0.1), PALETTE.accent2, { p: [hit.x, hit.y, hit.z] }, 1.8);
+    tripods.push({ x: at.x, z: at.z, yaw, pitch, beam: [beamFrom, layers.fx.indexCount - beamFrom], marker: [markerFrom, layers.lines.indexCount - markerFrom] });
   }
 
   /**
@@ -378,14 +393,12 @@ export function createSkillsZone(ctx: GameContext): System {
   props.spawn(makeCrate({ size: 'medium', tone: 'hull' }), { ...camp(0.5, 6.5, 0.8), heading: -0.3 });
   props.spawn(makeCanister({ color: zone.color }), camp(3.7, 7.8, 0.4));
   const campScanner = camp(3.9, 5.5, 0.5);
-  addTripod(
-    layers,
-    fieldColliders,
-    local(campScanner.x, campScanner.z),
-    headingTo(campScanner.x, campScanner.z, frame.monolith.x, frame.monolith.z),
-    Math.atan2(MONOLITH_HEIGHT * 0.7, Math.hypot(campScanner.x - frame.monolith.x, campScanner.z - frame.monolith.z)),
-    lens,
-  );
+  {
+    const yaw = headingTo(campScanner.x, campScanner.z, frame.monolith.x, frame.monolith.z);
+    const pitch = Math.atan2(MONOLITH_HEIGHT * 0.7, Math.hypot(campScanner.x - frame.monolith.x, campScanner.z - frame.monolith.z));
+    addTripod(layers, local(campScanner.x, campScanner.z), yaw, pitch, lens);
+    tripods.push({ x: campScanner.x, z: campScanner.z, yaw, pitch });
+  }
   if (rich) {
     for (const [along, out, turn] of [[-1.1, 5.4, 0.4], [6.6, 7.6, 2.2]] as const) {
       pennants.push({ ...camp(along, out, 0.2), color: PALETTE.accent, yaw: turn, height: 1.5 });
@@ -466,7 +479,7 @@ export function createSkillsZone(ctx: GameContext): System {
   if (painted) painted.castShadow = painted.receiveShadow = true;
   const lineMaterial = glow('#ffffff', 1).clone();
   lineMaterial.vertexColors = true;
-  layer(layers.lines, lineMaterial, true);
+  const lines = layer(layers.lines, lineMaterial, true);
   const fxMaterial = holo('#ffffff', 0.34).clone();
   fxMaterial.vertexColors = true;
   fxMaterial.forceSinglePass = true;
@@ -474,18 +487,76 @@ export function createSkillsZone(ctx: GameContext): System {
   fxMaterial.polygonOffset = true;
   fxMaterial.polygonOffsetFactor = -2;
   fxMaterial.polygonOffsetUnits = -2;
-  layer(layers.fx, fxMaterial, true);
+  const fx = layer(layers.fx, fxMaterial, true);
   layer(titles, titleAtlas.material, false);
   layer(tags, tagAtlas.material, false);
   const postHeart = glow(zone.color, 1.8);
   layer(smallCrystals.core, postHeart, false);
   layer(smallCrystals.shell, crystalShell(zone.color), false);
-  // Draws nothing itself; it is only there for the shadow pass (see Layers.shade).
+  // Draws nothing itself; it is only there for the shadow pass (see Layers.shade). So the main
+  // pass is handed none of its triangles (its draw range is opened by three's own hooks for the
+  // length of its draw in the shadow pass and shut again), and on a tier with no shadows it is
+  // not drawn at all: a copy of every crystal was some 2,800 triangles a frame for nothing.
   const shade = layer(layers.shade, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }), true);
-  if (shade) shade.castShadow = true;
+  let offShadows: (() => void) | null = null;
+  if (shade) {
+    const corners = shade.geometry.getIndex()?.count ?? 0;
+    shade.castShadow = true;
+    shade.geometry.setDrawRange(0, 0);
+    shade.onBeforeShadow = () => shade.geometry.setDrawRange(0, corners);
+    shade.onAfterShadow = () => shade.geometry.setDrawRange(0, 0);
+    shade.visible = ctx.quality.settings.shadows;
+    offShadows = ctx.events.on('quality:change', ({ settings }) => {
+      shade.visible = settings.shadows;
+    });
+  }
 
   field.userData.prop = { kind: 'crystal-field', colliders: fieldColliders, owned } satisfies PropMeta;
   props.place(field, { x: cx, z: cz });
+
+  /* ------------------------------------------------------ scanner tripods */
+  // Each has a collider of its own, so that it can be knocked over: the legs and the head fall
+  // as one, the lens dark, the battery pack and the foot pads stay, and the beam it threw at
+  // the monolith goes out with it.
+  const tripodColliders: RAPIER.Collider[] = [];
+  const fragile: { name: string; x: number; z: number; handle: BreakableHandle }[] = [];
+  if (painted && lines) {
+    const middle = (TRIPOD.stump + TRIPOD.top) / 2;
+    for (const tripod of tripods) {
+      const collider = ctx.physics.addStatic(ctx.rapier.ColliderDesc.cylinder(TRIPOD.halfHeight, TRIPOD.radius), {
+        position: { x: tripod.x, y: ground + TRIPOD.halfHeight, z: tripod.z },
+        friction: 0.8,
+      });
+      tripodColliders.push(collider);
+      const beam = fx && tripod.beam ? rangeSwitch(fx, tripod.beam[0], tripod.beam[1]) : null;
+      const marker = tripod.marker ? rangeSwitch(lines, tripod.marker[0], tripod.marker[1]) : null;
+      fragile.push({
+        name: tripod.beam ? 'scanner' : 'camp-scanner',
+        x: tripod.x,
+        z: tripod.z,
+        handle: carveBreakable(ctx, {
+          kind: 'post',
+          lit: true,
+          meshes: [painted, lines],
+          region: { x: tripod.x, z: tripod.z, halfX: TRIPOD.reach, halfZ: TRIPOD.reach, y0: ground - 0.05, y1: ground + TRIPOD.top },
+          stumpTop: ground + TRIPOD.stump,
+          colliders: [collider],
+          mass: 9,
+          shapes: () => tripodShapes(ctx.rapier, tripod.yaw, tripod.pitch, middle),
+          onBreak: () => {
+            beam?.(false);
+            marker?.(false);
+          },
+          onRestore: () => {
+            beam?.(true);
+            marker?.(true);
+          },
+        }),
+      });
+    }
+  }
+  // For tests and the console: `scene.getObjectByName('zone-skills').userData.breakables`.
+  props.group.userData.breakables = fragile;
 
   /* --------------------------------------------------------------- motes */
   if (rich) {
@@ -560,6 +631,13 @@ export function createSkillsZone(ctx: GameContext): System {
       }
     },
     dispose() {
+      offShadows?.();
+      // First, while the colliders and the meshes still exist: what lies broken is put back.
+      for (const { handle } of fragile) handle.remove();
+      fragile.length = 0;
+      delete props.group.userData.breakables;
+      for (const collider of tripodColliders) ctx.physics.removeStatic(collider);
+      tripodColliders.length = 0;
       shards?.dispose();
       flags?.dispose();
       props.dispose();

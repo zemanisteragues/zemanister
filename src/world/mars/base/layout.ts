@@ -9,6 +9,7 @@
  *   north-west   fuel farm, comms mast          north-east   cargo yard, weather station
  *   west         the canyon run comes in        east         solar field
  *   south-west   habitat, airlock, greenhouse   south-east   open: the way to the dunes
+ *   south        where the lane runs out: the flag, and the postcard kiosk beside it
  *
  * Positions are written as offsets from the disc centre, (east, south) in metres, and turned
  * into scene coordinates by `spot`. Road mouths are read from the config, so signs and flags
@@ -72,13 +73,14 @@ export interface Mouth {
   right: XZ;
 }
 
-function mouthOf(roadId: string, zoneId: ZoneDef['id'], atEnd: boolean): Mouth | null {
+/** `back` is how many samples of the road (about a metre each) its direction is taken over. */
+function mouthOf(roadId: string, zoneId: ZoneDef['id'], atEnd: boolean, back = 5): Mouth | null {
   const path = roadPaths('mars').find((road) => road.id === roadId);
   const zone = MARS_ZONES.find((z) => z.id === zoneId);
-  if (!path || !zone || path.points.length < 6) return null;
+  if (!path || !zone || path.points.length < back + 1) return null;
   const pts = path.points;
   const a = atEnd ? pts[pts.length - 1] : pts[0];
-  const b = atEnd ? pts[pts.length - 6] : pts[5];
+  const b = atEnd ? pts[pts.length - 1 - back] : pts[back];
   const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
   const dir: XZ = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
   return { zone, x: a[0], z: a[1], dir, right: [-dir[1], dir[0]] };
@@ -93,6 +95,12 @@ export const MOUTHS: readonly Mouth[] = [
 
 /** Where the canyon run comes in from the west; `dir` points back out along it. */
 export const ARRIVAL: Mouth | null = mouthOf('canyon-run', 'canyon', true);
+
+/**
+ * The line a rover holds when it comes off the canyon run flat out and does not steer: the
+ * road bends a little as it comes in, so this is taken over its last 20 m, not its last 5.
+ */
+const RUN_OFF: Mouth | null = mouthOf('canyon-run', 'canyon', true, 20);
 
 /** A point beside a road mouth: `along` metres out along the road, `across` metres to its right. */
 export function besideMouth(mouth: Mouth, along: number, across: number): { x: number; z: number } {
@@ -132,11 +140,16 @@ function buildStrips(): Strip[] {
       strips.push({ name: `ramp to ${mouth.zone.id}`, a: RAMP_FOOT, b: [mouth.x, mouth.z], half: 3.4 });
     }
   }
-  if (ARRIVAL) {
-    // The canyon run finishes here: its last 20 m stay 8 m clear either side, and the run-off
-    // carries on across the disc to the foot of the ramp.
+  if (ARRIVAL && RUN_OFF) {
+    // The canyon run finishes here: its last 20 m stay 8 m clear either side. A rover that
+    // holds its line from there crosses the whole disc, a few metres south of the foot of the
+    // ramp: the run-off is kept wide as far as the ramp, and from there to the far rim as
+    // wide as the other lines across the plaza.
     strips.push({ name: 'canyon run', a: [ARRIVAL.x + ARRIVAL.dir[0] * 21, ARRIVAL.z + ARRIVAL.dir[1] * 21], b: [ARRIVAL.x, ARRIVAL.z], half: 8 });
-    strips.push({ name: 'canyon run-off', a: [ARRIVAL.x, ARRIVAL.z], b: [PAD.x - ARRIVAL.dir[0] * 2, PAD.z + 6 - ARRIVAL.dir[1] * 2], half: 5.6 });
+    const on = (metres: number): XZ => [RUN_OFF.x - RUN_OFF.dir[0] * metres, RUN_OFF.z - RUN_OFF.dir[1] * metres];
+    const ramp = Math.hypot(PAD.x - RUN_OFF.x, PAD.z - RUN_OFF.z) + 2;
+    strips.push({ name: 'canyon run-off', a: on(0), b: on(ramp), half: 5.6 });
+    strips.push({ name: 'canyon run-off', a: on(ramp), b: on(2 * LIMIT), half: 3.4 });
   }
   return strips;
 }
@@ -175,26 +188,33 @@ export const SPOTS = {
   /** Welcome on its north face, the records of Mars on its south face. West of the lane. */
   board: { east: -10.4, south: 13.4 },
   /** Habitat (its middle), the airlock hub it ends in and the greenhouse beyond. */
-  habitat: { east: -24.9, south: 13.4 },
-  hub: { east: -21.6, south: 20.2 },
-  dome: { east: -14.6, south: 25.6 },
+  habitat: { east: -22.3, south: 16.0 },
+  hub: { east: -18.5, south: 22.5 },
+  dome: { east: -9.7, south: 27.5 },
   /** Fuel farm (its middle) and the comms mast on the rim behind it. */
   fuel: { east: -15.2, south: -20.8 },
   mast: { east: -24.8, south: -13.6 },
   /** Cargo yard (its middle) and the weather station on the rim. */
   cargo: { east: 13.6, south: -23.2 },
   weather: { east: 20.4, south: -25.6 },
-  /** Solar field: three arrays and the battery shed. */
+  /** Solar field: two arrays in line, a third out in front of them, and the battery shed. */
   solar: [
-    { east: 26.6, south: -4.6 },
-    { east: 28.2, south: 1.6 },
-    { east: 26.4, south: 7.8 },
+    { east: 27.1, south: -1.7 },
+    { east: 24.1, south: 4.9 },
+    { east: 29.2, south: 3.3 },
   ],
-  shed: { east: 22.6, south: 2.2 },
-  /** Things to touch, either side of the lane's south end, and the way-home pad by the ramp. */
-  flag: { east: -8.6, south: 28.2 },
-  flagPad: { east: -7.3, south: 25.6 },
+  shed: { east: 21.6, south: -1.6 },
+  /**
+   * Things to touch. The flag goes in where the lane runs out, a little to the west of its
+   * line: on the line it would stand in the chase camera's lap whenever the rover is put on
+   * the spawn. The postcard kiosk stands across the lane from it. The way-home pad is on the
+   * plaza east of the lane, in the pocket between the lines a rover takes at speed: 3.5 m or
+   * more from the lane, from the lines spawn to Big Air and spawn to the dunes, and from the
+   * widest run-off of the canyon run. Its card must not flash up on someone driving through.
+   */
+  flag: { east: -4.6, south: 32.2 },
+  flagPad: { east: -2.8, south: 29.6 },
   kiosk: { east: 8.6, south: 28.6 },
   kioskPad: { east: 6.9, south: 26.4 },
-  homePad: { east: 7.4, south: 9.8 },
+  homePad: { east: 8.5, south: 18.4 },
 } as const;

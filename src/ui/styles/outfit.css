@@ -1,0 +1,324 @@
+/* The Rover panel of the passport dialog (src/ui/outfit.ts): a side view of the rover in the
+   paint it wears, the line that says what it wears, the paints to choose from ("Newest" and
+   one for every world) and three switches. It brings nothing to the HUD and no rule outside
+   `.rv`.
+
+   The picture is filled from three custom properties the panel sets, --rv-hull, --rv-shade
+   and --rv-accent; everything that is not paint (tyres, trim, lamps) is drawn in the theme's
+   own tokens. The fittings show by the panel's data-pennant, data-lamps and data-lights.
+
+   Rules it keeps: every chip is at least 44 px high and the switches are the dialog's own
+   (36 px, 44 px under a finger: overlay.css); the focus ring is the interface's; nothing
+   moves but a fade of the paint, which base.css takes away under reduced motion. */
+
+.rv {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  /* Until the first refresh: the rover as it leaves the outpost. */
+  --rv-hull: var(--hull);
+  --rv-shade: color-mix(in srgb, var(--hull) 84%, var(--trim));
+  --rv-accent: var(--accent);
+}
+
+/* ---------------------------------------------------------------- picture */
+
+.rv-head {
+  display: flex;
+  align-items: center;
+  gap: 8px 22px;
+  margin-bottom: 16px;
+}
+
+.rv-fig {
+  flex: 0 0 auto;
+  width: min(46%, 236px);
+}
+
+.rv-fig svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.rv-fig :is(.rv-p-hull, .rv-p-shade, .rv-p-accent, .rv-s-hull, .rv-s-shade, .rv-s-accent) {
+  transition:
+    fill 0.3s ease,
+    stroke 0.3s ease;
+}
+
+.rv-p-hull {
+  fill: var(--rv-hull);
+}
+
+.rv-p-shade {
+  fill: var(--rv-shade);
+}
+
+.rv-p-accent {
+  fill: var(--rv-accent);
+}
+
+/* What no paint covers: dark, with a hairline so that it reads on the dialog's own dark. */
+.rv-p-trim {
+  fill: var(--trim);
+  stroke: color-mix(in srgb, var(--ink) 30%, transparent);
+  stroke-width: 0.8;
+}
+
+.rv-fig :is(.rv-s-hull, .rv-s-shade, .rv-s-accent, .rv-s-trim) {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.rv-s-hull {
+  stroke: var(--rv-hull);
+}
+
+.rv-s-shade {
+  stroke: var(--rv-shade);
+}
+
+.rv-s-accent {
+  stroke: var(--rv-accent);
+}
+
+.rv-s-trim {
+  stroke: color-mix(in srgb, var(--trim) 70%, var(--ink));
+}
+
+.rv-foil {
+  fill: color-mix(in srgb, var(--accent-3) 78%, var(--trim));
+}
+
+.rv-eye,
+.rv-sill,
+.rv-strip {
+  fill: var(--accent-2);
+}
+
+.rv-lamp,
+.rv-bar {
+  fill: var(--accent-3);
+}
+
+.rv-tail {
+  fill: var(--danger);
+}
+
+/* The fittings: in the picture only where they are worn. */
+.rv-pennant,
+.rv-ring,
+.rv-bar,
+.rv-strip {
+  display: none;
+}
+
+.rv[data-pennant='true'] .rv-pennant,
+.rv[data-lights='true'] .rv-ring,
+.rv[data-lamps='true'] .rv-bar,
+.rv[data-lamps='true'] .rv-strip {
+  display: inline;
+}
+
+.rv[data-lamps='true'] :is(.rv-bar, .rv-strip, .rv-tail) {
+  filter: drop-shadow(0 0 2.5px currentColor);
+}
+
+.rv[data-lamps='true'] .rv-bar {
+  color: var(--accent-3);
+}
+
+.rv[data-lamps='true'] .rv-strip {
+  color: var(--accent-2);
+}
+
+.rv[data-lamps='true'] .rv-tail {
+  color: var(--danger);
+}
+
+.rv-status {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--ink-soft);
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+/* ----------------------------------------------------------------- paints */
+
+.rv-label {
+  margin-bottom: 9px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.rv-paints {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.rv-chip {
+  position: relative;
+  display: block;
+  min-width: 0;
+  cursor: pointer;
+}
+
+/* The radio itself lies over the whole chip, unseen: the chip is the target. */
+.rv-chip input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.rv-chip-face {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 6px 10px 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--raise);
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+/* The paint's three colours: mostly hull, then its shade, then its accent. */
+.rv-swatch {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
+  border-radius: 8px;
+}
+
+.rv-chip-words {
+  display: grid;
+  min-width: 0;
+}
+
+.rv-name {
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rv-why {
+  color: var(--muted);
+  font: 500 9.5px/1.35 var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.rv-why:empty {
+  display: none;
+}
+
+@media (hover: hover) {
+  .rv-chip input:not(:disabled):hover + .rv-chip-face {
+    border-color: var(--line-strong);
+  }
+}
+
+.rv-chip input:checked + .rv-chip-face {
+  border-color: var(--accent-2);
+  background: color-mix(in srgb, var(--accent-2) 12%, var(--raise));
+}
+
+.rv-chip input:checked + .rv-chip-face .rv-name {
+  color: var(--ink);
+}
+
+.rv-chip input:focus-visible + .rv-chip-face,
+.ui[data-device='gamepad'] .rv-chip input:focus + .rv-chip-face {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+/* Not earned: there, greyed, and saying why. */
+.rv-chip input:disabled {
+  cursor: default;
+}
+
+.rv-chip input:disabled + .rv-chip-face {
+  border-style: dashed;
+  background: none;
+}
+
+.rv-chip input:disabled + .rv-chip-face .rv-swatch {
+  opacity: 0.45;
+  filter: saturate(0.4);
+}
+
+.rv-chip input:disabled + .rv-chip-face .rv-name {
+  color: var(--muted);
+}
+
+/* --------------------------------------------------------------- fittings */
+
+/* The dialog's own switch rows (overlay.css); one that is not earned reads how far off it is. */
+.rv .switch:disabled {
+  cursor: default;
+}
+
+.rv .switch:disabled .switch-track {
+  opacity: 0.4;
+}
+
+.rv .switch:disabled .switch-text {
+  color: var(--muted);
+}
+
+/* ----------------------------------------------------------- small screens */
+
+@media (max-width: 520px) {
+  .rv-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .rv-fig {
+    width: min(100%, 236px);
+    margin: 0 auto;
+  }
+
+  .rv-status {
+    flex: none;
+    text-align: center;
+  }
+
+  .rv-paints {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* A phone held sideways: the picture gives way to the choices. */
+@media (max-height: 500px) and (min-width: 600px) {
+  .rv {
+    margin-top: 14px;
+    padding-top: 14px;
+  }
+
+  .rv-fig {
+    width: 150px;
+  }
+
+  .rv-paints {
+    grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  }
+}

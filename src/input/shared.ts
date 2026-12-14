@@ -1,6 +1,16 @@
 import type { ControlState, InputDevice } from '../types';
 
-export type ActionName = 'hop' | 'reset' | 'interact' | 'ping' | 'mute' | 'pause';
+export type ActionName = 'hop' | 'reset' | 'interact' | 'ping' | 'mute' | 'pause' | 'photo' | 'view';
+
+/** What a device can ask of an open dialog: move the focus, press what has it, step back. */
+export type MenuAction = 'nav' | 'accept' | 'back';
+
+/**
+ * A direction held in a dialog moves the focus at once, again after NAV_DELAY milliseconds and
+ * then every NAV_REPEAT (see 'ui:nav' in types.ts).
+ */
+export const NAV_DELAY = 380;
+export const NAV_REPEAT = 130;
 
 /** What each device (keyboard, gamepad, touch) needs from the input system that owns it. */
 export interface InputHost {
@@ -13,13 +23,23 @@ export interface InputHost {
    * Record activity on `device` and emit `action:<name>` synchronously, if it is allowed right now.
    * Devices call this straight from their DOM event handler so a link opened by the action
    * still counts as user-initiated. During a cinematic hop, interact and pause send 'cine:skip'
-   * instead, and everything but mute is otherwise dropped.
+   * instead, and everything but mute is otherwise dropped. Pause, mute and photo are sent
+   * whatever owns the screen: the UI decides what they mean there. (The view key is not one of
+   * those: in a dialog, in photo mode or behind a curtain it is dropped like the rest.)
    */
   action(name: ActionName, device: InputDevice): void;
+  /** A dialog owns the input (`ctx.state.inputLocked`): directions steer it, not the rover. */
+  inMenu(): boolean;
+  /**
+   * Steer the open dialog: emits 'ui:nav' { dx, dy } (dx +1 is right, dy +1 is down, as on the
+   * screen), 'ui:accept' or 'ui:back', and records activity on `device`. Nothing is emitted
+   * unless a dialog is open.
+   */
+  menu(kind: MenuAction, device: InputDevice, dx?: number, dy?: number): void;
 }
 
 export function neutralAxes(): ControlState {
-  return { throttle: 0, steer: 0, brake: false, boost: false };
+  return { throttle: 0, steer: 0, brake: false, boost: false, hop: false };
 }
 
 export function clearAxes(axes: ControlState): void {
@@ -27,6 +47,7 @@ export function clearAxes(axes: ControlState): void {
   axes.steer = 0;
   axes.brake = false;
   axes.boost = false;
+  axes.hop = false;
 }
 
 export function clampUnit(value: number): number {

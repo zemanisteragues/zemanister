@@ -1,21 +1,35 @@
 /**
- * Records: every registered activity, grouped by world and then by place, with the visitor's
- * best result, and a last line for the props knocked over along the way. Only worlds the
- * visitor has landed on are listed. Activities register while the world loads, after the
- * interface exists, so the list is built each time the dialog opens (and again when a result,
- * a clear or a toppled prop comes in).
+ * Records: every activity, grouped by world and then by place, with the visitor's best result,
+ * and a last line for the props knocked over along the way. Only worlds the visitor may travel
+ * to are listed (those landed on, and the black hole, which is open from the start). Every
+ * world's activities are registered at boot from its data, in no order this dialog relies on:
+ * the list is built from the worlds' own order each time the dialog opens (and again when a
+ * result, a clear or a toppled prop comes in).
+ *
+ * One world needs no heading. Several are an accordion, the rover's world open: every world's
+ * worth of cards would otherwise be screens of scrolling.
+ *
+ * At the head of the list stands the Grand Tour's card (./tour.ts): it belongs to no world and
+ * is no activity of the service's, so it is asked for by itself, and "Clear records" counts it
+ * among what there is to clear (the tour's system forgets its best on 'activity:records').
+ * Kept craters (world/terrain/fresh.ts: `freshKept`) are counted among what there is to clear
+ * too: the terrain forgets them on 'activity:records'.
  */
 import { PALETTE, WORLD_LIST, type WorldDef, type ZoneDef } from '../config';
 import { formatResult } from '../core/activities';
 import type { ActivitiesApi, ActivityDef, BreakablesApi, WorldId } from '../types';
+import { freshKept } from '../world/terrain/fresh';
 import { h } from './dom';
 import { ICONS } from './icons';
 import { createModal, type Modal } from './modal';
-import { MEDAL_NAME } from './zone-info';
+import { planetSvg } from './planet';
+import { createTourRecord } from './tour';
+import { MEDALS, MEDAL_NAME, worldScore } from './zone-info';
 
 export interface RecordsDialog {
   readonly modal: Modal;
-  refresh(): void;
+  /** `opening`: the dialog has just opened, so the rover's world is the one unfolded. */
+  refresh(opening?: boolean): void;
   /** Answer the "clear everything?" question with no, if it is being asked. True when it was. */
   cancelAsk(): boolean;
 }
@@ -25,15 +39,15 @@ export interface RecordsOptions {
   activities: ActivitiesApi;
   /** For the count of props knocked over. */
   breakables: BreakablesApi;
-  /** The visitor has landed there: only such worlds are listed. */
+  /** The visitor may travel there: only such worlds are listed. */
   unlocked(id: WorldId): boolean;
+  /** The world the rover is on. */
+  current(): WorldId;
   onClose(): void;
   onMap(): void;
   /** Records were cleared (after the visitor confirmed). */
   onCleared(): void;
 }
-
-const MEDALS = ['gold', 'silver', 'bronze'] as const;
 
 /** A medal mark written like a result but without its unit: "0:55.00", "8", "24.0". */
 function markText(def: ActivityDef, mark: number): string {
@@ -128,7 +142,7 @@ export function createRecordsDialog(options: RecordsOptions): RecordsDialog {
 
   const note = h('p', {
     class: 'rec-note',
-    text: 'Start an activity by driving onto its start pad. Your best results are kept in this browser.',
+    text: 'Start an activity by driving onto its start pad. Your best results, and a ghost of your best run in the races, are kept in this browser.',
     attrs: { id: 'records-note' },
   });
   const worlds = h('div', 'rec-worlds');
@@ -150,7 +164,9 @@ export function createRecordsDialog(options: RecordsOptions): RecordsDialog {
   );
   tally.style.setProperty('--zone', PALETTE.accent);
 
-  modal.body.append(note, worlds, tally);
+  // The Grand Tour: every world on one clock, so it stands over the worlds.
+  const tourRecord = createTourRecord();
+  modal.body.append(note, tourRecord.el, worlds, tally);
   modal.el.setAttribute('aria-describedby', 'records-note');
 
   /* Footer: clearing asks first, in place. */
@@ -169,7 +185,8 @@ export function createRecordsDialog(options: RecordsOptions): RecordsDialog {
   const confirm = h(
     'div',
     { class: 'rec-actions rec-confirm', attrs: { role: 'group', 'aria-labelledby': 'records-ask', hidden: true } },
-    h('p', { class: 'rec-ask', text: 'Clear every result, medal and count?', attrs: { id: 'records-ask' } }),
+    // Ghosts too: one with no result behind it is dropped by whoever keeps it (core/ghosts.ts, the circuit, the canyon).
+    h('p', { class: 'rec-ask', text: 'Clear every result, medal, ghost and count?', attrs: { id: 'records-ask' } }),
     no,
     yes,
   );
@@ -192,10 +209,53 @@ export function createRecordsDialog(options: RecordsOptions): RecordsDialog {
   yes.addEventListener('click', () => {
     ask(false);
     activities.clearRecords();
+    // Whoever forgets on 'activity:records' may hear it after this dialog's own refresh (the terrain is installed after the interface): nothing is left to clear, whatever that refresh found.
+    clear.disabled = true;
     options.onCleared();
     // The button it would return to is disabled now that nothing is left to clear.
     close.focus({ preventScroll: true });
   });
+
+  /** The world whose section is unfolded. */
+  let unfolded: WorldId | null = null;
+
+  /** One world as a section that folds: its picture, its name, how much of it is played, and its places inside. */
+  function worldSection(world: WorldDef, places: readonly PlaceRecords[]): HTMLElement {
+    const score = worldScore(world, activities);
+    const medals = h('span', { class: 'rec-world-medals', attrs: { 'aria-hidden': true } });
+    const earned: string[] = [];
+    for (const medal of MEDALS) {
+      const count = score.medals[medal];
+      if (count === 0) continue;
+      earned.push(`${count} ${MEDAL_NAME[medal].toLowerCase()}`);
+      for (let i = 0; i < count; i++) medals.append(h('i', { class: 'medal-dot', attrs: { 'data-medal': medal } }));
+    }
+    const summary = h(
+      'summary',
+      'rec-world-h',
+      h('span', { class: 'rec-world-glyph', html: planetSvg(world.words.glyph), attrs: { 'aria-hidden': true } }),
+      h('h3', { class: 'rec-world-name', text: world.name }),
+      medals,
+      h(
+        'span',
+        'rec-world-count',
+        `${score.played} / ${score.total}`,
+        h('span', { class: 'sr-only', text: ` activities played${earned.length > 0 ? `, ${earned.join(', ')}` : ''}` }),
+      ),
+      h('span', { class: 'ico rec-world-fold', html: ICONS.next, attrs: { 'aria-hidden': true } }),
+    );
+    const section = h(
+      'details',
+      { class: 'rec-world', attrs: { name: 'zemanister-records-world', open: world.id === unfolded, 'data-world': world.id } },
+      summary,
+      h('div', 'rec-groups', ...placeCards(places, activities, 'h4')),
+    );
+    section.style.setProperty('--world', world.words.accent);
+    section.addEventListener('toggle', () => {
+      if (section.open) unfolded = world.id;
+    });
+    return section;
+  }
 
   return {
     modal,
@@ -204,12 +264,17 @@ export function createRecordsDialog(options: RecordsOptions): RecordsDialog {
       keep();
       return true;
     },
-    refresh() {
+    refresh(opening = false) {
       const listed: { world: WorldDef; places: PlaceRecords[] }[] = [];
       for (const world of WORLD_LIST) {
         if (!options.unlocked(world.id)) continue;
         const places = placesOf(world, activities);
         if (places.length > 0) listed.push({ world, places });
+      }
+      // The rover's world is unfolded on opening; after that the visitor's own choice stands.
+      if (opening || !listed.some((entry) => entry.world.id === unfolded)) {
+        const here = options.current();
+        unfolded = listed.some((entry) => entry.world.id === here) ? here : (listed[0]?.world.id ?? null);
       }
 
       let results = 0;
@@ -223,15 +288,7 @@ export function createRecordsDialog(options: RecordsOptions): RecordsDialog {
           worlds.append(h('div', 'rec-world', h('div', 'rec-groups', ...placeCards(places, activities, 'h3'))));
           continue;
         }
-        const headId = `records-world-${world.id}`;
-        worlds.append(
-          h(
-            'section',
-            { class: 'rec-world', attrs: { 'aria-labelledby': headId } },
-            h('h3', { class: 'rec-world-h', text: world.name, attrs: { id: headId } }),
-            h('div', 'rec-groups', ...placeCards(places, activities, 'h4')),
-          ),
-        );
+        worlds.append(worldSection(world, places));
       }
       if (listed.length === 0) {
         worlds.append(h('p', { class: 'rec-empty', text: 'There are no activities to keep records for yet.' }));
@@ -242,7 +299,8 @@ export function createRecordsDialog(options: RecordsOptions): RecordsDialog {
       tallyCount.hidden = knocked === 0;
       tallyNone.hidden = knocked > 0;
 
-      clear.disabled = results === 0 && knocked === 0;
+      const toured = tourRecord.refresh();
+      clear.disabled = results === 0 && knocked === 0 && !toured && !freshKept();
       ask(false);
     },
   };

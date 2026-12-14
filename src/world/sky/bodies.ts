@@ -1,513 +1,394 @@
 /**
- * Other worlds in the sky: the two small moons of Mars, and the moon and Mars themselves as
- * the flight sees them from space.
+ * Everything round that hangs in a sky: the bodies each world's own look lists (the Earth
+ * over the moon, the moon over Earth, the two small moons of Mars, Pluto's big moon, and in
+ * every sky the two neighbouring worlds …), and the worlds themselves as the flight sees
+ * them from space.
  *
- * A world seen from space is not a mesh. It is a sphere worked out per pixel from the view
- * direction, so its edge is round and its surface has detail at any size, from a dot ahead
- * to a globe that fills the view from low orbit. The low-poly look is painted: the surface
- * is cut into flat facets whose size follows the size on screen, with polygonal pits.
+ * A neighbour is a world's `space` body hung up small. It is lit by the one sun of the sky it
+ * hangs in, from where that sun stands: less than 90 degrees from the sun it turns its night
+ * side to the visitor (a black disc in an airless sky, next to nothing in a day sky), so the
+ * neighbours hang in the north-west and west, across the sky from the sun (`checkWorlds`
+ * holds them there). One of the two stands left of north, where the rover faces when it
+ * arrives, and low; the other further round, for whoever turns. Low is 15 degrees up on most
+ * worlds: kept over whatever stands on the ground, and so just over the top of the resting
+ * chase view, which looks 8 degrees down and on level ground ends 13 degrees up
+ * (src/core/camera.ts: PITCH less FRAME_DROP of the field of view; 16.5 while the boost widens
+ * the view, 20 on an upright phone, 11 on one held sideways). Such a body comes half into the
+ * picture on boost, and wholly with the view tipped up a little. Each is a draw call only
+ * while it can be in the picture (`cull`).
+ *
+ * Five families, one shader each, every one driven by data (`SkyBodyDef`): rock, gas (with
+ * optional rings), hole, lump, wheel. So every world and all their moons cost five programs,
+ * and a body of a family already on screen costs none. Two of the five are real meshes with a
+ * geometry of their own, because their shape is their data: the lump (a speck) and the wheel
+ * (a ring habitat, bodies/wheel.ts: open in the middle, stood by how far it is opened, or by
+ * the bearing of its axis where its owner gives one: `SkyBody.axis`).
+ *
+ * UNDER A SKY THAT TURNS (shared.ts, SKY_TURN: over a world that spins) every body turns with
+ * the stars, the worlds a trip has hung as much as the sky's own: a globe the flight puts on
+ * the spot of one of the sky's bodies is then on that spot, turned or not, and the two are one
+ * body to the eye while the looks blend. Each stands, is lit and is covered where the sky
+ * STANDS; the turn comes last. The one that does not turn is the ring habitat itself: it is
+ * what turns (see its file). While the sky is turned nothing is culled by the view (`cull`).
  */
 import * as THREE from 'three';
-import { PALETTE, WORLDS } from '../../config';
-import type { SkyBody, Vec3Like, WorldId } from '../../types';
-import { BODY_VERTEX, SKY_FADE_BLENDING } from './planet';
-import {
-  GLSL_DITHER,
-  GLSL_NOISE,
-  GLSL_SKY_PROJECT,
-  SKY_ORDER,
-  SUN_DIRECTION,
-  createRandom,
-  linear,
-  skyDirection,
-} from './shared';
+import { HOME_WORLD, WORLDS, WORLD_IDS } from '../../config';
+import type { GasBodyDef, SkyBody, SkyBodyDef, SkyFixtureDef, Vec3Like, WorldId } from '../../types';
+import { BODY_VERTEX, bodyUniforms } from './bodies/common';
+import { GAS_FRAGMENT, GAS_GLOW_REACH, GAS_TIP, configureGas, gasUniforms, orientGas } from './bodies/gas';
+import { HOLE_FRAGMENT, HOLE_SWIRL, configureHole, holeUniforms, orientHole } from './bodies/hole';
+import { LUMP_FRAGMENT, LUMP_VERTEX, configureLump, lumpGeometry, lumpUniforms } from './bodies/lump';
+import { ROCK_FRAGMENT, ROCK_POLE, configureRock, rockUniforms } from './bodies/rock';
+import { WHEEL_FRAGMENT, WHEEL_VERTEX, configureWheel, orientWheel, wheelGeometry, wheelReach, wheelUniforms } from './bodies/wheel';
+import { SKY_DISTANCE, SKY_FADE_BLENDING, SKY_ORDER, SUN_DIRECTION, skyDirection } from './shared';
 
-/* ------------------------------------------------------------ moons of Mars */
+type Family = SkyBodyDef['family'];
+/** The two families that are a real mesh: no square to fit, no face to roll, no horizon to sink into. */
+const meshed = (family: Family): boolean => family === 'lump' || family === 'wheel';
 
-/** Arbitrary: sky objects have no parallax, only their angular size matters. */
-const DISTANCE = 100;
-
+/** Largest angular radius a body can be given, degrees: from the ground itself it would be 90. */
+const MAX_RADIUS = 89;
+/** Past this half-angle a body is drawn on the whole cube round the camera instead of one square. */
+const MAX_SQUARE = THREE.MathUtils.degToRad(78);
+/** How far past the limb a rocky body's air may glow, in radii (the shader's own reach). */
+const ROCK_GLOW_REACH = 0.09;
 /**
- * Where the two hang (bearing, elevation) and their angular radii, degrees: low in the north,
- * so both are in the picture on the drive out of the base without tilting the camera.
+ * How many bodies a cloud layer parts for (the length of the cloud shader's array): as many
+ * as the fullest sky under a cloud hangs up, which is Jupiter's (its four moons and its two
+ * neighbours).
  */
-const MARS_MOONS = [
-  { bearing: -8, elevation: 10.5, radius: 0.95, stretch: [1.28, 0.9, 1.0], spin: 0.021, seed: 7 },
-  { bearing: 12, elevation: 7.5, radius: 0.5, stretch: [1.0, 0.8, 1.2], spin: -0.034, seed: 19 },
-] as const;
+export const CLEARINGS = 6;
 
-const MARS_MOON_FRAGMENT = /* glsl */ `
-uniform vec3 uSunDirection;
-uniform vec3 uColor;
-uniform float uBrightness;
-varying vec3 vRelative;
-
-void main() {
-	// Face normal from screen-space derivatives: flat facets without duplicating vertices.
-	vec3 facet = cross( dFdx( vRelative ), dFdy( vRelative ) );
-	float area = length( facet );
-	vec3 normal = area > 0.0 ? facet / area : - normalize( vRelative );
-	float sun = clamp( dot( normal, uSunDirection ), 0.0, 1.0 );
-	// A moon in a daytime sky: its lit side pales the sky towards white, its dark side is simply
-	// sky. Blended over whatever the sky is there, so it can never end up brighter than its own
-	// colour and bloom, however pale the horizon behind it.
-	gl_FragColor = vec4( uColor, 1.0 );
-	#include <colorspace_fragment>
-	gl_FragColor *= ( 0.1 + 0.9 * sun ) * 0.62 * uBrightness;
-}
-`;
-
-/** A lumpy rock: an icosahedron pulled out of round, the same every visit. */
-function lumpGeometry(seed: number, stretch: readonly [number, number, number]): THREE.BufferGeometry {
-  const geometry = new THREE.IcosahedronGeometry(1, 1);
-  const random = createRandom(seed);
-  const phase = [random() * 6, random() * 6, random() * 6];
-  const position = geometry.getAttribute('position');
-  const point = new THREE.Vector3();
-  for (let i = 0; i < position.count; i++) {
-    point.fromBufferAttribute(position, i);
-    // A function of the direction alone, so vertices shared between faces stay together.
-    const bump =
-      1 +
-      0.16 * Math.sin(point.x * 2.9 + phase[0]) * Math.sin(point.y * 3.4 + phase[1]) +
-      0.12 * Math.sin(point.z * 4.1 + phase[2]);
-    point.multiplyScalar(bump);
-    position.setXYZ(i, point.x * stretch[0], point.y * stretch[1], point.z * stretch[2]);
-  }
-  return geometry;
-}
-
-/* ----------------------------------------------------- worlds seen from space */
-
-const WORLD_VERTEX = /* glsl */ `
-varying vec3 vDirection;
-${GLSL_SKY_PROJECT}
-void main() {
-	// The fragment shader works in the body's own axes; only the projection needs the world's.
-	vDirection = position;
-	gl_Position = skyProject( mat3( modelMatrix ) * position );
-}
-`;
-
-/**
- * Shared by both worlds. The body sits on the local -Z axis, so local +Z is the face turned
- * to the camera, +Y is up on it and +X is right.
- */
-const WORLD_COMMON = /* glsl */ `
-uniform float uSin;
-uniform float uCos;
-uniform float uNear;
-uniform float uSpread;
-uniform vec3 uSunDirection;
-uniform float uShow;
-uniform float uDetail;
-uniform vec3 uNight;
-varying vec3 vDirection;
-${GLSL_NOISE}
-${GLSL_DITHER}
-
-/* Three random numbers for a lattice cell from one scramble: the facets ask for this sixteen times a pixel. */
-vec3 cellRandom( vec3 cell ) {
-	vec3 p = fract( cell * vec3( 0.3183099, 0.3678794, 0.2718282 ) + vec3( 0.71, 0.113, 0.419 ) ) * 17.0;
-	float sum = p.x + p.y + p.z;
-	return fract( vec3( p.x * p.y * p.z, p.y * p.z + p.x * 11.0, p.z * p.x + p.y * 13.0 ) * sum );
-}
-
-/* Broad, soft patches for the lie of the land: two octaves are plenty for one flat tone per facet. */
-float broad( vec3 p ) {
-	return skyNoise( p ) * 0.64 + skyNoise( p * 2.07 + vec3( 11.7, 3.1, 5.3 ) ) * 0.36;
-}
-
-struct Facet {
-	// Where the facet sits on the globe, the way it faces, and a random tone of its own.
-	vec3 at;
-	vec3 normal;
-	float tone;
-};
-
-/*
- * Cut the globe into flat facets: every pixel takes on the nearest point of a jittered lattice,
- * so all the pixels around one point share its direction and shade as one flat face. Only the
- * eight nearest cells are searched; where that misses the true nearest point the facet merely
- * gets a different, still straight, edge.
- */
-Facet facetAt( vec3 direction, float scale, float tilt ) {
-	vec3 p = direction * scale;
-	vec3 base = floor( p - 0.5 );
-	vec3 best = p;
-	vec3 bestRandom = vec3( 0.5 );
-	float bestDistance = 1e9;
-	for ( int i = 0; i < 8; i ++ ) {
-		vec3 cell = base + vec3( float( i & 1 ), float( ( i >> 1 ) & 1 ), float( ( i >> 2 ) & 1 ) );
-		vec3 random = cellRandom( cell );
-		vec3 point = cell + 0.5 + ( random - 0.5 ) * 0.8;
-		vec3 delta = point - p;
-		float distance2 = dot( delta, delta );
-		if ( distance2 < bestDistance ) {
-			bestDistance = distance2;
-			best = point;
-			bestRandom = random;
-		}
-	}
-	Facet facet;
-	facet.at = normalize( best );
-	// Knock each face a little out of true, or a lit globe is too smooth to read as faceted.
-	facet.normal = normalize( facet.at + ( bestRandom.zxy - 0.5 ) * tilt );
-	facet.tone = bestRandom.y;
-	return facet;
-}
-
-/* Facets sized for the screen: never finer than a tenth of a radian, 9 to 110 pixels across. Two sizes cross-fade. */
-Facet facetsFor( vec3 normal, float footprint, float tilt ) {
-	const float COARSEST = 0.36;
-	float cell = min( max( 0.1, 9.0 * footprint ), 110.0 * footprint );
-	float level = clamp( log2( COARSEST / cell ), 0.0, 13.0 );
-	float lower = floor( level );
-	float blend = uDetail > 0.6 ? smoothstep( 0.5, 1.0, level - lower ) : step( 0.75, level - lower );
-	Facet facet = facetAt( normal, exp2( lower ) / COARSEST, tilt );
-	if ( blend > 0.0 ) {
-		Facet finer = facetAt( normal, exp2( lower + 1.0 ) / COARSEST, tilt );
-		facet.at = normalize( mix( facet.at, finer.at, blend ) );
-		facet.normal = normalize( mix( facet.normal, finer.normal, blend ) );
-		facet.tone = mix( facet.tone, finer.tone, blend );
-	}
-	return facet;
-}
-
-/*
- * One polygonal pit per lattice cell: a ball around a point of the cell, cut by the surface, so
- * pits come in every size up to the ball's. Returns ( floor, inner wall, outer rim ) and the
- * way the wall under this pixel faces.
- */
-vec3 pitAt( vec3 direction, float scale, float footprint, float salt, vec3 tangent, vec3 bitangent, out vec3 wall ) {
-	vec3 p = direction * scale + salt;
-	vec3 cell = floor( p );
-	vec3 random = cellRandom( cell );
-	// Centre and size keep the whole pit, rim included, inside its own cell.
-	float size = 0.11 + 0.12 * fract( random.x * 37.0 + random.z * 17.0 );
-	vec3 delta = p - ( cell + 0.3 + 0.4 * random );
-	float lift = dot( delta, direction );
-	vec3 flatDelta = delta - direction * lift;
-	float radius = sqrt( max( size * size - lift * lift, 0.0 ) );
-	wall = direction;
-	if ( radius < 0.02 ) return vec3( 0.0 );
-
-	// Seven straight walls rather than a circle.
-	const float SIDE = 6.2831853 / 7.0;
-	float turn = random.x * 6.2831853;
-	float angle = atan( dot( flatDelta, bitangent ), dot( flatDelta, tangent ) ) + turn;
-	float snapped = ( floor( angle / SIDE ) + 0.5 ) * SIDE - turn;
-	vec3 outward = cos( snapped ) * tangent + sin( snapped ) * bitangent;
-	float reach = dot( flatDelta, outward ) / ( radius * cos( SIDE * 0.5 ) );
-	float soft = footprint * scale / ( radius * cos( SIDE * 0.5 ) );
-	float inside = 1.0 - smoothstep( 1.0 - soft, 1.0 + soft, reach );
-	float bed = 1.0 - smoothstep( 0.56 - soft, 0.56 + soft, reach );
-	float rim = ( 1.0 - inside ) * ( 1.0 - smoothstep( 1.0, 1.3, reach ) );
-	wall = normalize( direction * 0.55 - outward * 0.84 );
-	return vec3( bed, inside - bed, rim );
-}
-
-/* Lay pits of every size that shows over the surface: writes the darkening of the floors and the normal to shade with. */
-void pits( vec3 normal, float footprint, float amount, inout vec3 shadeNormal, inout float floors, inout float rims ) {
-	// Any steady pair of directions across the surface will do for telling the walls apart.
-	vec3 tangent = normalize( cross( normal, vec3( 0.31, 0.92, 0.24 ) ) );
-	vec3 bitangent = cross( normal, tangent );
-	float scale = 2.3;
-	for ( int i = 0; i < 9; i ++ ) {
-		if ( i >= 4 && uDetail < 0.6 ) break;
-		// Pits under a few pixels across are left out, fading in as they grow.
-		float weight = smoothstep( 1.5, 4.5, 0.17 / ( scale * footprint ) ) * amount;
-		if ( weight > 0.0 ) {
-			vec3 wall;
-			vec3 pit = pitAt( normal, scale, footprint, 7.31 * float( i ) + 3.7, tangent, bitangent, wall ) * weight;
-			shadeNormal = normalize( mix( shadeNormal, wall, pit.y ) );
-			floors = max( floors * ( 1.0 - pit.y ), pit.x );
-			rims = max( rims, pit.z );
-		}
-		scale *= 2.2;
-	}
-}
-
-/* The globe under this pixel: its outward normal, how much of the pixel it covers and the surface one pixel spans. */
-float globe( out vec3 ray, out vec3 normal, out float footprint ) {
-	ray = normalize( vDirection );
-	float along = - ray.z;
-	float coverage = clamp( ( along - uCos ) / max( fwidth( along ), 1e-6 ) + 0.5, 0.0, 1.0 );
-	float root = sqrt( max( along * along - uCos * uCos, 0.0 ) );
-	normal = normalize( ray * ( along - root ) + vec3( 0.0, 0.0, 1.0 ) );
-	// Radians of surface under one pixel: uNear times the pixel's own angle straight below the
-	// camera, more towards the limb. Far discs keep one facet size all over (uSpread 1).
-	float pixel = length( fwidth( ray ) ) * uNear;
-	footprint = clamp( length( fwidth( normal ) ), pixel, pixel * uSpread );
-	return coverage;
-}
-
-void finish( vec3 shaded, float coverage ) {
-	gl_FragColor = vec4( max( shaded, 0.0 ), 1.0 );
-	#include <colorspace_fragment>
-	gl_FragColor.rgb = skyDither( gl_FragColor.rgb );
-	// Colour times presence, blended over the sky: the edge is smooth and the body can fade in.
-	gl_FragColor *= coverage * uShow;
-}
-`;
-
-const MOON_WORLD_FRAGMENT = /* glsl */ `
-uniform vec3 uGround;
-uniform vec3 uDark;
-uniform vec3 uLight;
-uniform vec3 uPit;
-${WORLD_COMMON}
-
-void main() {
-	vec3 ray;
-	vec3 normal;
-	float footprint;
-	float coverage = globe( ray, normal, footprint );
-	if ( coverage <= 0.0 || uShow <= 0.0 ) discard;
-
-	Facet facet = facetsFor( normal, footprint, 0.42 );
-
-	// Broad dark plains and pale highlands, one flat tone to a facet.
-	float region = broad( facet.at * 1.7 + 5.0 );
-	vec3 albedo = mix( uDark, uGround, smoothstep( 0.38, 0.5, region ) );
-	albedo = mix( albedo, uLight, smoothstep( 0.56, 0.7, region ) * 0.7 );
-	albedo *= 0.93 + 0.14 * facet.tone;
-
-	vec3 shadeNormal = facet.normal;
-	float floors = 0.0;
-	float rims = 0.0;
-	pits( normal, footprint, 1.0, shadeNormal, floors, rims );
-	albedo = mix( albedo, uPit, floors * 0.8 );
-	albedo = mix( albedo, uLight, rims * 0.45 );
-
-	float sun = clamp( dot( shadeNormal, uSunDirection ), 0.0, 1.0 );
-	// The globe's own shadow: a face tipped towards the sun on the night side stays dark.
-	float day = smoothstep( - 0.04, 0.1, dot( normal, uSunDirection ) );
-	finish( mix( uNight, albedo, 0.04 + 0.96 * sun * day ), coverage );
-}
-`;
-
-const MARS_WORLD_FRAGMENT = /* glsl */ `
-uniform vec3 uGround;
-uniform vec3 uDark;
-uniform vec3 uLight;
-uniform vec3 uSand;
-uniform vec3 uCap;
-uniform vec3 uAir;
-${WORLD_COMMON}
-
-void main() {
-	vec3 ray;
-	vec3 normal;
-	float footprint;
-	float coverage = globe( ray, normal, footprint );
-	if ( coverage <= 0.0 || uShow <= 0.0 ) discard;
-
-	Facet facet = facetsFor( normal, footprint, 0.26 );
-
-	// Dark basalt country, rust plains and pale dust, one flat tone to a facet.
-	float region = broad( facet.at * 1.9 + 3.0 );
-	vec3 albedo = mix( uDark, uGround, smoothstep( 0.36, 0.48, region ) );
-	albedo = mix( albedo, uLight, smoothstep( 0.55, 0.66, region ) );
-	albedo = mix( albedo, uSand, smoothstep( 0.6, 0.78, skyNoise( facet.at * 4.3 + 9.0 ) ) * 0.55 );
-	albedo *= 0.94 + 0.12 * facet.tone;
-
-	// A long dry canyon across the face, drawn finer than the facets.
-	float across = dot( normal, vec3( 0.119, 0.954, - 0.276 ) ) + 0.13 + ( skyNoise( normal * 8.0 + 2.0 ) - 0.5 ) * 0.045;
-	float span = smoothstep( 0.62, 0.86, dot( normal, vec3( 0.29, - 0.19, 0.94 ) ) );
-	float width = 0.004 + 0.017 * span * span;
-	float bank = max( width * 0.12, footprint * 1.5 );
-	albedo = mix( albedo, uDark * 0.6, ( 1.0 - smoothstep( width - bank, width, abs( across ) ) ) * span * 0.85 );
-
-	// Pale caps at both poles, the north one tipped towards the camera, with ragged edges.
-	float latitude = dot( facet.at, vec3( - 0.279, 0.898, 0.339 ) ) + ( facet.tone - 0.5 ) * 0.07;
-	float cap = max( smoothstep( 0.875, 0.89, latitude ), smoothstep( 0.94, 0.955, - latitude ) );
-	albedo = mix( albedo, uCap, cap );
-
-	vec3 shadeNormal = facet.normal;
-	float floors = 0.0;
-	float rims = 0.0;
-	pits( normal, footprint, 0.75 * ( 1.0 - cap ), shadeNormal, floors, rims );
-	albedo = mix( albedo, uDark * 0.8, floors * 0.7 );
-	albedo = mix( albedo, uLight, rims * 0.35 );
-
-	float sun = clamp( dot( shadeNormal, uSunDirection ), 0.0, 1.0 );
-	// Air softens the edge of the night.
-	float day = smoothstep( - 0.1, 0.22, dot( normal, uSunDirection ) );
-	vec3 shaded = mix( uNight, albedo, 0.05 + 0.95 * sun * day );
-
-	// Dusty air seen edge-on: the limb pales, most on the sunlit side.
-	float facing = clamp( dot( normal, - ray ), 0.0, 1.0 );
-	float rim = pow( 1.0 - facing, 2.6 );
-	shaded = mix( shaded, uAir * ( 0.1 + 0.9 * day ), rim * 0.75 );
-	finish( shaded, coverage );
-}
-`;
-
-/** Largest angular radius a world can be given, degrees: from the ground itself it would be 90. */
-const MAX_WORLD_RADIUS = 89;
-
-interface PooledWorld {
+interface Entry {
+  readonly family: Family;
   readonly mesh: THREE.Mesh;
   readonly material: THREE.ShaderMaterial;
-  /** Handed out by `add` and not yet disposed. */
+  /** What it draws; null while it waits in the pool. */
+  def: SkyBodyDef | null;
+  /** Handed out by `add` and not yet disposed, or one of a world's own. */
   taken: boolean;
-  /** The caller wants it drawn. */
+  /** Its owner wants it drawn. */
   wanted: boolean;
-  /** It has been drawn once, so its program is compiled. */
-  warm: boolean;
+  /** The world whose sky it hangs in; null for a body handed out by `add`. */
+  fixture: WorldId | null;
+  /** How much of it shows, 0 … 1. */
+  presence: number;
   /** The direction it was last placed at; zero until first placed. */
   readonly direction: THREE.Vector3;
+  /** Its angular radius, degrees. */
+  radius: number;
+  /** Degrees its rings or disc are opened towards the viewer; a ring habitat's own plane. */
+  open: number;
+  /** A ring habitat's roll about the line of sight, degrees (a fixture's `roll`: a round body's is a turn of its mesh's face). */
+  roll: number;
+  /** A ring habitat's level axis as a compass bearing, degrees (`SkyBody.axis`: its owner knows how it really stands); NaN: none, it stands by `open` and `roll`. */
+  axis: number;
+  /** Radians a second about its own axis. */
+  spin: number;
+  daylight: number;
+  /** A lump's shape (its seed and stretch) or a ring habitat's (its width): one waiting in the pool only serves the same shape again. */
+  shape: string;
+  /** Half the angle its picture reaches across, rings, disc and glow included, radians (pi: all round the camera). Set by `fit`. */
+  extent: number;
 }
 
 export interface SkyBodies {
   readonly group: THREE.Group;
   /**
-   * The discs of sky the first two worlds on show cover (unit direction; `w` is the cosine of
-   * the angular radius, or 2 for none), kept up to date: the stars go out behind them.
+   * The discs of sky the two largest solid bodies on show cover (unit direction; `w` is the
+   * cosine of the angular radius, or 2 for none), kept up to date: the stars go out behind them.
    */
   readonly covers: readonly [THREE.Vector4, THREE.Vector4];
-  /** `moons` 0 … 1: how strongly the moons of Mars show. `clear` 0 … 1: how clearly worlds seen from space show. */
-  setLook(moons: number, clear: number): void;
+  /**
+   * Where the bodies of the sky on show hang (unit direction; `w` is the cosine of the angle
+   * round each that a cloud layer keeps clear, or 2 for none), kept up to date: a layer that
+   * never moves must not hide a moon for good.
+   */
+  readonly clearings: readonly THREE.Vector4[];
+  /**
+   * `clear` 0 … 1: how clearly worlds seen from space show (0 under a sky). `horizon`: the
+   * colour a body low in the sky sinks into.
+   */
+  setLook(clear: number, horizon: THREE.Color): void;
+  /** Show the bodies of `from`'s own sky at 1 - t and of `to`'s at t; every other world's are hidden. Null: space, which has none. */
+  setFixtures(from: WorldId | null, to: WorldId | null, t: number): void;
   setDetail(detail: number): void;
   setTime(seconds: number): void;
-  add(kind: WorldId): SkyBody;
+  /**
+   * Leave out of the frame what cannot be in the picture: every body that shows is one draw
+   * call, in a sky that may hang six, and a view takes in a fifth of the sky. `forward` is the
+   * way the camera looks (a unit vector), `halfAngle` the half-angle of a cone that holds its
+   * whole picture with room to spare, radians. A body is kept while any of what it draws (its
+   * `extent`) is inside that cone. Allocates nothing. (While the sky is turned the caller hands
+   * in pi, which keeps them all: a body stands where the sky stands and is seen turned.)
+   */
+  cull(forward: THREE.Vector3, halfAngle: number): void;
+  add(kind: WorldId | SkyBodyDef): SkyBody;
+  /**
+   * Build, without showing, what the sky needs for `world`: the bodies of its own sky and one
+   * of its family for the flight. True if anything was built that is not compiled yet.
+   */
+  prepare(world: WorldId): boolean;
+  /**
+   * The black hole on show, if there is one: writes where it stands (xyz, a unit vector) and
+   * its shadow's angular radius in radians (w) into `out`, and returns how much of it shows
+   * (0: there is none). One seen from space comes before one that hangs in a world's own sky.
+   */
+  hole(out: THREE.Vector4): number;
+  /**
+   * DEBUG: what hangs in the sky on show (the bodies of a world's own sky, while that sky is
+   * at least half of the blend), as its data hangs it: for a scripted browser to point a
+   * camera at each. Also `group.userData.fixtures`. A new list at every call.
+   */
+  fixtures(): SkyFixtureInfo[];
   dispose(): void;
 }
+
+/** One body of the sky on show: the world it is (or its family and place in the list), and where it hangs, degrees. */
+export interface SkyFixtureInfo {
+  name: string;
+  bearing: number;
+  elevation: number;
+  radius: number;
+}
+
+function shapeOf(def: SkyBodyDef): string {
+  if (def.family === 'lump') return `${def.seed}:${def.stretch.join(',')}`;
+  return def.family === 'wheel' ? String(def.width) : '';
+}
+
+function writeCover(cover: THREE.Vector4, entry: Entry | null): void {
+  if (entry) cover.set(entry.direction.x, entry.direction.y, entry.direction.z, entry.material.uniforms.uCos.value as number);
+  else cover.set(0, 0, 0, 2);
+}
+
+/** Stands in where the lump family must exist before anyone has asked for a lump. */
+const ANY_LUMP: SkyBodyDef = { family: 'lump', color: '#808080', stretch: [1, 1, 1], spin: 0, seed: 1 };
 
 export function createSkyBodies(): SkyBodies {
   const group = new THREE.Group();
   group.name = 'sky-bodies';
 
-  /* The moons of Mars. */
-  const moonMaterial = new THREE.ShaderMaterial({
-    name: 'OutpostMarsMoon',
-    vertexShader: BODY_VERTEX,
-    fragmentShader: MARS_MOON_FRAGMENT,
-    uniforms: {
-      uSunDirection: { value: SUN_DIRECTION.clone() },
-      // Under the bloom threshold on its own.
-      uColor: { value: linear('#fff3e4').multiplyScalar(0.86) },
-      uBrightness: { value: 0 },
-    },
-    ...SKY_FADE_BLENDING,
-    depthWrite: false,
-    fog: false,
-    toneMapped: false,
-  });
-  const moonGeometries: THREE.BufferGeometry[] = [];
-  const moons = MARS_MOONS.map((def) => {
-    const geometry = lumpGeometry(def.seed, def.stretch);
-    moonGeometries.push(geometry);
-    const mesh = new THREE.Mesh(geometry, moonMaterial);
-    mesh.name = 'sky-mars-moon';
-    mesh.position.copy(skyDirection(def.bearing, def.elevation)).multiplyScalar(DISTANCE);
-    mesh.scale.setScalar(DISTANCE * Math.tan(THREE.MathUtils.degToRad(def.radius)));
-    mesh.rotation.set(0.5 + def.seed, 0.9, 0.3);
-    mesh.frustumCulled = false;
-    mesh.renderOrder = SKY_ORDER.moonBehind;
-    group.add(mesh);
-    return mesh;
-  });
-  // Drawn once, dark, in the very first frames: the program is then compiled long before Mars.
-  let moonsWarm = false;
-  let moonsShown = false;
-  moons[0].onAfterRender = () => {
-    if (moonsWarm) return;
-    moonsWarm = true;
-    for (const mesh of moons) mesh.visible = moonsShown;
-  };
+  const cube = new THREE.BoxGeometry(2, 2, 2);
+  /** The geometries the meshed families keep for themselves: a lump's, a ring habitat's. */
+  const ownGeometries: THREE.BufferGeometry[] = [];
+  // Shared by every body: one write reaches all.
+  const horizon = { value: new THREE.Color() };
+  const detail = { value: 1 };
 
-  /* Worlds seen from space. */
-  const box = new THREE.BoxGeometry(2, 2, 2);
-  const night = linear(PALETTE.skyTop).lerp(linear(PALETTE.skyMid), 0.55);
-  const mars = WORLDS.mars.ground;
-  const worldUniforms: Record<WorldId, () => Record<string, THREE.IUniform>> = {
-    moon: () => ({
-      uGround: { value: linear(PALETTE.ground) },
-      uDark: { value: linear(PALETTE.groundDark) },
-      uLight: { value: linear(PALETTE.groundLight) },
-      uPit: { value: linear(PALETTE.crater) },
-      uNight: { value: night.clone() },
-    }),
-    mars: () => ({
-      uGround: { value: linear(mars.ground) },
-      uDark: { value: linear(mars.rockDark) },
-      uLight: { value: linear(mars.groundLight) },
-      uSand: { value: linear(mars.sand ?? PALETTE.sand) },
-      uCap: { value: linear(PALETTE.hull).lerp(linear(PALETTE.sand), 0.12) },
-      uAir: { value: linear(mars.horizon) },
-      uNight: { value: linear('#150b0c') },
-    }),
-  };
-  const worldFragments: Record<WorldId, string> = { moon: MOON_WORLD_FRAGMENT, mars: MARS_WORLD_FRAGMENT };
-
-  const pools: Record<WorldId, PooledWorld[]> = { moon: [], mars: [] };
-  const worlds: PooledWorld[] = [];
+  const entries: Entry[] = [];
+  const fixtures = new Map<WorldId, Entry[]>();
+  const compiled = new Set<Family>();
   const covers: [THREE.Vector4, THREE.Vector4] = [new THREE.Vector4(0, 0, 0, 2), new THREE.Vector4(0, 0, 0, 2)];
+  const clearings = Array.from({ length: CLEARINGS }, () => new THREE.Vector4(0, 0, 0, 2));
   let clear = 0;
-  let detail = 1;
+  let time = 0;
+  /** How much of each world's own sky shows. */
+  const weights = Object.fromEntries(WORLD_IDS.map((id) => [id, 0])) as Record<WorldId, number>;
+
+  const fragments: Record<Exclude<Family, 'lump' | 'wheel'>, string> = { rock: ROCK_FRAGMENT, gas: GAS_FRAGMENT, hole: HOLE_FRAGMENT };
+  const names: Record<Family, string> = {
+    rock: 'ZemanisterRockBody',
+    gas: 'ZemanisterGasBody',
+    hole: 'ZemanisterHoleBody',
+    lump: 'ZemanisterLumpBody',
+    wheel: 'ZemanisterWheelBody',
+  };
+
+  const createEntry = (family: Family, def: SkyBodyDef): Entry => {
+    let material: THREE.ShaderMaterial;
+    let mesh: THREE.Mesh;
+    if (family === 'lump') {
+      material = new THREE.ShaderMaterial({
+        name: names.lump,
+        vertexShader: LUMP_VERTEX,
+        fragmentShader: LUMP_FRAGMENT,
+        uniforms: lumpUniforms(),
+        ...SKY_FADE_BLENDING,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+      });
+      // A family whose shape is its data: a lump keeps its own geometry.
+      const lump = def.family === 'lump' ? def : (ANY_LUMP as typeof ANY_LUMP & { family: 'lump' });
+      const geometry = lumpGeometry(lump.seed, lump.stretch);
+      ownGeometries.push(geometry);
+      mesh = new THREE.Mesh(geometry, material);
+    } else if (family === 'wheel') {
+      material = new THREE.ShaderMaterial({
+        name: names.wheel,
+        vertexShader: WHEEL_VERTEX,
+        fragmentShader: WHEEL_FRAGMENT,
+        uniforms: wheelUniforms(),
+        ...SKY_FADE_BLENDING,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+      });
+      // The other: a ring habitat keeps a geometry of its own width. (It is only ever made from a ring's own data: the 1 is for the typing alone.)
+      const geometry = wheelGeometry(def.family === 'wheel' ? def.width : 1);
+      ownGeometries.push(geometry);
+      mesh = new THREE.Mesh(geometry, material);
+    } else {
+      const own = family === 'rock' ? rockUniforms() : family === 'gas' ? gasUniforms() : holeUniforms();
+      material = new THREE.ShaderMaterial({
+        name: names[family],
+        vertexShader: BODY_VERTEX,
+        fragmentShader: fragments[family],
+        uniforms: { ...bodyUniforms(horizon, detail), ...own },
+        side: THREE.BackSide,
+        ...SKY_FADE_BLENDING,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+      });
+      mesh = new THREE.Mesh(cube, material);
+    }
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    mesh.renderOrder = SKY_ORDER.world;
+    const entry: Entry = {
+      family,
+      mesh,
+      material,
+      def: null,
+      taken: false,
+      wanted: false,
+      fixture: null,
+      presence: 0,
+      direction: new THREE.Vector3(),
+      radius: 1,
+      open: 0,
+      roll: 0,
+      axis: NaN,
+      spin: 0,
+      daylight: 0,
+      shape: shapeOf(def),
+      extent: Math.PI,
+    };
+    group.add(mesh);
+    entries.push(entry);
+    return entry;
+  };
+
+  const turn = new THREE.Matrix4();
+  const inverse = new THREE.Quaternion();
+  const sunLocal = new THREE.Vector3();
+
+  /** Whatever of a body moves by itself: its turn about its axis, the swirl of a disc. */
+  const animate = (entry: Entry): void => {
+    const uniforms = entry.material.uniforms;
+    const def = entry.def;
+    if (!def) return;
+    if (def.family === 'rock') {
+      // The surface is looked up in the body's own axes: the opposite turn brings a point of the view there.
+      const matrix = uniforms.uTurn.value as THREE.Matrix3;
+      if (entry.spin !== 0) matrix.setFromMatrix4(turn.makeRotationAxis(ROCK_POLE, -entry.spin * time));
+      else matrix.identity();
+      (uniforms.uSunBody.value as THREE.Vector3).copy(uniforms.uSunDirection.value as THREE.Vector3).applyMatrix3(matrix);
+    } else if (def.family === 'gas') {
+      orientGas(uniforms, def.axis ?? 0, def.rings ? entry.open : GAS_TIP, entry.spin * time);
+    } else if (def.family === 'hole') {
+      orientHole(uniforms, entry.open);
+      uniforms.uSwirl.value = HOLE_SWIRL * time;
+    } else if (def.family === 'wheel') {
+      // Stood afresh from where it hangs and how far it is opened, or by its axis where one is given (nothing is kept): not before it has a place.
+      if (entry.direction.lengthSq() > 0) orientWheel(entry.mesh, entry.direction, entry.open, entry.roll, time * entry.spin, entry.axis);
+    } else {
+      entry.mesh.rotation.y = 0.9 + time * entry.spin;
+    }
+  };
+
+  /** Give an entry its data: colours, features, and what it starts with. */
+  const configure = (entry: Entry, def: SkyBodyDef): void => {
+    const uniforms = entry.material.uniforms;
+    entry.def = def;
+    entry.open = 0;
+    entry.spin = 0;
+    if (def.family === 'rock') {
+      configureRock(uniforms, def);
+      entry.spin = def.spin ?? 0;
+    } else if (def.family === 'gas') {
+      configureGas(uniforms, def);
+      entry.open = def.rings?.open ?? 0;
+      entry.spin = def.spin ?? 0;
+    } else if (def.family === 'hole') {
+      configureHole(uniforms, def);
+      entry.open = def.open;
+    } else if (def.family === 'wheel') {
+      configureWheel(uniforms, def);
+      entry.open = def.open;
+      entry.spin = def.spin ?? 0;
+    } else {
+      configureLump(uniforms, def);
+      entry.spin = def.spin;
+      entry.mesh.rotation.set(0.5 + def.seed, 0.9, 0.3);
+    }
+    animate(entry);
+  };
+
+  /** A free body of a family, or a new one. A lump or a ring habitat waiting in the pool serves only the same shape again. */
+  const acquire = (def: SkyBodyDef): Entry => {
+    const shape = shapeOf(def);
+    const free = entries.find((entry) => entry.family === def.family && !entry.taken && entry.shape === shape);
+    const entry = free ?? createEntry(def.family, def);
+    entry.taken = true;
+    entry.direction.set(0, 0, 0);
+    entry.roll = 0;
+    entry.axis = NaN;
+    entry.daylight = 0;
+    entry.material.uniforms.uDaylight.value = 0;
+    if (!meshed(entry.family)) entry.material.uniforms.uSink.value = 0;
+    configure(entry, def);
+    return entry;
+  };
 
   const updateCovers = (): void => {
-    let used = 0;
-    for (let i = 0; i < worlds.length && used < covers.length; i++) {
-      const world = worlds[i];
-      if (!world.taken || !world.wanted || clear <= 0 || world.direction.lengthSq() === 0) continue;
-      const direction = world.direction;
-      covers[used++].set(direction.x, direction.y, direction.z, world.material.uniforms.uCos.value as number);
+    let first: Entry | null = null;
+    let second: Entry | null = null;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      // A lump is a speck, a ring habitat is open in the middle, and a body in a day sky lets the sky through its dark side.
+      if (entry.presence <= 0 || meshed(entry.family) || entry.daylight > 0.5) continue;
+      if (!first || entry.radius > first.radius) {
+        second = first;
+        first = entry;
+      } else if (!second || entry.radius > second.radius) second = entry;
     }
-    for (; used < covers.length; used++) covers[used].set(0, 0, 0, 2);
+    writeCover(covers[0], first);
+    writeCover(covers[1], second);
+    // The clouds part round the bodies of the sky that is mostly on show.
+    let used = 0;
+    for (let i = 0; i < entries.length && used < CLEARINGS; i++) {
+      const entry = entries[i];
+      if (!entry.fixture || entry.presence < 0.5) continue;
+      const open = THREE.MathUtils.degToRad(entry.radius * 1.5 + 3.5);
+      clearings[used++].set(entry.direction.x, entry.direction.y, entry.direction.z, Math.cos(open));
+    }
+    for (; used < CLEARINGS; used++) clearings[used].set(0, 0, 0, 2);
   };
 
-  const refresh = (world: PooledWorld): void => {
-    // Not before its owner has said where it hangs.
-    const shown = world.taken && world.wanted && world.direction.lengthSq() > 0;
-    // Until it has been drawn once it stays in the frame, showing nothing, to get its program compiled.
-    world.mesh.visible = shown ? clear > 0 || !world.warm : !world.warm;
-    world.material.uniforms.uShow.value = shown ? clear : 0;
+  const refresh = (entry: Entry): void => {
+    // Not before its owner has said where it hangs. And a ring habitat at the widest a body can be is not drawn: that size
+    // is what an eye INSIDE the sphere that holds its floor circle is answered, where the mesh would be a ring as large
+    // as the eye is far from its middle and not the ring, whose own land is all round the eye there (`place`).
+    const placed = entry.taken && entry.wanted && entry.direction.lengthSq() > 0 && !(entry.family === 'wheel' && entry.radius >= MAX_RADIUS);
+    const amount = entry.fixture ? weights[entry.fixture] : clear;
+    entry.presence = placed ? amount : 0;
+    entry.mesh.visible = entry.presence > 0.002;
+    entry.material.uniforms.uShow.value = entry.presence;
+  };
+  const refreshAll = (): void => {
+    for (let i = 0; i < entries.length; i++) refresh(entries[i]);
     updateCovers();
   };
 
-  const createWorld = (kind: WorldId): PooledWorld => {
-    const material = new THREE.ShaderMaterial({
-      name: kind === 'moon' ? 'OutpostMoonFromSpace' : 'OutpostMarsFromSpace',
-      vertexShader: WORLD_VERTEX,
-      fragmentShader: worldFragments[kind],
-      uniforms: {
-        ...worldUniforms[kind](),
-        uSin: { value: 0.01 },
-        uCos: { value: 1 },
-        uNear: { value: 100 },
-        uSpread: { value: 1 },
-        uSunDirection: { value: SUN_DIRECTION.clone() },
-        uShow: { value: 0 },
-        uDetail: { value: detail },
-      },
-      side: THREE.BackSide,
-      ...SKY_FADE_BLENDING,
-      depthWrite: false,
-      fog: false,
-      toneMapped: false,
-    });
-    const mesh = new THREE.Mesh(box, material);
-    mesh.name = `sky-world:${kind}`;
-    mesh.frustumCulled = false;
-    mesh.renderOrder = SKY_ORDER.world;
-    const world: PooledWorld = { mesh, material, taken: false, wanted: false, warm: false, direction: new THREE.Vector3() };
-    mesh.onAfterRender = () => {
-      if (world.warm) return;
-      world.warm = true;
-      refresh(world);
-    };
-    refresh(world);
-    group.add(mesh);
-    pools[kind].push(world);
-    worlds.push(world);
-    return world;
-  };
-  // One of each from the start, so the flight's two are compiled before anyone flies.
-  createWorld('moon');
-  createWorld('mars');
+  // The two small families exist from the start, so they are compiled with the rest of the sky
+  // at boot: the Earth over the moon is a rock, and the first flight must not wait for either.
+  createEntry('rock', WORLDS[HOME_WORLD].sky.space);
+  createEntry('lump', ANY_LUMP);
+  compiled.add('rock');
+  compiled.add('lump');
 
   const aim = new THREE.Vector3();
   const back = new THREE.Vector3();
@@ -516,17 +397,79 @@ export function createSkyBodies(): SkyBodies {
   const up = new THREE.Vector3();
   const basis = new THREE.Matrix4();
   const swing = new THREE.Quaternion();
-  const inverse = new THREE.Quaternion();
 
-  const place = (world: PooledWorld, direction: Vec3Like, angularRadiusDeg: number): void => {
+  /** The square (or the whole cube) a body is drawn on: wide enough for its rings, its disc, its glow. */
+  const fit = (entry: Entry): void => {
+    const def = entry.def;
+    if (!def) return;
+    if (def.family === 'lump') {
+      // A lump has no square to fit; twice its radius covers the longest of its stretches.
+      entry.extent = THREE.MathUtils.degToRad(entry.radius) * 2;
+      return;
+    }
+    if (def.family === 'wheel') {
+      // No square either. Its floor circle is the sine of its radius away from its middle (`place`), the corner of its hull a little more.
+      const sine = Math.sin(THREE.MathUtils.degToRad(entry.radius)) * wheelReach(def.width);
+      entry.extent = sine < 0.999 ? Math.asin(sine) : Math.PI;
+      return;
+    }
+    let reach = 1;
+    if (def.family === 'rock') reach = def.air?.glow ? 1 + ROCK_GLOW_REACH : 1;
+    else if (def.family === 'gas') reach = Math.max(1 + GAS_GLOW_REACH, def.rings && def.rings.drawn !== false ? def.rings.outer : 0);
+    // The far side of a hole's disc is bent into view a little beyond where the disc itself ends.
+    else reach = def.outer * 1.25;
+    // Air is a thin skin: from close by its glow must not swell with the globe.
+    const thin = THREE.MathUtils.lerp(1, 0.3, THREE.MathUtils.smoothstep(entry.radius, 25, 60));
+    entry.material.uniforms.uReach.value = (def.family === 'rock' ? ROCK_GLOW_REACH : GAS_GLOW_REACH) * thin;
+    const sine = Math.sin(THREE.MathUtils.degToRad(entry.radius)) * reach;
+    // A few pixels to spare for the smoothed edge.
+    const half = sine < 0.999 ? Math.asin(sine) * 1.01 + 0.006 : Math.PI;
+    entry.material.uniforms.uExtent.value = half < MAX_SQUARE ? Math.tan(half) : 0;
+    entry.extent = half;
+  };
+
+  const place = (entry: Entry, direction: Vec3Like, angularRadiusDeg: number): void => {
     aim.set(direction.x, direction.y, direction.z);
     const length = aim.length();
     // A direction of no length, or a size that is not a number, says nothing: keep what it had.
     if (!(length > 1e-9) || !Number.isFinite(length) || !Number.isFinite(angularRadiusDeg)) return;
     aim.divideScalar(length);
+    const mesh = entry.mesh;
+    const first = entry.direction.lengthSq() === 0;
+    /** It stood at the widest a body can be, where a ring habitat is not drawn (`refresh`). */
+    const widest = entry.radius >= MAX_RADIUS;
+    entry.radius = THREE.MathUtils.clamp(angularRadiusDeg, 0.01, MAX_RADIUS);
+    const radius = THREE.MathUtils.degToRad(entry.radius);
+    const uniforms = entry.material.uniforms;
 
-    const mesh = world.mesh;
-    const first = world.direction.lengthSq() === 0;
+    if (entry.family === 'lump') {
+      // A real mesh, far enough out that only its angular size matters.
+      mesh.position.copy(aim).multiplyScalar(SKY_DISTANCE);
+      mesh.scale.setScalar(SKY_DISTANCE * Math.tan(radius));
+      entry.direction.copy(aim);
+      // How much of the sky it takes, so that the view can leave it out (`cull`). Reckoned, not driven: nobody has yet turned away from a lump and back.
+      fit(entry);
+      if (first) refresh(entry);
+      updateCovers();
+      return;
+    }
+    if (entry.family === 'wheel') {
+      // A real mesh too, and not a speck: its radius is that of the sphere that holds its floor
+      // circle (the sine, not the tangent), which makes it the true picture of a ring that far
+      // off at any size short of the widest. At the widest the eye is inside that sphere and no
+      // size is the ring's picture: it is not drawn there, so `refresh` is asked again whenever
+      // it comes to that size or leaves it (and at no other time: it would undo the view's cull).
+      // Where it hangs is also how it stands and how much of the sky it takes.
+      mesh.position.copy(aim).multiplyScalar(SKY_DISTANCE);
+      mesh.scale.setScalar(SKY_DISTANCE * Math.sin(radius));
+      entry.direction.copy(aim);
+      fit(entry);
+      animate(entry);
+      if (first || widest !== entry.radius >= MAX_RADIUS) refresh(entry);
+      updateCovers();
+      return;
+    }
+
     if (first) {
       // First placed: the face turned to the camera stands upright. Straight above or below,
       // "up" on the disc is north.
@@ -540,87 +483,210 @@ export function createSkyBodies(): SkyBodies {
       mesh.quaternion.setFromRotationMatrix(basis);
     } else {
       // Moved: carry the same face along by the shortest turn, so it neither spins nor flips.
-      swing.setFromUnitVectors(world.direction, aim);
+      swing.setFromUnitVectors(entry.direction, aim);
       mesh.quaternion.premultiply(swing).normalize();
     }
-    world.direction.copy(aim);
+    entry.direction.copy(aim);
 
-    const radius = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(angularRadiusDeg, 0.01, MAX_WORLD_RADIUS));
-    const uniforms = world.material.uniforms;
     const sine = Math.sin(radius);
     uniforms.uSin.value = sine;
     uniforms.uCos.value = Math.cos(radius);
     // Height above the surface in radii: what one pixel's angle spans on the ground straight below.
     uniforms.uNear.value = 1 / sine - 1;
     // A far disc keeps one facet size all over; close up, the ground towards the limb is far coarser per pixel.
-    uniforms.uSpread.value = THREE.MathUtils.lerp(1, 64, THREE.MathUtils.smoothstep(angularRadiusDeg, 25, 50));
+    uniforms.uSpread.value = THREE.MathUtils.lerp(1, 64, THREE.MathUtils.smoothstep(entry.radius, 25, 50));
     inverse.copy(mesh.quaternion).invert();
-    (uniforms.uSunDirection.value as THREE.Vector3).copy(SUN_DIRECTION).applyQuaternion(inverse);
+    (uniforms.uSunDirection.value as THREE.Vector3).copy(sunLocal.copy(SUN_DIRECTION).applyQuaternion(inverse));
+    fit(entry);
+    animate(entry);
     // It was held back until it had a place.
-    if (first) refresh(world);
-    else updateCovers();
+    if (first) refresh(entry);
+    updateCovers();
   };
 
-  const release = (world: PooledWorld): void => {
-    world.taken = false;
-    world.wanted = false;
-    world.direction.set(0, 0, 0);
-    refresh(world);
+  const release = (entry: Entry): void => {
+    entry.taken = false;
+    entry.wanted = false;
+    entry.def = null;
+    entry.direction.set(0, 0, 0);
+    refresh(entry);
+    updateCovers();
   };
+
+  const bodyOf = (kind: WorldId | SkyBodyDef): SkyBodyDef => (typeof kind === 'string' ? WORLDS[kind].sky.space : kind);
+
+  /** The bodies of a world's own sky, hung where its look says; built the first time they are asked for. */
+  const fixturesOf = (world: WorldId): Entry[] => {
+    let list = fixtures.get(world);
+    if (list) return list;
+    list = [];
+    fixtures.set(world, list);
+    const defs: readonly SkyFixtureDef[] = WORLDS[world].sky.bodies ?? [];
+    defs.forEach((fixture, index) => {
+      const entry = acquire(bodyOf(fixture.body));
+      entry.fixture = world;
+      entry.wanted = true;
+      entry.mesh.name = `sky-fixture:${world}:${index}`;
+      entry.mesh.renderOrder = SKY_ORDER.fixture + index;
+      entry.daylight = fixture.daylight ?? 0;
+      entry.material.uniforms.uDaylight.value = entry.daylight;
+      if (!meshed(entry.family)) entry.material.uniforms.uSink.value = fixture.sink ?? 0;
+      // A ring habitat's roll is part of how it is stood (bodies/wheel.ts); a round body's is a turn of its face, below.
+      if (entry.family === 'wheel') entry.roll = fixture.roll ?? 0;
+      place(entry, skyDirection(fixture.bearing, fixture.elevation), fixture.radius);
+      if (fixture.roll && !meshed(entry.family)) {
+        entry.mesh.rotateZ(THREE.MathUtils.degToRad(fixture.roll));
+        // The sun is kept in the body's own axes, which have just turned.
+        place(entry, entry.direction, fixture.radius);
+      }
+      list!.push(entry);
+    });
+    return list;
+  };
+
+  const shown = (): SkyFixtureInfo[] => {
+    const list: SkyFixtureInfo[] = [];
+    for (const [world, hung] of fixtures) {
+      if (weights[world] < 0.5) continue;
+      const defs: readonly SkyFixtureDef[] = WORLDS[world].sky.bodies ?? [];
+      for (let index = 0; index < hung.length; index++) {
+        const { body, bearing, elevation, radius } = defs[index];
+        list.push({ name: typeof body === 'string' ? body : `${body.family}:${index}`, bearing, elevation, radius });
+      }
+    }
+    return list;
+  };
+  // DEBUG: read by a test through the scene, which the sky's own system object does not offer:
+  // `__zemanister.ctx.scene.getObjectByName('sky-bodies').userData.fixtures`. Not enumerable: a
+  // copy or a dump of the group's userData never meets it.
+  Object.defineProperty(group.userData, 'fixtures', { get: shown });
 
   return {
     group,
     covers,
-    setLook(moonAmount, clearAmount) {
-      moonMaterial.uniforms.uBrightness.value = moonAmount;
-      moonsShown = moonAmount > 0.002;
-      for (let i = 0; i < moons.length; i++) moons[i].visible = moonsShown || !moonsWarm;
-
+    clearings,
+    setLook(clearAmount, horizonColor) {
+      horizon.value.copy(horizonColor);
       // Worlds resolve out of the sky early in a blend, so few stars are ever seen through them.
       const next = THREE.MathUtils.smoothstep(clearAmount, 0, 0.6);
       if (next === clear) return;
       clear = next;
-      for (let i = 0; i < worlds.length; i++) refresh(worlds[i]);
+      refreshAll();
+    },
+    setFixtures(from, to, t) {
+      for (let i = 0; i < WORLD_IDS.length; i++) weights[WORLD_IDS[i]] = 0;
+      if (from) weights[from] = from === to ? 1 : 1 - t;
+      if (to && to !== from) weights[to] = t;
+      // First sight of a sky nobody prepared: its bodies are built here, and compile as they are drawn.
+      if (from && weights[from] > 0) fixturesOf(from);
+      if (to && weights[to] > 0) fixturesOf(to);
+      refreshAll();
     },
     setDetail(value) {
-      detail = value;
-      for (const world of worlds) world.material.uniforms.uDetail.value = value;
+      detail.value = value;
+    },
+    cull(forward, halfAngle) {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        // What `refresh` has hidden stays hidden: it is not on show at all.
+        if (entry.presence <= 0.002) continue;
+        const limit = halfAngle + entry.extent;
+        entry.mesh.visible = limit >= Math.PI || forward.dot(entry.direction) > Math.cos(limit);
+      }
     },
     setTime(seconds) {
-      // A slow tumble; the facets catch the sun in turn.
-      for (let i = 0; i < moons.length; i++) moons[i].rotation.y = 0.9 + seconds * MARS_MOONS[i].spin;
+      time = seconds;
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (entry.presence > 0 && (entry.spin !== 0 || entry.family === 'hole')) animate(entry);
+      }
     },
     add(kind) {
-      const world = pools[kind].find((entry) => !entry.taken) ?? createWorld(kind);
-      world.taken = true;
-      world.wanted = true;
-      refresh(world);
+      const entry = acquire(bodyOf(kind));
+      entry.fixture = null;
+      entry.wanted = true;
+      entry.mesh.name = `sky-world:${typeof kind === 'string' ? kind : kind.family}`;
+      entry.mesh.renderOrder = SKY_ORDER.world;
+      refresh(entry);
       let alive = true;
       return {
-        object: world.mesh,
+        object: entry.mesh,
         set(direction, angularRadiusDeg) {
-          if (alive) place(world, direction, angularRadiusDeg);
+          if (alive) place(entry, direction, angularRadiusDeg);
+        },
+        get open() {
+          return alive ? entry.open : 0;
+        },
+        set open(value: number) {
+          const def = entry.def;
+          // Only rings, a hole's disc and a ring habitat open; on anything else the number means nothing.
+          if (!alive || !def || !Number.isFinite(value)) return;
+          if (!(def.family === 'hole' || def.family === 'wheel' || (def.family === 'gas' && (def as GasBodyDef).rings))) return;
+          entry.open = THREE.MathUtils.clamp(value, 0, 90);
+          animate(entry);
+        },
+        get axis() {
+          return alive ? entry.axis : NaN;
+        },
+        set axis(value: number) {
+          // Only a ring habitat has an axis to be told; anything that is not a number means none.
+          if (!alive || entry.family !== 'wheel') return;
+          entry.axis = Number.isFinite(value) ? value : NaN;
+          animate(entry);
         },
         get visible() {
-          return alive && world.wanted;
+          return alive && entry.wanted;
         },
         set visible(value: boolean) {
           if (!alive) return;
-          world.wanted = value;
-          refresh(world);
+          entry.wanted = value;
+          refresh(entry);
+          updateCovers();
         },
         dispose() {
           if (!alive) return;
           alive = false;
-          release(world);
+          release(entry);
         },
       };
     },
+    prepare(world) {
+      const needed = new Set<Family>();
+      for (const entry of fixturesOf(world)) needed.add(entry.family);
+      const space = WORLDS[world].sky.space;
+      needed.add(space.family);
+      // One of the world's own family (and, for a ring habitat, of its own shape) waits in the pool, so the flight's body is compiled too.
+      const shape = shapeOf(space);
+      if (space.family !== 'lump' && !entries.some((entry) => entry.family === space.family && !entry.fixture && entry.shape === shape)) {
+        createEntry(space.family, space);
+      }
+      let fresh = false;
+      for (const family of needed) {
+        if (compiled.has(family)) continue;
+        compiled.add(family);
+        fresh = true;
+      }
+      return fresh;
+    },
+    hole(out) {
+      // The hole a flight is bound for comes before the small one that hangs in Pluto's sky:
+      // leaving Pluto for the hole, the stars bend round the one ahead as soon as it shows.
+      let found: Entry | null = null;
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (entry.family !== 'hole' || entry.presence <= 0) continue;
+        if (!found || !entry.fixture) found = entry;
+        if (!entry.fixture) break;
+      }
+      if (!found) return 0;
+      out.set(found.direction.x, found.direction.y, found.direction.z, THREE.MathUtils.degToRad(found.radius));
+      return found.presence;
+    },
+    fixtures: shown,
     dispose() {
-      box.dispose();
-      moonMaterial.dispose();
-      for (const geometry of moonGeometries) geometry.dispose();
-      for (const world of worlds) world.material.dispose();
+      cube.dispose();
+      for (const geometry of ownGeometries) geometry.dispose();
+      for (const entry of entries) entry.material.dispose();
     },
   };
 }

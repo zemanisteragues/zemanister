@@ -1,14 +1,21 @@
 /**
- * The light rig: one shadow-casting sun, a cool hemisphere fill and a faint planet-shine
- * from the north, plus the distance fog.
+ * The light rig: one shadow-casting sun, a hemisphere fill and a faint second light from
+ * wherever the look says (the Earth over the moon, a big moon, a glow), plus the distance fog.
  *
  * The sun's shadow box follows the rover. It moves in whole shadow-map texels (so edges do
  * not crawl while driving) and grows in two discrete steps when the camera pulls far away,
  * so the intro sweep and overview shots still have shadows everywhere they look.
+ *
+ * Driven out over a world that ends in its own curve (src/contract/edge.ts) the sun's shadows
+ * fade with the bend's weight and are gone where the rover is on its own dome: shadows are
+ * cast in the world as it stands, and the long ones of what stands near the rim reach the
+ * bare ground out there at one bearing and not at the opposite one. With none, the two sides
+ * of the carry are lit alike. (The lights themselves stay where they are: see `SKY_SINK`.)
  */
 import * as THREE from 'three';
-import type { GameContext, QualitySettings, Vec3Like } from '../../types';
-import { SKY_LOOKS, type SkyLook } from './looks';
+import { edge } from '../../core/edge';
+import type { GameContext, QualitySettings, SkyLight, Vec3Like } from '../../types';
+import type { SkyLook } from './looks';
 import { PLANET_DIRECTION, SUN_DIRECTION } from './shared';
 
 /** Edge length of the shadow box per coverage level, metres. Level 0 is the driving view. */
@@ -28,7 +35,7 @@ const SHADOW_FAR = 990;
 const FOG_LIFT_FROM = 20;
 
 /** Marker so the shader patch is applied once, even across hot reloads. */
-const FADE_MARK = 'outpostShadowEdge';
+const FADE_MARK = 'zemanisterShadowEdge';
 
 /**
  * Fade the sun's shadows out towards the border of the shadow box. Without this the box
@@ -55,10 +62,22 @@ export interface Lighting {
    * fog, would make three rebuild every lit program.
    */
   apply(look: Readonly<SkyLook>): void;
+  /**
+   * Lightning: the fill brightens by `amount` (0: as the look has it). The fill's level only:
+   * no light is added, so nothing is recompiled.
+   */
+  setFlash(amount: number): void;
+  /** The lights as they are now: live objects, for shaders that light themselves. */
+  readonly light: SkyLight;
   /** Centre the shadows on `point` (read every frame, so a moving object is followed); null follows the rover. */
   setFocus(point: Vec3Like | null): void;
   dispose(): void;
 }
+
+/** How much brighter the fill is at the height of a full flash. */
+const FLASH_FILL = 1.8;
+/** The second light stands this far out along its direction: only the direction matters. */
+const SHINE_DISTANCE = 100;
 
 export function createLighting(ctx: GameContext): Lighting {
   const { scene, camera } = ctx;
@@ -70,10 +89,12 @@ export function createLighting(ctx: GameContext): Lighting {
   sun.name = 'sun';
   const hemisphere = new THREE.HemisphereLight();
   hemisphere.name = 'sky-fill';
-  // From where the home planet hangs: gives the faces turned away from the sun some shape.
+  // From wherever the look says (over the moon: where the Earth hangs): gives the faces turned
+  // away from the sun some shape.
   const planetShine = new THREE.DirectionalLight();
   planetShine.name = 'planet-shine';
-  planetShine.position.copy(PLANET_DIRECTION).multiplyScalar(100);
+  const shineDirection = PLANET_DIRECTION.clone();
+  planetShine.position.copy(shineDirection).multiplyScalar(SHINE_DISTANCE);
 
   // Somewhere sensible until the first update() moves the rig onto the rover.
   sun.position.copy(SUN_DIRECTION).multiplyScalar(SUN_DISTANCE);
@@ -141,26 +162,53 @@ export function createLighting(ctx: GameContext): Lighting {
   };
   applyQuality(ctx.quality.settings);
 
+  let fill = 1;
+  let flash = 0;
+  /** How dark the look's shadows are; what is drawn is this less the bend's weight (see the header). */
+  let shadowStrength = 1;
+  /** 1 on the plain, 0 where the rover is on its own dome. (A weight that is no number takes nothing away.) */
+  const shadowShare = (): number => (edge.weight > 0 ? 1 - Math.min(edge.weight, 1) : 1);
   const apply = (look: Readonly<SkyLook>): void => {
     sun.color.copy(look.sunColor);
     sun.intensity = look.sunIntensity;
-    shadow.intensity = look.shadow;
+    shadowStrength = look.shadow;
+    shadow.intensity = shadowStrength * shadowShare();
     hemisphere.color.copy(look.fillSky);
     hemisphere.groundColor.copy(look.fillGround);
-    hemisphere.intensity = look.fillIntensity;
+    fill = look.fillIntensity;
+    hemisphere.intensity = fill * (1 + FLASH_FILL * flash);
     planetShine.color.copy(look.shineColor);
     planetShine.intensity = look.shineIntensity;
+    shineDirection.copy(look.shineDirection);
+    planetShine.position.copy(shineDirection).multiplyScalar(SHINE_DISTANCE);
     fog.color.copy(look.fog);
     fogNear = look.fogNear;
     fogFar = look.fogFar;
     // At once, not at the next update: a look can change while the game is paused.
     placeFog();
   };
-  apply(SKY_LOOKS.moon);
+
+  const light: SkyLight = {
+    sunColor: sun.color,
+    get sunIntensity() {
+      return sun.intensity;
+    },
+    shineDirection,
+    shineColor: planetShine.color,
+    get shineIntensity() {
+      return planetShine.intensity;
+    },
+    fogColor: fog.color,
+  };
 
   return {
     applyQuality,
     apply,
+    setFlash(amount) {
+      flash = amount;
+      hemisphere.intensity = fill * (1 + FLASH_FILL * flash);
+    },
+    light,
     setFocus(point) {
       focusPoint = point;
     },
@@ -177,8 +225,13 @@ export function createLighting(ctx: GameContext): Lighting {
         focus.y = 0;
       }
 
+      // (A rover carried round its world takes the camera with it in the same step, so this
+      // distance is the one it was: the level does not change for the frame of a carry.)
       const next = pickLevel(camera.position.distanceTo(focus));
       if (next !== level) setLevel(next);
+
+      // A level of the shadow only: nothing is recompiled. Times 1 on the plain: the look's own.
+      shadow.intensity = shadowStrength * shadowShare();
 
       lift = Math.max(0, camera.position.y - FOG_LIFT_FROM);
       placeFog();

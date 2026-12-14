@@ -70,6 +70,17 @@ export function groundOf(ctx: GameContext, world: WorldId = 'moon'): Ground {
   };
 }
 
+/**
+ * Metres from (x, z) to the edge of the disc a world's settlement stands on
+ * (`WorldDef.life.settlement`), negative on it; Infinity on a world that has none. The disc is
+ * found ground, chosen long after the rocks were strewn, and the settlement's own things are
+ * stood on it without asking what already lies there: no boulder, pile or loose stone stays.
+ */
+export function settlementGap(world: WorldId, x: number, z: number): number {
+  const disc = WORLDS[world].life.settlement;
+  return disc ? Math.hypot(x - disc.center[0], z - disc.center[1]) - disc.radius : Infinity;
+}
+
 /* ------------------------------------------------------------------- site */
 
 export interface Claim {
@@ -93,15 +104,32 @@ export interface Site {
   claimGap(x: number, z: number, radius: number): number;
   /** Reserve a circle of ground (a discovery, an obstacle) so later things keep clear of it. */
   claim(x: number, z: number, radius: number): void;
+  /** Every circle claimed so far (the live list: it grows with `claim`). */
+  readonly claims: readonly Claim[];
   /** Height range of the ground under a circle, sampled on a small grid. */
   relief(x: number, z: number, radius: number): { min: number; max: number };
   /** Metres to the nearest strip that must stay bare (`ground.clear`); negative on one, Infinity where there is none. */
   clearGap(x: number, z: number): number;
+  /**
+   * Something of `radius` can stand at (x, z): there is ground under all of it, and it is not
+   * molten or under a liquid. Always true on a site made without a `firm` test (the moon and
+   * Mars, which are ground all over).
+   */
+  firm(x: number, z: number, radius?: number): boolean;
 }
 
-export function createSite(ctx: GameContext, ground: Ground = groundOf(ctx)): Site {
+export interface SiteOptions {
+  /** The test behind `Site.firm`, for a world with voids, lava or water. */
+  firm?(x: number, z: number, radius: number): boolean;
+}
+
+const ALWAYS_FIRM = (): boolean => true;
+
+export function createSite(ctx: GameContext, ground: Ground = groundOf(ctx), opts: SiteOptions = {}): Site {
   const terrain = ctx.terrain;
   const claims: Claim[] = [];
+  noteClaims(ground.world, claims);
+  const firm = opts.firm;
   // Bounding boxes let most road tests end after four comparisons.
   const boxes = ground.paths.map((path) => {
     let x0 = Infinity;
@@ -157,6 +185,7 @@ export function createSite(ctx: GameContext, ground: Ground = groundOf(ctx)): Si
     claim(x, z, radius) {
       claims.push({ x, z, radius });
     },
+    claims,
     relief(x, z, radius) {
       let min = Infinity;
       let max = -Infinity;
@@ -177,7 +206,168 @@ export function createSite(ctx: GameContext, ground: Ground = groundOf(ctx)): Si
       }
       return nearest;
     },
+    firm: firm ? (x, z, radius = 0) => firm(x, z, radius) : ALWAYS_FIRM,
   };
+}
+
+/* ----------------------------------------------------------------- claims */
+
+/** Distances `scatterClaims` reports are capped here, metres (the plant fence looks no further). */
+export const CLAIM_REACH = 16;
+/** Edge of a bucket of the lookup, metres. */
+const CLAIM_CELL = 8;
+/**
+ * Added to every radius the plant fence is told: it reads the answer on a 2 m lattice, and a
+ * circle of less than 1.42 m can lie between four lattice points and never be seen.
+ */
+export const CLAIM_SLACK = 0.5;
+
+interface Stone {
+  x: number;
+  z: number;
+  size: number;
+  pile: boolean;
+}
+
+interface WorldClaims {
+  /** The scatter site's claimed circles, and the boulders and piles put down (live lists: they grow while a world is dressed). */
+  claims: readonly Claim[] | null;
+  stones: readonly Stone[] | null;
+  /** Reach of a pile at size 1, as its builder gave it. */
+  pileReach: number;
+  /** Distance functions of streamed layers (a rock field built by cell). */
+  others: ((x: number, z: number) => number)[];
+  /** The lookup, and how many circles it was built from: built again when that changes. */
+  buckets: Map<number, Float32Array> | null;
+  counted: number;
+  /** Metres added to every radius (CLAIM_SLACK for what the plant fence reads). */
+  slack: number;
+}
+
+const claimed = new Map<WorldId, WorldClaims>();
+
+function claimsOf(world: WorldId): WorldClaims {
+  let entry = claimed.get(world);
+  if (!entry) {
+    entry = { claims: null, stones: null, pileReach: 3.1, others: [], buckets: null, counted: -1, slack: CLAIM_SLACK };
+    claimed.set(world, entry);
+  }
+  return entry;
+}
+
+/** A world has one scatter site: a new one (the world was loaded again) takes the old one's place. */
+function noteClaims(world: WorldId, claims: readonly Claim[]): void {
+  const entry = claimsOf(world);
+  entry.claims = claims;
+  entry.buckets = null;
+}
+
+/** The boulders and piles a world's `Stones` put down (called by `createStones`); `null` when they are disposed of. */
+export function noteStones(world: WorldId, stones: readonly Stone[] | null, pileReach: number): void {
+  const entry = claimsOf(world);
+  entry.stones = stones;
+  entry.pileReach = pileReach;
+  entry.buckets = null;
+}
+
+/**
+ * Add a distance function to a world's claims: metres from (x, z) to the nearest thing it
+ * stands for, 0 or less on it (a rock field built by cell answers for cells that are not
+ * built too). Returns its removal.
+ */
+export function registerClaims(world: WorldId, gap: (x: number, z: number) => number): () => void {
+  const entry = claimsOf(world);
+  entry.others.push(gap);
+  return () => {
+    const i = entry.others.indexOf(gap);
+    if (i >= 0) entry.others.splice(i, 1);
+  };
+}
+
+const bucketKey = (ix: number, iz: number): number => (ix + 4096) * 8192 + iz + 4096;
+
+/**
+ * A fast "how far is the nearest claimed circle" over a live list of claims: metres from
+ * (x, z) to the nearest circle's edge, 0 or less inside one, capped at CLAIM_REACH. The lookup
+ * is built on the first call and again whenever the list has grown. For asking many points
+ * against many claims (a rock field built by cell); `Site.claimGap` is the exact, slow way.
+ */
+export function claimLookup(claims: readonly Claim[]): (x: number, z: number) => number {
+  const entry: WorldClaims = { claims, stones: null, pileReach: 0, others: [], buckets: null, counted: -1, slack: 0 };
+  return (x, z) => nearestClaim(entry, x, z);
+}
+
+/** Every circle filed under each bucket it could be the nearest thing for, as [x, z, radius, …]. */
+function fileClaims(entry: WorldClaims): Map<number, Float32Array> {
+  const lists = new Map<number, number[]>();
+  const file = (x: number, z: number, radius: number): void => {
+    const reach = radius + CLAIM_REACH;
+    const x1 = Math.floor((x + reach) / CLAIM_CELL);
+    const z1 = Math.floor((z + reach) / CLAIM_CELL);
+    for (let ix = Math.floor((x - reach) / CLAIM_CELL); ix <= x1; ix++) {
+      for (let iz = Math.floor((z - reach) / CLAIM_CELL); iz <= z1; iz++) {
+        const key = bucketKey(ix, iz);
+        let list = lists.get(key);
+        if (!list) {
+          list = [];
+          lists.set(key, list);
+        }
+        list.push(x, z, radius);
+      }
+    }
+  };
+  const slack = entry.slack;
+  for (const claim of entry.claims ?? []) file(claim.x, claim.z, claim.radius + slack);
+  // A kit rock of radius 1 has corners as far as 1.2 from its middle.
+  for (const stone of entry.stones ?? []) file(stone.x, stone.z, (stone.pile ? stone.size * entry.pileReach : stone.size * 1.2) + slack);
+  const buckets = new Map<number, Float32Array>();
+  for (const [key, list] of lists) buckets.set(key, Float32Array.from(list));
+  return buckets;
+}
+
+/**
+ * What the open ground of a world is taken by, as a distance: metres from (x, z) to the
+ * nearest ground the scatter has claimed (a sign and its sight line, a lamp, a trail, a find,
+ * the mouth of a fork) or to the nearest boulder or pile, 0 or less on it, capped at
+ * CLAIM_REACH. Every circle is taken half a metre larger than it is (CLAIM_SLACK), so that the
+ * fence's 2 m lattice cannot miss a small one. For the plant fence, so that nothing grows
+ * through a rock:
+ *
+ *   makeFence(ctx, 'moon', { gap: scatterClaims('moon') })
+ *
+ * It reads the world's scatter as it stands when asked (make the fence's first use after the
+ * world is dressed), answers for streamed rock fields in cells that are not built, costs one
+ * small lookup per call and allocates nothing. A world nothing was scattered on answers
+ * CLAIM_REACH everywhere.
+ */
+export function scatterClaims(world: WorldId): (x: number, z: number) => number {
+  const entry = claimsOf(world);
+  return (x, z) => nearestClaim(entry, x, z);
+}
+
+function nearestClaim(entry: WorldClaims, x: number, z: number): number {
+  const count = (entry.claims?.length ?? 0) + (entry.stones?.length ?? 0);
+  if (!entry.buckets || entry.counted !== count) {
+    entry.buckets = fileClaims(entry);
+    entry.counted = count;
+  }
+  let nearest = CLAIM_REACH;
+  const list = entry.buckets.get(bucketKey(Math.floor(x / CLAIM_CELL), Math.floor(z / CLAIM_CELL)));
+  if (list) {
+    for (let i = 0; i < list.length; i += 3) {
+      const dx = x - list[i];
+      const dz = z - list[i + 1];
+      const reach = nearest + list[i + 2];
+      if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue;
+      const gap = Math.sqrt(dx * dx + dz * dz) - list[i + 2];
+      if (gap < nearest) nearest = gap;
+    }
+  }
+  for (let i = 0; i < entry.others.length; i++) {
+    const gap = entry.others[i](x, z);
+    if (gap < nearest) nearest = gap;
+  }
+  return nearest;
 }
 
 function distanceSqToSegment(ax: number, az: number, bx: number, bz: number, x: number, z: number): number {

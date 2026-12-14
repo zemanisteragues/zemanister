@@ -290,8 +290,11 @@ export function placed(stage: Stage, xf: Xf, build: () => void): void {
   stage.decal.pop();
 }
 
-/** A collision drum (upright cylinder) centred on a point of the stage's current local space. */
-export function drum(stage: Stage, at: V3, halfHeight: number, radius: number): void {
+/**
+ * A collision drum (upright cylinder) centred on a point of the stage's current local space.
+ * Returns its place in `stage.solids`, for whoever needs to find the collider made from it.
+ */
+export function drum(stage: Stage, at: V3, halfHeight: number, radius: number): number {
   const p = stage.paint.point(at[0], at[1], at[2]);
-  stage.solids.push({ kind: 'cylinder', x: p.x, y: p.y, z: p.z, halfHeight, radius });
+  return stage.solids.push({ kind: 'cylinder', x: p.x, y: p.y, z: p.z, halfHeight, radius }) - 1;
 }

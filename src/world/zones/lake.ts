@@ -23,11 +23,13 @@
  * over the lip, and the score is how far from the lip the rover hits the water.
  */
 import * as THREE from 'three';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import { PALETTE } from '../../config';
 import { formatResult } from '../../core/activities';
+import { carveBreakable } from '../breakage';
 import { makeTextMaterial, makeTextPanel } from '../text';
 import { createPropSet, makeBall, makeFlag, makeGateway, makeHabitat, makeRamp } from '../props';
-import type { ActivityDef, AudioSystem, CardData, GameContext, Interactable, RoverSystem, SfxName, System, WaterSystem } from '../../types';
+import type { ActivityDef, AudioSystem, BreakableHandle, CardData, GameContext, Interactable, RoverSystem, SfxName, System, WaterSystem } from '../../types';
 import { makeBoard, type BoardBest, type BoardView } from './lake/board';
 import { BANNER, BOARD, GANTRY_TOP, PANEL, SIGN, TOWER_TOP, TRAIL, buildLake } from './lake/build';
 import { makeBuoys } from './lake/buoys';
@@ -111,6 +113,19 @@ const RESULT_SECONDS = 7;
 
 const GREEN = PALETTE.turf;
 
+/**
+ * An upright many-sided prism between two heights, as a collision shape: a pole that falls over
+ * comes to rest on one of its flats (a true cylinder rocks on its side for ever).
+ */
+function prism(R: typeof RAPIER, radius: number, y0: number, y1: number, sides: number): RAPIER.ColliderDesc {
+  const points = new Float32Array(sides * 6);
+  for (let i = 0; i < sides; i++) {
+    const a = ((i + 0.5) / sides) * Math.PI * 2;
+    points.set([Math.sin(a) * radius, y0, Math.cos(a) * radius, Math.sin(a) * radius, y1, Math.cos(a) * radius], i * 6);
+  }
+  return R.ColliderDesc.convexHull(points) ?? R.ColliderDesc.cuboid(radius * 0.7, (y1 - y0) / 2, radius * 0.7).setTranslation(0, (y0 + y1) / 2, 0);
+}
+
 type Phase = 'idle' | 'countdown' | 'out' | 'back';
 type DivePhase = 'idle' | 'countdown' | 'run' | 'air';
 
@@ -137,6 +152,50 @@ export function createLakeZone(ctx: GameContext): System {
   // The frame's origin is on the lake bed: lift the group back to the level of the zone.
   props.place(built.object, { x: ORIGIN_X, z: ORIGIN_Z, y: -ctx.terrain.heightAt(ORIGIN_X, ORIGIN_Z), heading: HEADING });
   const frame = built.object;
+
+  // The shore lamps are street furniture: rammed, each snaps off its foot and falls. They are
+  // drawn in the merged meshes, so each is cut out of those when it breaks; their colliders are
+  // made here, one pair per lamp, for the breakables service to switch off and on.
+  const lampColliders: RAPIER.Collider[] = [];
+  const lampBreaks: BreakableHandle[] = [];
+  frame.updateWorldMatrix(true, false);
+  const frameTurn = frame.getWorldQuaternion(new THREE.Quaternion());
+  for (const lamp of built.shoreLamps) {
+    const x = worldX(lamp.x, lamp.z);
+    const z = worldZ(lamp.x, lamp.z);
+    const y = frame.position.y;
+    // What falls is everything above the foot; its shapes are measured from its middle.
+    const cut = y + lamp.foot + 0.01;
+    const top = y + lamp.height + 0.2;
+    const middle = (cut + top) / 2;
+    const pair = [
+      ctx.physics.addStatic(ctx.rapier.ColliderDesc.cylinder(lamp.height / 2, 0.12), { position: { x, y: y + lamp.height / 2, z }, friction: 0.8 }),
+      ctx.physics.addStatic(ctx.rapier.ColliderDesc.cuboid(0.23, 0.12, 0.23), { position: { x, y: y + 0.12, z }, rotation: frameTurn, friction: 0.8 }),
+    ];
+    lampColliders.push(...pair);
+    lampBreaks.push(
+      carveBreakable(ctx, {
+        kind: 'post',
+        lit: true,
+        meshes: [built.body, built.fixed],
+        // Wide enough for the hood whichever way the frame is turned; nothing else stands this close.
+        region: { x, z, halfX: 0.5, halfZ: 0.5, y0: y - 0.05, y1: top },
+        stumpTop: cut,
+        colliders: pair,
+        radius: 0.45,
+        height: lamp.height,
+        // The shaft, and the hood that keeps the fallen head off the ground.
+        shapes: () => [
+          prism(ctx.rapier, 0.09, cut + 0.1 - middle, y + lamp.height - 0.45 - middle, 6),
+          prism(ctx.rapier, 0.4, y + lamp.height - 0.42 - middle, y + lamp.height + 0.06 - middle, 8),
+        ],
+      }),
+    );
+  }
+  /** A run starts with every lamp standing: nothing lies across a start mark or a run-up. */
+  const standLamps = (): void => {
+    for (const handle of lampBreaks) handle.restore();
+  };
 
   const buoys = makeBuoys(detail);
   frame.add(buoys.object);
@@ -339,11 +398,11 @@ export function createLakeZone(ctx: GameContext): System {
   /**
    * A run can end away from where it starts: a dive out in the lake, a swim at the wall outside
    * the lanes. For a while afterwards the next go is one key away: a trigger with no place of
-   * its own, which rides with the rover. It outranks whatever else the rover is at, so it is
-   * withdrawn once the rover has left the spot where the run ended.
+   * its own, which rides with the rover. It stands back for whatever else the rover is at
+   * (`yields`), and is withdrawn once the rover has left the spot where the run ended.
    */
   const makeRetry = (id: string, prompt: string, card: CardData, onFocus: () => void, onActivate: () => void) => {
-    const item: Interactable = { id, position: new THREE.Vector3(), radius: 4, prompt, card, onFocus, onActivate };
+    const item: Interactable = { id, position: new THREE.Vector3(), radius: 4, prompt, card, yields: true, onFocus, onActivate };
     const origin = new THREE.Vector3();
     let left = 0;
     const set = (seconds: number): void => {
@@ -397,6 +456,7 @@ export function createLakeZone(ctx: GameContext): System {
     if (!rover) return;
     // A second press while the lights count down changes nothing; one during a run starts over.
     if (phase === 'countdown') return;
+    standLamps();
     // Onto the middle of the pad, square to the lanes, from the deck or from the water under
     // the wall: every run starts from the same mark.
     rover.teleport(padX, padZ, HEADING, PIER.deck);
@@ -513,6 +573,7 @@ export function createLakeZone(ctx: GameContext): System {
   const startDive = (): void => {
     const rover = ctx.rover as RoverSystem | undefined;
     if (!rover || divePhase === 'countdown') return;
+    standLamps();
     // Lined up with the ramp, so a coarse thumb stick only has to push forward.
     rover.teleport(divePadX, divePadZ, HEADING);
     rover.refillBoost();
@@ -778,15 +839,36 @@ export function createLakeZone(ctx: GameContext): System {
       showLights();
       showBoard();
     }),
-    events.on('rover:respawn', () => {
+    events.on('rover:respawn', ({ cause }) => {
       const id = activities.current?.def.id;
-      if ((phase !== 'idle' && id === SPRINT_ID) || (divePhase !== 'idle' && id === DIVE_ID)) activities.cancel('Reset');
+      if ((phase !== 'idle' && id === SPRINT_ID) || (divePhase !== 'idle' && id === DIVE_ID)) {
+        activities.cancel(cause === 'reset' ? 'Rover reset' : cause === 'range' ? 'Rover recalled from the rim' : 'Rover recalled');
+      }
       withdrawRetries();
     }),
     // A retry rides with the rover: it must not ride out of the lake with it.
     events.on('rover:travel', withdrawRetries),
     events.on('zone:leave', ({ id }) => {
       if (id === 'lake') withdrawRetries();
+    }),
+    // Gone to another world: this place is not updated until the rover is back, so nothing may
+    // be left half done. (The activity service has cancelled a run of ours by now; this is for
+    // whatever that cancel does not reach.)
+    events.on('world:change', () => {
+      if (phase !== 'idle') endRun();
+      if (divePhase !== 'idle') endDive();
+      release();
+      withdrawRetries();
+      pressed = 0;
+      if (marksLit > 0) {
+        marksLit = 0;
+        buoys.setMarks(0);
+      }
+      if (result) {
+        result = null;
+        showLights();
+        showBoard();
+      }
     }),
   ];
 
@@ -805,6 +887,8 @@ export function createLakeZone(ctx: GameContext): System {
     },
     pad: { x: padX, z: padZ },
     divePad: { x: divePadX, z: divePadZ },
+    /** The shore lamps: where each stands, and its break handle. */
+    lamps: built.shoreLamps.map((lamp, i) => ({ x: worldX(lamp.x, lamp.z), z: worldZ(lamp.x, lamp.z), handle: lampBreaks[i] })),
     /** World position of a point of the lake frame. */
     world: (x: number, z: number): { x: number; z: number } => ({ x: worldX(x, z), z: worldZ(x, z) }),
     local: (x: number, z: number): { x: number; z: number } => ({ x: localX(x, z), z: localZ(x, z) }),
@@ -937,6 +1021,9 @@ export function createLakeZone(ctx: GameContext): System {
       const running = activities.current?.def.id;
       if (running === SPRINT_ID || running === DIVE_ID) activities.cancel('Closed');
       release();
+      // While their colliders still exist: a lamp lying broken is stood up before it is forgotten.
+      for (const handle of lampBreaks) handle.remove();
+      for (const collider of lampColliders) ctx.physics.removeStatic(collider);
       delete props.group.userData.debug;
       toys.dispose();
       buoys.dispose();

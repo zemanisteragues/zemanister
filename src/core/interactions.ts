@@ -1,3 +1,4 @@
+import { NO_GROUND } from '../contract/ground';
 import type { GameContext, Interactable, InteractionApi, System, ZoneId } from '../types';
 
 /** A focused item stays focused until the rover is this much further than its radius. */
@@ -6,6 +7,16 @@ const HYSTERESIS = 1.12;
 /**
  * Decides which interactable the rover is "at" and which zone it is in.
  * Emits interact:focus / interact:blur / interact:activate and zone:enter / zone:leave.
+ *
+ * Prompts reach in plan only (x and z), so a ship that stands on a pad needs a rule of its own:
+ * a rover that is on or in a ship (`ctx.flight.aboard`) is offered only what a ship lists
+ * (`Interactable.aboard`), a rover on the ground none of that, and a rover that flies itself
+ * (`ctx.flight.way === 'rover'`) nothing at all. That is what keeps a deck's prompt from the
+ * ground under it, and the ground's from a deck 40 m over it.
+ *
+ * The zone on record stands still while a trip between worlds is in the air
+ * (`ctx.worlds.travelling`): the rover rides in a ship that has not moved, or flies over places
+ * it is not at, and the place it comes down in is announced at touchdown by itself.
  */
 export class Interactions implements InteractionApi, System {
   private readonly items: Interactable[] = [];
@@ -34,7 +45,7 @@ export class Interactions implements InteractionApi, System {
   add(item: Interactable): void {
     const existing = this.items.findIndex((i) => i.id === item.id);
     if (existing >= 0) {
-      console.warn(`[outpost] interactable "${item.id}" registered twice — replacing`);
+      console.warn(`[zemanister] interactable "${item.id}" registered twice — replacing`);
       this.remove(item.id);
     }
     this.items.push(item);
@@ -62,7 +73,12 @@ export class Interactions implements InteractionApi, System {
   update(): void {
     const ctx = this.ctx;
     if (!ctx || !ctx.rover) return;
-    const { x, z } = ctx.rover.position;
+    const { x, y, z } = ctx.rover.position;
+    // Under a deck (a world of decks only): the rover is falling past it, or being swept in
+    // under Saturn's rings. Nothing up on the deck is in reach from down there, and the place
+    // on record stands until the rover is back on top or recalled.
+    const floor = ctx.worlds.current.surface === 'platforms' ? ctx.terrain.heightAt(x, z) : NO_GROUND;
+    const under = floor > NO_GROUND + 1 && y < floor - 1;
 
     // Nearest item whose radius contains the rover; the current one gets a little slack.
     // Nothing at all during a countdown: the rover is held on its mark, usually on the very pad
@@ -73,8 +89,20 @@ export class Interactions implements InteractionApi, System {
     if (!run || counting) held.length = 0;
     let best: Interactable | null = null;
     let bestScore = Infinity;
+    // An offer that rides with the rover (`yields`) is at no distance at all, so by the score
+    // below it would beat every pad, board and the rocket for as long as it lasts, and the
+    // slack of the item in focus would keep it there. It is ranked apart and taken only where
+    // the rover is at nothing else.
+    let rider: Interactable | null = null;
+    let riderScore = Infinity;
+    let elsewhere = false;
+    // Aboard a ship only what the ship lists, on the ground none of that, flying itself nothing (see the note on the class).
+    const flight = ctx.flight;
+    const aboard = flight?.aboard != null;
+    const solo = flight?.way === 'rover';
     // Nor during a cinematic: the rover is put away, and the pad it boarded from is behind it.
-    for (const item of ctx.state.cinematic ? [] : this.items) {
+    for (const item of ctx.state.cinematic || under ? [] : this.items) {
+      if (solo || aboard !== (item.aboard === true)) continue;
       const dx = item.position.x - x;
       const dz = item.position.z - z;
       const dist = Math.hypot(dx, dz);
@@ -84,18 +112,28 @@ export class Interactions implements InteractionApi, System {
       }
       const at = held.indexOf(item);
       if (at >= 0) {
-        if (dist <= item.radius) continue;
+        if (dist <= item.radius) {
+          // Out of play, but the rover is on it all the same: no riding offer in its place.
+          if (!item.yields) elsewhere = true;
+          continue;
+        }
         held.splice(at, 1);
       }
       const reach = item === this.current ? item.radius * HYSTERESIS : item.radius;
       if (dist > reach) continue;
       // Normalise by radius so a small pad inside a big area still wins when you are on it.
       const score = dist / item.radius - (item === this.current ? 0.1 : 0);
-      if (score < bestScore) {
+      if (item.yields) {
+        if (score < riderScore) {
+          riderScore = score;
+          rider = item;
+        }
+      } else if (score < bestScore) {
         bestScore = score;
         best = item;
       }
     }
+    if (best === null && !elsewhere) best = rider;
     if (best !== this.current) this.setFocus(best);
 
     // Zone membership, among the places of the world the rover is on.
@@ -108,7 +146,8 @@ export class Interactions implements InteractionApi, System {
         break;
       }
     }
-    if (zone !== ctx.state.zone) {
+    // (Not while a trip is in the air: the place on record waits for touchdown.)
+    if (!under && !ctx.worlds.travelling && zone !== ctx.state.zone) {
       const previous = ctx.state.zone;
       ctx.state.zone = zone;
       if (previous) ctx.events.emit('zone:leave', { id: previous });

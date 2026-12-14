@@ -16,14 +16,26 @@ const ROLL_CUT = 2.2;
 /** Rate of the motor's tremolo at rest; it climbs with wheel speed. */
 const FLUTTER_HZ = 9;
 
+/** Resonance of the wheel noise's band where a surface does not say: broad, no pitch to it. */
+const ROLL_Q = 0.7;
+
 /**
  * Wheel noise per surface: loose regolith is low, loud and crunchy (`grit` is how deeply
- * the level crackles), packed tracks and pads roll smoothly and quietly.
+ * the level crackles), packed tracks and pads roll smoothly and quietly. Sand is soft: lower
+ * and duller than regolith with half its crunch. Ice hisses: thin, high and smooth. A deck
+ * rings a little: a narrow band (`q`) gives the roll a pitch, as a plate does under a wheel.
+ * The crust of a lava channel is the lowest and crunches all the way. Over a void there is
+ * nothing to roll on.
  */
-const SURFACE: Record<SurfaceKind, { freq: number; sweep: number; gain: number; grit: number }> = {
+const SURFACE: Record<SurfaceKind, { freq: number; sweep: number; gain: number; grit: number; q?: number }> = {
   regolith: { freq: 300, sweep: 400, gain: 0.24, grit: 0.7 },
   road: { freq: 440, sweep: 480, gain: 0.13, grit: 0.2 },
   pad: { freq: 500, sweep: 520, gain: 0.1, grit: 0.05 },
+  sand: { freq: 230, sweep: 250, gain: 0.2, grit: 0.35 },
+  ice: { freq: 1250, sweep: 900, gain: 0.085, grit: 0.12, q: 1.1 },
+  deck: { freq: 560, sweep: 300, gain: 0.3, grit: 0.1, q: 3.2 },
+  lava: { freq: 210, sweep: 240, gain: 0.22, grit: 1 },
+  void: { freq: 300, sweep: 400, gain: 0, grit: 0 },
 };
 
 /** Slots of the automated parameters, so each can remember the last value it was sent. */
@@ -42,7 +54,8 @@ const P = {
   BoostGain: 11,
   Flutter: 12,
   Grit: 13,
-  Count: 14,
+  RollQ: 14,
+  Count: 15,
 } as const;
 
 /**
@@ -120,7 +133,7 @@ export class EngineSound {
     const rollFilter = this.keep(ctx.createBiquadFilter());
     rollFilter.type = 'bandpass';
     rollFilter.frequency.value = SURFACE.regolith.freq;
-    rollFilter.Q.value = 0.7;
+    rollFilter.Q.value = ROLL_Q;
     const rollCut = this.keep(ctx.createBiquadFilter());
     rollCut.type = 'lowpass';
     rollCut.frequency.value = SURFACE.regolith.freq * ROLL_CUT;
@@ -170,6 +183,9 @@ export class EngineSound {
     this.params[P.BoostGain] = boostGain.gain;
     this.params[P.Flutter] = flutterRate.frequency;
     this.params[P.Grit] = gritDepth.gain;
+    this.params[P.RollQ] = rollFilter.Q;
+    // The band is built at the usual resonance: only a surface that rings ever moves it.
+    this.sent[P.RollQ] = ROLL_Q;
 
     // Pitches and cut-offs glide all the time. Left at audio rate every one of them would be
     // recomputed per sample; once per render block (under 3 ms) is inaudibly different and
@@ -246,12 +262,14 @@ export class EngineSound {
     const whine = 0.008 + 0.006 * Math.min(spin, 1.5) + 0.01 * load * Math.min(spin * 2, 1);
     this.send(P.WhineGain, whine * ease * (1 - 0.6 * this.float), now);
 
-    const ground = SURFACE[surface];
+    // A ground that names a surface nobody has heard of rolls like open ground.
+    const ground = SURFACE[surface] ?? SURFACE.regolith;
     const rolling = Math.min(this.roll, 1.4);
     const rollFreq = (ground.freq + ground.sweep * this.roll) * this.groundFreq;
     // Tyres on water make no ground noise at all; the water layer takes over (see water.ts).
     const rollLevel = ground.gain * this.groundGain * rolling ** 1.2 * this.contact * (0.6 + 0.4 * ease) * dry;
     this.send(P.RollFreq, rollFreq, now);
+    this.send(P.RollQ, ground.q ?? ROLL_Q, now);
     this.send(P.RollCut, rollFreq * ROLL_CUT, now);
     this.send(P.RollGain, rollLevel, now);
     this.send(P.Grit, rollLevel * Math.min(1, ground.grit * this.groundGrit), now);

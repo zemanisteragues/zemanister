@@ -1,0 +1,256 @@
+/* The passport: what its button asks of the HUD's top row on a phone, the dialog with a stamp
+   for every world, and its one line on the page view. */
+
+/* ----------------------------------------------------------------- toolbar */
+
+/* The toolbar's width is counted in hud.css (--hud-tools-w), whatever it holds. With the
+   passport it holds six buttons, which leave the identity chip little of a phone's top row:
+   first its words go and the initials stay, then the chip itself, before it would be
+   squeezed to a sliver. (The owner's name heads the start screen and the page view.) */
+@media (max-width: 450px) {
+  .hud-who {
+    display: none;
+  }
+
+  .hud-id {
+    padding-right: 5px;
+  }
+}
+
+@media (max-width: 384px) {
+  .hud-id {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ dialog */
+
+.modal-passport {
+  width: min(100%, 760px);
+}
+
+.pp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-bottom: 18px;
+}
+
+.pp-count {
+  font: 700 30px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.pp-status {
+  margin-top: 7px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+}
+
+.pp-note {
+  max-width: 34ch;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: right;
+}
+
+.pp-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* A stamp for every world, however many there are: the grid keeps its columns, and a stamp
+   left alone on the last row stands in the middle of it. Four columns have no middle one, so
+   it takes the middle two and keeps a column's width inside them: half of the two less half of
+   the 10 px between them. (Each other layout below takes this back before it places its own:
+   a number of stamps that leaves one over in fours need not leave one over in threes.) */
+.pp-stamp:last-child:nth-child(4n + 1) {
+  grid-column: 2 / span 2;
+  justify-self: center;
+  width: calc(50% - 5px);
+}
+
+/* A stamp still to land: a dashed frame, its world's name, and nothing inked. */
+.pp-stamp {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 14px 8px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  text-align: center;
+}
+
+.pp-art {
+  display: grid;
+  place-items: center;
+  width: min(100%, 104px);
+  aspect-ratio: 1;
+  margin-bottom: 8px;
+  color: var(--line-strong);
+}
+
+.pp-ring,
+.pp-glyph {
+  grid-area: 1 / 1;
+}
+
+.pp-ring,
+.pp-ring svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* A third of the stamp: a ring round the body (Saturn's, the black hole's) reaches beyond its
+   box and still stays inside the stamp's ring of dots. */
+.pp-glyph {
+  display: grid;
+  place-items: center;
+  width: 33%;
+  aspect-ratio: 1;
+}
+
+.pp-glyph svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.pp-name {
+  max-width: 100%;
+  color: var(--ink-soft);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.pp-line {
+  max-width: 100%;
+  color: var(--muted);
+  font: 500 9.5px/1.4 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+/* A stamp that is held: inked in its world's colour, a little askew. */
+.pp-stamp.is-earned {
+  border: 1px solid color-mix(in srgb, var(--world) 42%, transparent);
+  background: color-mix(in srgb, var(--world) 7%, var(--raise));
+}
+
+.pp-stamp.is-earned .pp-art {
+  color: var(--world);
+  transform: rotate(var(--tilt, 0deg));
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--world) 38%, transparent));
+}
+
+.pp-stamp.is-earned .pp-name {
+  color: var(--ink);
+}
+
+.pp-stamp.is-earned .pp-line {
+  color: var(--world);
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .pp-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* Three columns have a middle one: a stamp left alone on the last row takes it, as wide as
+     any. The first rule takes back what the four columns gave the last stamp. */
+  .pp-grid > .pp-stamp:last-child {
+    grid-column: auto;
+    justify-self: auto;
+    width: auto;
+  }
+
+  .pp-stamp:last-child:nth-child(3n + 1) {
+    grid-column: 2;
+  }
+
+  .pp-note {
+    max-width: none;
+    text-align: left;
+  }
+}
+
+@media (max-width: 380px) {
+  .pp-grid {
+    gap: 8px;
+  }
+
+  .pp-stamp {
+    padding: 10px 4px 9px;
+  }
+
+  .pp-name {
+    font-size: 13px;
+  }
+}
+
+/* A phone held sideways: six to a row, so that the stamps take as few rows as they can and as
+   much of the passport as can be shows without scrolling. */
+@media (max-height: 500px) and (min-width: 600px) {
+  .pp-head {
+    margin-bottom: 10px;
+  }
+
+  .pp-count {
+    font-size: 22px;
+  }
+
+  .pp-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  /* Six columns have no middle one: a stamp left alone on the last row takes the middle two
+     and keeps a column's width inside them (half of the two less half of the 8 px between
+     them). The first rule takes back what the four and the three columns gave the last stamp. */
+  .pp-grid > .pp-stamp:last-child {
+    grid-column: auto;
+    justify-self: auto;
+    width: auto;
+  }
+
+  .pp-stamp:last-child:nth-child(6n + 1) {
+    grid-column: 3 / span 2;
+    justify-self: center;
+    width: calc(50% - 4px);
+  }
+
+  .pp-stamp {
+    padding: 8px 4px 7px;
+  }
+
+  .pp-art {
+    width: min(100%, 64px);
+    margin-bottom: 4px;
+  }
+
+  .pp-name {
+    font-size: 13px;
+  }
+}
+
+/* --------------------------------------------------------------- page view */
+
+/* The passport's count, under the opening lines of the Worlds section. */
+.pg-passport {
+  max-width: 66ch;
+  margin: -10px 0 22px;
+  color: var(--muted);
+  font: 500 12.5px/1.5 var(--font-mono);
+  letter-spacing: 0.04em;
+}

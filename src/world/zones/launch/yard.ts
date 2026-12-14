@@ -5,11 +5,18 @@
  *
  * All of it is in scene coordinates (the disc is level at y = 0). What is solid is reported as
  * plain shapes; launch.ts turns those into colliders.
+ *
+ * What follows the Moon lander is taken from its measures: the marks its four feet stand on
+ * (LANDER.feet), the painting of it in front of the spawn (flat-topped, on four legs, a cell
+ * per section), the box the rover waits in at the foot of its ramp, the mast's work lights at
+ * the seams of its stack. Nothing is painted on the disc of the launch plate, which lies on
+ * the ramp lane and is the flight's (layout.ts: LAUNCH_PLATE): the painting ends 2.5 m south
+ * of it and the lane's two rails pass 0.55 m either side. Reckoned, not driven.
  */
 import * as THREE from 'three';
-import { PALETTE } from '../../../config';
+import { LANDER, PALETTE, ROCKET } from '../../../config';
 import { KIT_COLORS as C, Sculpt } from '../../props';
-import { BERTHS, BOARD_Z, CRADLE_RADIUS, CRADLE_TOP, CRANE, FLOODS, GLYPH, LANE, PAD, PAD_RADIUS, PLATE_RADIUS, RAMP_FOOT_Z, type Berth } from './layout';
+import { BERTHS, BOARD_BOX, BOARD_Z, CRADLE_RADIUS, CRADLE_TOP, CRANE, FLOODS, GLYPH, LANE, PAD, PAD_RADIUS, PLATE_RADIUS, RAMP_FOOT_Z, STACK, type Berth } from './layout';
 import { flatPolygon, type Signals } from './signals';
 
 const TAU = Math.PI * 2;
@@ -19,8 +26,13 @@ const _n = new THREE.Matrix4();
 
 /** Heights of paint: plain, laid over other paint, and the lit shapes on top of both. All under 3 cm. */
 export const PAINT_Y = 0.016;
-export const OVER_Y = 0.022;
-export const LIT_Y = 0.028;
+export const OVER_Y = 0.021;
+/**
+ * Paint over paint that itself lies over paint, still under the lit shapes: a plate's dark bed
+ * (over the hazard ring of its cradle) and the pad's foot marks (over the scorched heart).
+ */
+const BED_Y = 0.025;
+export const LIT_Y = 0.029;
 
 const WORK_LIGHT = '#fff1dc';
 
@@ -76,7 +88,7 @@ function ring(s: Sculpt, x: number, z: number, r0: number, r1: number, from: num
 
 /* ---------------------------------------------------------------------- pad */
 
-/** The rocket's pad: paint only, nothing proud of the ground by more than three centimetres. */
+/** The lander's pad: paint only, nothing proud of the ground by more than three centimetres. */
 function paintPad(g: Sculpt, signals: Signals, rich: boolean, lights: { studs: number }): void {
   const { x, z } = PAD;
   const around = rich ? 64 : 40;
@@ -112,13 +124,15 @@ function paintPad(g: Sculpt, signals: Signals, rich: boolean, lights: { studs: n
       OVER_Y,
     );
   }
-  // The four marks the feet stand on, on the diagonals.
+  // The four marks the lander's feet stand on, on the diagonals, 5 m from the pad's centre:
+  // they reach in over the rim of the scorched heart and over its streaks, so they lie a
+  // layer above both.
   for (let q = 0; q < 4; q++) {
     const a = Math.PI / 4 + q * HALF_PI;
-    const fx = x + Math.cos(a) * 7.4;
-    const fz = z + Math.sin(a) * 7.4;
-    ring(g, fx, fz, 0.78, 0.98, 0, TAU, 12, C.hull, OVER_Y);
-    ring(g, fx, fz, 0, 0.78, 0, TAU, 12, C.trim, OVER_Y);
+    const fx = x + Math.cos(a) * LANDER.feet;
+    const fz = z + Math.sin(a) * LANDER.feet;
+    ring(g, fx, fz, 0.78, 0.98, 0, TAU, 12, C.hull, BED_Y);
+    ring(g, fx, fz, 0, 0.78, 0, TAU, 12, C.trim, BED_Y);
   }
   // Studs round the rim: they flash when a section is seated and show the state of the pad.
   const studs = rich ? 24 : 16;
@@ -141,9 +155,9 @@ function paintLanes(g: Sculpt): void {
   }
   // The way up to the ramp: two rails of paint and the box the rover lines up in.
   for (const side of [-1, 1]) stripe(g, PAD.x + side * 2.25, RAMP_FOOT_Z + 0.2, PAD.x + side * 2.25, -209.6, 0.2, C.hull, OVER_Y);
-  const bx = 1.55;
-  const bz0 = BOARD_Z - 1.75;
-  const bz1 = BOARD_Z + 1.75;
+  const bx = BOARD_BOX.halfWidth;
+  const bz0 = BOARD_Z - BOARD_BOX.halfLength;
+  const bz1 = BOARD_Z + BOARD_BOX.halfLength;
   for (const [ax, az, cx, cz] of [
     [-bx, bz0, bx, bz0],
     [-bx, bz1, bx, bz1],
@@ -154,16 +168,29 @@ function paintLanes(g: Sculpt): void {
   }
 }
 
-/** The rocket painted in front of the spawn, nose to the north: dark beds for its three lit cells. */
+/**
+ * The lander painted in front of the spawn, its top deck to the north: a dark bed for its
+ * three lit cells, flat-topped with the dome's shoulders cut, standing on four legs.
+ */
 function paintGlyph(g: Sculpt, signals: Signals, cells: readonly number[]): void {
   const { x, half } = GLYPH;
   let z = GLYPH.z0;
   const bed = half + 0.24;
   const total = GLYPH.cells.reduce((sum, length) => sum + length + 0.3, 0);
-  patch(g, [[x - bed, z + 0.3], [x + bed, z + 0.3], [x + bed, z - total + 1.2], [x, z - total - 0.5], [x - bed, z - total + 1.2]], C.trim, OVER_Y);
-  // Fins either side of the bottom cell: it is a rocket, not a column.
+  const foot = z + 0.3;
+  const top = z - total + 0.06;
+  const cut = 0.44;
+  patch(g, [[x - bed, foot], [x + bed, foot], [x + bed, top + cut], [x + bed - cut, top], [x - bed + cut, top], [x - bed, top + cut]], C.trim, OVER_Y);
+  // Four legs: it is a lander, not a column. The near pair stands out as far as the feet do
+  // (5 m, to the painting's scale); the pair behind shows under the hull, between them. The
+  // ground they stand on is drawn 0.45 m under the hull, more than to scale, so that they read.
+  const reach = (LANDER.feet * half) / ROCKET.radius;
+  const ground = foot + 0.45;
   for (const side of [-1, 1]) {
-    patch(g, [[x + side * bed, z + 0.3], [x + side * (bed + 0.75), z + 0.3], [x + side * bed, z - 1.5]], C.trim, OVER_Y);
+    stripe(g, x + side * bed, foot - 1.0, x + side * reach, ground - 0.05, 0.2, C.trim, OVER_Y);
+    stripe(g, x + side * (reach - 0.26), ground, x + side * (reach + 0.26), ground, 0.14, C.trim, OVER_Y);
+    stripe(g, x + side * 0.55, foot - 0.02, x + side * 0.66, ground - 0.05, 0.16, C.trim, OVER_Y);
+    stripe(g, x + side * 0.46, ground, x + side * 0.86, ground, 0.14, C.trim, OVER_Y);
   }
   GLYPH.cells.forEach((length, i) => {
     const z0 = z - 0.12;
@@ -171,9 +198,9 @@ function paintGlyph(g: Sculpt, signals: Signals, cells: readonly number[]): void
     if (i < GLYPH.cells.length - 1) {
       signals.flat(cells[i], [[x - half, z0], [x + half, z0], [x + half, z1], [x - half, z1]], LIT_Y);
     } else {
-      // The nose: a cabin and a point.
-      const shoulder = z0 - length * 0.45;
-      signals.flat(cells[i], [[x - half, z0], [x + half, z0], [x + half, shoulder], [x, z1 - 0.45], [x - half, shoulder]], LIT_Y);
+      // The top: the dome's shoulders under a flat deck.
+      const shoulder = cut - 0.1;
+      signals.flat(cells[i], [[x - half, z0], [x + half, z0], [x + half, z1 + shoulder], [x + half - shoulder, z1], [x - half + shoulder, z1], [x - half, z1 + shoulder]], LIT_Y);
     }
     z -= length + 0.3;
   });
@@ -192,7 +219,8 @@ function sculptCradle(s: Sculpt, g: Sculpt, b: Berth, rich: boolean): Solid {
   s.push({ p: [b.x, 0, b.z], r: [0, b.yaw, 0] });
   s.cyl(CRADLE_RADIUS, CRADLE_RADIUS + 0.12, 0.44, sides, C.trim, { p: [0, 0.22, 0] });
   s.cyl(CRADLE_RADIUS - 0.25, CRADLE_RADIUS - 0.25, 0.08, sides, C.shade, { p: [0, 0.47, 0] });
-  s.cyl(1.5, 1.7, 0.2, sides, C.trimLight, { p: [0, 0.6, 0] });
+  // A boss in the middle, but not under the cabin: its three bells hang there, down to 1 cm over the deck.
+  if (b.id !== 'bay') s.cyl(1.5, 1.7, 0.2, sides, C.trimLight, { p: [0, 0.6, 0] });
   // Saddles the section's rim rests on, with an orange cap, and a brace behind each.
   for (let i = 0; i < 8; i++) {
     const a = (i + 0.5) * (TAU / 8);
@@ -213,8 +241,8 @@ function sculptCradle(s: Sculpt, g: Sculpt, b: Berth, rich: boolean): Solid {
 
 /** The dark bed of a plate. Its lit ring, numeral and lock are separate lights (see plates.ts). */
 function paintPlateBed(g: Sculpt, b: Berth, rich: boolean): void {
-  ring(g, b.plate.x, b.plate.z, 0, PLATE_RADIUS, 0, TAU, rich ? 32 : 20, C.trim, OVER_Y);
-  ring(g, b.plate.x, b.plate.z, PLATE_RADIUS, PLATE_RADIUS + 0.14, 0, TAU, rich ? 32 : 20, C.hull, OVER_Y);
+  ring(g, b.plate.x, b.plate.z, 0, PLATE_RADIUS, 0, TAU, rich ? 32 : 20, C.trim, BED_Y);
+  ring(g, b.plate.x, b.plate.z, PLATE_RADIUS, PLATE_RADIUS + 0.14, 0, TAU, rich ? 32 : 20, C.hull, BED_Y);
 }
 
 /* -------------------------------------------------------------------- crane */
@@ -222,6 +250,11 @@ function paintPlateBed(g: Sculpt, b: Berth, rich: boolean): void {
 /**
  * The crane's plinth and mast, the bracket and frame of the status board on its south face,
  * and the work lights it carries. The head that turns is built in crane.ts.
+ *
+ * Solid: the plinth, the mast, and the board's frame, as a slab the size of the frame (a rover
+ * that flies itself would otherwise pass through the board, and so would the lens). The slab
+ * stands on none of the sight lines from the three plates' resting views to the pad.
+ * Reckoned, not driven.
  */
 function sculptMast(s: Sculpt, g: Sculpt, signals: Signals, rich: boolean, lights: { board: number }): Solid[] {
   const { x, z, half, plinth, mastTop } = CRANE;
@@ -285,11 +318,13 @@ function sculptMast(s: Sculpt, g: Sculpt, signals: Signals, rich: boolean, light
     signals.box(null, 0.5, 0.04, 0.22, x - bw / 2 + ((i + 0.5) * bw) / lamps, by + bh / 2 + 0.24, z + face + 0.32, 0, WORK_LIGHT, 1.8);
   }
 
-  // Work lights on the mast, turned towards the pad (west) and the yard (south and east).
+  // Work lights on the mast. Towards the pad (west): one a little under each seam a section is
+  // set down on and one under the top of the stack (4.6, 11.6 and 15.6 m up). Towards the yard
+  // (south and east): where they were, under and over the board and over the tank's cradle.
   for (const [ly, dx, dz] of [
-    [7.4, -1, 0],
-    [20.5, -1, 0],
-    [30.5, -1, 0],
+    [STACK.seams[0] - 0.6, -1, 0],
+    [STACK.seams[1] - 0.6, -1, 0],
+    [STACK.top - 0.4, -1, 0],
     [7.4, 0, 1],
     [22.5, 0, 1],
     [20.5, 1, 0],
@@ -309,6 +344,7 @@ function sculptMast(s: Sculpt, g: Sculpt, signals: Signals, rich: boolean, light
   return [
     { shape: 'box', x, y: 0.43, z, hx: plinth, hy: 0.43, hz: plinth },
     { shape: 'box', x, y: mastTop / 2, z, hx: half + 0.2, hy: mastTop / 2, hz: half + 0.2 },
+    { shape: 'box', x, y: by, z: z + face, hx: bw / 2 + 0.25, hy: bh / 2 + 0.25, hz: 0.13 },
   ];
 }
 
@@ -341,11 +377,11 @@ function sculptFlood(s: Sculpt, signals: Signals, beams: Sculpt | null, x: numbe
     signals.add(new THREE.BoxGeometry(0.44, 0.32, 0.05), _m, null, WORK_LIGHT, 2);
   }
   if (beams) {
-    // One soft cone from the head to the foot of the rocket: built point-up, then laid along the beam.
+    // One soft cone from the head to the foot of the lander: built point-up, then laid along the beam.
     const from = new THREE.Vector3(x + dx * 0.4, height - 0.1, z + dz * 0.4);
     const to = new THREE.Vector3(PAD.x - dx * 4, 0.4, PAD.z - dz * 4);
     const length = from.distanceTo(to);
-    const cone = new THREE.ConeGeometry(3.4, length, 10, 1, true);
+    const cone = new THREE.ConeGeometry(2.8, length, 10, 1, true);
     cone.translate(0, -length / 2, 0);
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), to.sub(from).normalize());
     beams.add(cone, '#ffffff', new THREE.Matrix4().compose(from, q, new THREE.Vector3(1, 1, 1)));
@@ -407,7 +443,7 @@ function sculptWestYard(s: Sculpt, g: Sculpt, signals: Signals, rich: boolean): 
   s.pop();
   solids.push({ shape: 'cylinder', x: sx, y: (2 * sr + 1.3) / 2, z: sz, radius: sr * 0.92, halfHeight: (2 * sr + 1.3) / 2 });
 
-  // The pad office: a cabin with a lit window band looking at the rocket.
+  // The pad office: a hut with a lit window band looking at the pad.
   const ox = PAD.x - 22;
   const oz = PAD.z + 12.4;
   s.push({ p: [ox, 0, oz] });
@@ -432,7 +468,7 @@ function sculptWestYard(s: Sculpt, g: Sculpt, signals: Signals, rich: boolean): 
 export interface YardLights {
   studs: number;
   board: number;
-  /** The three cells of the rocket painted in front of the spawn. */
+  /** The three cells of the lander painted in front of the spawn. */
   cells: number[];
 }
 

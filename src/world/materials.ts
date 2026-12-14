@@ -97,7 +97,7 @@ export class HoloMaterial extends THREE.MeshBasicMaterial {
 
   /** One program for every hologram, whatever its colour. */
   override customProgramCacheKey(): string {
-    return 'outpost-holo';
+    return 'zemanister-holo';
   }
 }
 
@@ -112,7 +112,7 @@ export class HaloMaterial extends THREE.SpriteMaterial {
   }
 
   override customProgramCacheKey(): string {
-    return 'outpost-halo';
+    return 'zemanister-halo';
   }
 }
 

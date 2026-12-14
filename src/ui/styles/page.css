@@ -152,9 +152,148 @@
   font: 500 12px/1.5 var(--font-mono);
 }
 
+/* Who this is, with what has all their time beside it: the Now block heads the page. */
 .pg-hero {
-  max-width: 800px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.75fr);
+  grid-template-areas:
+    'id now'
+    'bio now';
+  /* The Now block may be the taller side: its extra height goes under the bio, not between the lines. */
+  grid-template-rows: auto 1fr;
+  align-items: start;
+  gap: 0 clamp(28px, 5vw, 60px);
   padding: clamp(44px, 9vh, 96px) 0 clamp(20px, 5vh, 44px);
+}
+
+.pg-hero-id {
+  grid-area: id;
+  min-width: 0;
+}
+
+.pg-bio {
+  grid-area: bio;
+}
+
+/* ------------------------------------------------------------------- now */
+
+.pg-now {
+  position: relative;
+  grid-area: now;
+  min-width: 0;
+  padding: 22px 20px 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--raise);
+  scroll-margin-top: 88px;
+}
+
+.pg-now::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 3px;
+  background: var(--accent);
+}
+
+/* A stand-in until the owner writes it: outlined as something still to be filled. */
+.pg-now.is-placeholder {
+  border-style: dashed;
+  border-color: var(--line-strong);
+}
+
+/* Its headline has the focus (the black hole's boards and the Now link lead here): the frame
+   says so, as a world's does, instead of a ring round a heading. */
+.ui .pg-now-h:focus-visible {
+  outline: none;
+}
+
+.pg-now:has(.pg-now-h:focus) {
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.pg-now-kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+/* The black hole's own picture: room either side of the disc for its ring. */
+.pg-now-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 18px;
+}
+
+.pg-now-glyph svg {
+  width: 16px;
+  height: 16px;
+  overflow: visible;
+}
+
+.pg-now-h {
+  margin: 14px 0 6px;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  scroll-margin-top: 96px;
+}
+
+.pg-now-summary {
+  color: var(--ink-soft);
+  font-size: 0.9688rem;
+}
+
+.pg-now-asof {
+  margin-top: 6px;
+  color: var(--muted);
+  font: 500 11px/1.4 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pg-now-cards {
+  margin-top: 14px;
+}
+
+.pg-now-card {
+  display: grid;
+  gap: 4px;
+  padding: 13px 0 14px;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+}
+
+/* A card of a chapter or of the Now page: its small line, its title, its words. */
+.pg-story-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  color: var(--accent-here, var(--accent-2));
+  font: 600 10.5px/1.3 var(--font-mono);
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.pg-now .pg-story-kicker {
+  color: var(--accent);
+}
+
+.pg-story-title {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
 .pg-kicker {
@@ -211,6 +350,7 @@
   gap: 12px;
   max-width: 62ch;
   margin-top: 30px;
+  min-width: 0;
   color: var(--ink-soft);
   font-size: 1.0625rem;
   line-height: 1.65;
@@ -344,15 +484,151 @@
   color: var(--muted);
 }
 
-/* Off duty: the activity places. */
+/* The worlds, outward from the sun: each one's chapter beside what its places hold. */
 .pg-lede {
-  max-width: 62ch;
+  max-width: 66ch;
   margin-bottom: 22px;
   color: var(--ink-soft);
 }
 
-.pg-further {
-  margin: 34px 0 10px;
+.pg-worlds {
+  display: grid;
+  gap: 16px;
+}
+
+.pg-world {
+  padding: 16px 20px 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  /* A chapter board opens the page here: the block comes to rest clear of the bar that stays at the top. */
+  scroll-margin-top: calc(var(--safe-t) + 76px);
+}
+
+/* The world a chapter board led to: its name has the focus, and its frame says so instead of a ring. */
+.ui .pg-world-titles .pg-h3:focus-visible {
+  outline: none;
+}
+
+.pg-world:has(.pg-world-titles .pg-h3:focus) {
+  border-color: color-mix(in srgb, var(--accent-here, var(--accent-2)) 70%, transparent);
+}
+
+.pg-world-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px -18px;
+}
+
+/* The body is the same size on every world; the box keeps room all round it for a ring. */
+.pg-world-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 96px;
+  height: 84px;
+}
+
+.pg-world-glyph svg {
+  width: 40px;
+  height: 40px;
+  overflow: visible;
+}
+
+.pg-world-titles {
+  min-width: 0;
+}
+
+.pg-world-titles .pg-h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.pg-world-badge {
+  --world: var(--accent-here);
+}
+
+.pg-world-tagline {
+  margin-top: 3px;
+  color: var(--ink-soft);
+  font-size: 0.9688rem;
+}
+
+.pg-world-body {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  align-items: start;
+  gap: 14px 20px;
+}
+
+.pg-chapter-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.pg-chapter-card {
+  display: grid;
+  gap: 6px;
+  padding: 15px 17px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--raise);
+}
+
+/* A chapter still to be written: an empty frame, kept on purpose. */
+.pg-chapter.is-placeholder .pg-chapter-card {
+  border-style: dashed;
+  border-color: var(--line-strong);
+  background: none;
+}
+
+.pg-chapter.is-placeholder .pg-summary {
+  color: var(--muted);
+}
+
+.pg-chapter > .pg-links {
+  padding: 8px 2px 0;
+}
+
+.pg-world-places .pg-places {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: 10px;
+}
+
+/* A world with one place gives it the whole width. */
+.pg-world-places .pg-place:only-child {
+  grid-column: 1 / -1;
+}
+
+.pg-place-name {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.pg-world-life {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 9px;
+  margin-top: 12px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+}
+
+.pg-world-life-k {
+  color: var(--muted);
+  font: 600 9.5px/1.3 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.pg-world-life-k:not(:first-child) {
+  margin-left: 8px;
 }
 
 .pg-places {
@@ -535,7 +811,8 @@
   color: var(--ink);
 }
 
-@media (max-width: 720px) {
+/* The six section links need the full bar: below this they give way to the two ends of it. */
+@media (max-width: 900px) {
   .pg-nav {
     display: none;
   }
@@ -544,6 +821,25 @@
     justify-content: space-between;
   }
 
+  .pg-hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'id'
+      'now'
+      'bio';
+    grid-template-rows: none;
+  }
+
+  .pg-now {
+    margin-top: 28px;
+  }
+
+  .pg-world-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
   .pg-job {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -605,8 +901,15 @@
   .pg-project,
   .pg-place,
   .pg-job,
-  .pg-contact-link {
+  .pg-contact-link,
+  .pg-now-card,
+  .pg-chapter-card,
+  .pg-world-head {
     break-inside: avoid;
+  }
+
+  .pg-hero {
+    display: block;
   }
 
   /* The per-project accent colours are tuned for a dark page. */

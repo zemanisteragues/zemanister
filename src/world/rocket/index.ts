@@ -1,22 +1,38 @@
 /**
- * The rocket between the worlds, as parts for the flight and the launch complex to direct:
+ * The Moon lander, as parts for the flight and the launch complex to direct, and what the Mars
+ * ship's builder borrows from it. (The folder and the ROCKET_ names are kept: the launch
+ * complex, the ports and the checks are cut to them.)
  *
- *   makeRocket(ctx)           the whole rocket: sections, ramp, shutter, legs, exhaust, lights
+ *   makeLander(ctx)           the whole lander, a `Lander` (contract/ship.ts): three sections, the
+ *                             ramp, the mating shutter, the legs, the flames, what is solid of it
+ *                             on one fixed body, its boards, its plaque and its loose crate
  *   makeSection(id)           one loose section, for the crane
- *   makeRocketColliders(ctx)  what is solid about it while it stands
- *   createPadEffects(ctx)     smoke and dust at the pad, and the trail of a climb
+ *   createPadEffects(ctx)     smoke and dust at a pad, and the trail of a burn
  *   makeLaunchTower(ctx)      the service tower with its swing arm
- *   ROCKET_ANCHORS / ROCKET_SHOTS / ROCKET_ENGINES   where things are, and where to look from
+ *   makePlume(nozzles)        a ship's flames, from its nozzles as data
+ *   makeLoose(ctx, parent, things)   what lies loose aboard a ship
+ *   LANDER_PLAQUE_BODY        the plaque's words: the one string in which its maker is named
+ *   Lamps, lampPaint, glassPaint, …  the lamps' and the glass's one material each, and the small helpers
  *
- * `?rocketlab=1` (lab.ts) stands all of it on the moon pad.
+ * WHY ONE DOOR. The flight is handed a `Lander` and knows nothing else of this folder; the
+ * launch complex takes sections and the tower; the Mars ship's builder takes the flames, the
+ * lamps and the loose things. Nobody reaches past this file.
+ *
+ * RULES. Nothing here runs: it only names what the folder offers. The lander's own measures
+ * are LANDER (src/worlds/rocket.ts, through config), not this module's.
+ *
+ * DEBUG: `?rocketlab=1` (lab.ts) stands a lander and its tower on the moon pad, as
+ * `window.__zemanister.systems.rocketlab`; the flight's own is under
+ * `window.__zemanister.systems.flight.debug.ships.lander`.
  */
-export { makeRocket, makeSection, ROCKET_ANCHORS, ROCKET_ENGINES, ROCKET_FOOT_RING, ROCKET_SHOTS } from './rocket';
-export type { Rocket, RocketAnchor, RocketSection, RocketShot } from './rocket';
-export { makeRocketColliders } from './colliders';
-export type { RocketColliders } from './colliders';
+export { makeLander, makeSection, LANDER_PLAQUE_BODY } from './rocket';
+export type { RocketSection } from './rocket';
 export { createPadEffects } from './pad-effects';
 export type { PadBurstOptions, PadEffects, PadTrailOptions } from './pad-effects';
 export { makeLaunchTower, TOWER } from './tower';
 export type { LaunchTower } from './tower';
-export { BAY, RAMP_FOOT_Z, RAMP_SLOPE, STACK_HEIGHT, STAGE_BASE, configureRocket, disposeHaloTexture, disposeLampPaint } from './shared';
-export { disposeSectionGeometry } from './model';
+export { makePlume } from './plume';
+export type { Plume, PlumeNozzle } from './plume';
+export { makeLoose } from './loose';
+export type { Loose, LooseKind, LooseOptions, LooseThing } from './loose';
+export { LAMP, Lamps, STACK_HEIGHT, STAGE_BASE, WORK_LIGHT, glassPaint, haloTexture, lampPaint } from './shared';

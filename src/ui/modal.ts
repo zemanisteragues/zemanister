@@ -10,6 +10,8 @@ export interface Modal {
   readonly open: boolean;
   /** Change the heading (the dialog's accessible name follows). */
   setTitle(title: string): void;
+  /** Change the small line above the heading. */
+  setKicker(kicker: string): void;
   show(): void;
   hide(): void;
   /** Move focus to the element marked `data-autofocus`, or to the dialog itself. */
@@ -30,13 +32,14 @@ export function createModal(options: ModalOptions): Modal {
   const body = h('div', 'modal-body');
   const foot = h('div', 'modal-foot');
   const title = h('h2', { class: 'modal-title', text: options.title, attrs: { id: titleId } });
+  const kicker = h('p', { class: 'modal-kicker', text: options.kicker });
   const el = h(
     'section',
     {
       class: `modal modal-${options.id}`,
       attrs: { id: options.id, role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId, tabindex: -1 },
     },
-    h('div', 'modal-head', h('div', 'modal-titles', h('p', { class: 'modal-kicker', text: options.kicker }), title), headAction),
+    h('div', 'modal-head', h('div', 'modal-titles', kicker, title), headAction),
     body,
     foot,
   );
@@ -52,6 +55,9 @@ export function createModal(options: ModalOptions): Modal {
     },
     setTitle(text) {
       if (title.textContent !== text) title.textContent = text;
+    },
+    setKicker(text) {
+      if (kicker.textContent !== text) kicker.textContent = text;
     },
     show() {
       open = true;

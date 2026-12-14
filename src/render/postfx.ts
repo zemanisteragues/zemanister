@@ -7,7 +7,9 @@
  * nothing is clamped at white and there is more precision. That has two consequences:
  *
  *  - With bloom off (low quality, ?nofx=1) the plain `renderer.render()` path produces the
- *    same image minus the glow. There is no second colour pipeline to keep in sync.
+ *    same image minus the glow. There is no second colour pipeline to keep in sync. A place
+ *    may ask for that path while the chain stands built (`claimPostAside`: the workshop on
+ *    Ceres shows what the chain adds); `postDrawnBy` says which way the last frame went.
  *  - glow()/holo() are `toneMapped: false`, so they are the only things above white in the
  *    buffer, and "brighter than white" is all the bloom has to look for.
  *
@@ -20,8 +22,9 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import type { GameContext, RenderPipeline } from '../types';
+import type { GameContext, RenderPipeline, WorldId } from '../types';
 import { BloomPass, CompositePass } from './bloom';
+import { prewarmRoot, setSceneTarget } from './prewarm';
 
 type DisplayEncodedTarget = THREE.WebGLRenderTarget & { isXRRenderTarget?: boolean };
 
@@ -105,11 +108,20 @@ const SLOW_FRAME = 1 / 45;
 const SLOW_SECONDS_BEFORE_FXAA = 2.5;
 /** Seconds after the visitor starts before frame times count: shaders are still compiling. */
 const WATCHDOG_WARMUP = 3;
+/** Seconds after a world has finished loading before frame times count again: its first frames upload buffers. */
+const WATCHDOG_AFTER_LOAD = 2;
 
 interface Chain {
   readonly composer: EffectComposer;
   readonly bloom: BloomPass;
+  /** The buffer the scene is drawn into. */
+  readonly sceneBuffer: THREE.WebGLRenderTarget;
   setAntiAlias(mode: AntiAlias): void;
+  /**
+   * Free the buffers and keep the passes, for a tier without glow: a chain built anew on the
+   * way back would link all its programs again in a frame the visitor is looking at.
+   */
+  release(): void;
   dispose(): void;
 }
 
@@ -117,7 +129,7 @@ function buildChain(ctx: GameContext): Chain {
   const { renderer, scene, camera } = ctx;
   // Depth is only needed while the scene is drawn, so it is never resolved out of a multisampled buffer.
   const target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, resolveDepthBuffer: false });
-  target.texture.name = 'Outpost.scene';
+  target.texture.name = 'Zemanister.scene';
 
   const composer = new EffectComposer(renderer, target);
   // The composer clones the target for its second buffer, and a clone does not carry the flag.
@@ -133,6 +145,10 @@ function buildChain(ctx: GameContext): Chain {
   composer.addPass(new RenderPass(scene, camera));
   composer.addPass(bloom);
   composer.addPass(composite);
+  // The chain is built behind the loading card (or in the frame of a change of tier). The
+  // form of the last pass that is not in use yet is linked now too: the watchdog changes
+  // over while the visitor drives.
+  composite.warm(renderer);
 
   const maxSamples = renderer.capabilities.maxSamples;
   let current: AntiAlias | null = null;
@@ -140,6 +156,8 @@ function buildChain(ctx: GameContext): Chain {
   return {
     composer,
     bloom,
+    // The render pass draws into the composer's read buffer; no pass ever swaps the two.
+    sceneBuffer: composer.readBuffer,
     setAntiAlias(requested) {
       const mode: AntiAlias = requested === 'msaa' && maxSamples >= MSAA_SAMPLES ? 'msaa' : 'fxaa';
       if (mode === current) return;
@@ -153,6 +171,11 @@ function buildChain(ctx: GameContext): Chain {
       }
       composite.setEdgeSmoothing(mode === 'fxaa');
     },
+    release() {
+      // Only the GPU side goes: three allocates a target again the next time it is drawn into.
+      for (const buffer of buffers) buffer.dispose();
+      bloom.release();
+    },
     dispose() {
       bloom.dispose();
       composite.dispose();
@@ -161,10 +184,87 @@ function buildChain(ctx: GameContext): Chain {
   };
 }
 
-export function createPostFX(ctx: GameContext): RenderPipeline | null {
+/**
+ * The pipeline in use, for whoever cannot be handed it (tests, the debug overlay): the game
+ * owns the one made at boot. Null before boot.
+ */
+let current: RenderPipeline | null = null;
+export function currentPipeline(): RenderPipeline | null {
+  return current;
+}
+
+/**
+ * A place that shows what the chain adds (the workshop on Ceres) may ask for the scene to be
+ * drawn straight to the canvas, as on a tier without glow: while `wanted()` says so and
+ * `world` is the one in the picture. Never in photo mode, which asked for the glow when it
+ * opened. One claim; returns its release. `wanted` is asked once a frame: no throw, no
+ * allocation. The pipeline owns it, as the edge owns `claimFlat`.
+ */
+let aside: { world: WorldId; wanted: () => boolean } | null = null;
+export function claimPostAside(world: WorldId, wanted: () => boolean): () => void {
+  const claim = { world, wanted };
+  aside = claim;
+  return () => {
+    if (aside === claim) aside = null;
+  };
+}
+/** How the last frame was drawn: through the chain, straight because a claim stood the chain aside, or straight because this tier or renderer has none. */
+let drawnBy: 'chain' | 'aside' | 'none' = 'none';
+export function postDrawnBy(): 'chain' | 'aside' | 'none' {
+  return drawnBy;
+}
+
+/**
+ * A frame links only the programs of what the camera sees; the rest would link, one stall
+ * each, as the visitor first drives up to it. So the whole scene is compiled, hidden things
+ * included, with the first frame (the loading card is still up) and again with the first
+ * frame after a change of tier, which alters every lit program. `run` is called before each
+ * frame is drawn; `prewarm` is the pipeline's own.
+ */
+function sceneWarmer(ctx: GameContext, prewarm: (root: THREE.Object3D) => Promise<void>): { run(): void; dispose(): void } {
+  let due = true;
+  const off = ctx.events.on('quality:change', () => {
+    due = true;
+  });
+  return {
+    run() {
+      if (!due) return;
+      due = false;
+      void prewarm(ctx.scene);
+    },
+    dispose: off,
+  };
+}
+
+/**
+ * ?nofx=1: no post chain at all. Still a pipeline, so that a world can be compiled before
+ * it is shown whichever way the picture is drawn.
+ */
+function createDirect(ctx: GameContext): RenderPipeline {
+  const { renderer, scene, camera } = ctx;
+  setSceneTarget(null);
+  const prewarm = (root: THREE.Object3D): Promise<void> => prewarmRoot(ctx, root);
+  const warmer = sceneWarmer(ctx, prewarm);
+  return {
+    render() {
+      warmer.run();
+      renderer.render(scene, camera);
+    },
+    setSize() {
+      // The game sizes the renderer itself; there are no buffers of our own.
+    },
+    prewarm,
+    dispose: warmer.dispose,
+  };
+}
+
+export function createPostFX(ctx: GameContext): RenderPipeline {
   const { renderer, scene, camera, events, quality } = ctx;
   const nofx = ctx.params.get('nofx');
-  if (nofx !== null && nofx !== '0') return null;
+  if (nofx !== null && nofx !== '0') {
+    current = createDirect(ctx);
+    return current;
+  }
 
   // ?aa=msaa|fxaa pins the mode (tests, side-by-side comparisons).
   const forced = ctx.params.get('aa');
@@ -178,6 +278,7 @@ export function createPostFX(ctx: GameContext): RenderPipeline | null {
   let msaaTooSlow = false;
   let slowSeconds = 0;
   let startedSeconds = 0;
+  let wasLoading = false;
 
   const bufferWidth = (): number => Math.max(1, Math.floor(width * pixelRatio));
   const bufferHeight = (): number => Math.max(1, Math.floor(height * pixelRatio));
@@ -198,7 +299,7 @@ export function createPostFX(ctx: GameContext): RenderPipeline | null {
 
   const fail = (stage: string, err: unknown): void => {
     broken = true;
-    console.warn(`[outpost] post-processing failed while ${stage}; rendering directly from now on`, err);
+    console.warn(`[zemanister] post-processing failed while ${stage}; rendering directly from now on`, err);
     try {
       chain?.dispose();
     } catch {
@@ -216,7 +317,7 @@ export function createPostFX(ctx: GameContext): RenderPipeline | null {
       const floatTargets = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
       if (!floatTargets || !probeDisplayEncoding(renderer)) {
         broken = true;
-        console.warn('[outpost] post-processing is unavailable on this renderer; rendering directly');
+        console.warn('[zemanister] post-processing is unavailable on this renderer; rendering directly');
         return null;
       }
       chain = buildChain(ctx);
@@ -232,7 +333,23 @@ export function createPostFX(ctx: GameContext): RenderPipeline | null {
   /** Hold the frame rate: if multisampling is what makes this device slow, stop multisampling. */
   const watchFrameTime = (dt: number): void => {
     if (msaaTooSlow || forcedMode || !chain || pickAntiAlias() !== 'msaa') return;
+    // A place is showing the engine's own workings (`GameState.inspecting`): those frames say nothing about multisampling.
+    if (ctx.state.inspecting) {
+      slowSeconds = 0;
+      return;
+    }
     if (!ctx.state.started || ctx.state.paused || document.hidden) return;
+    // A world being built or compiled makes slow frames that say nothing about multisampling;
+    // nor do the first frames after it, which upload what was built.
+    if (ctx.worlds.loading) {
+      wasLoading = true;
+      slowSeconds = 0;
+      return;
+    }
+    if (wasLoading) {
+      wasLoading = false;
+      startedSeconds = Math.min(startedSeconds, WATCHDOG_WARMUP - WATCHDOG_AFTER_LOAD);
+    }
     startedSeconds += dt;
     if (startedSeconds < WATCHDOG_WARMUP) return;
     slowSeconds = dt > SLOW_FRAME ? slowSeconds + dt : Math.max(0, slowSeconds - dt);
@@ -244,8 +361,8 @@ export function createPostFX(ctx: GameContext): RenderPipeline | null {
   const offQuality = events.on('quality:change', ({ settings }) => {
     if (!chain) return;
     if (!settings.bloom) {
-      chain.dispose();
-      chain = null;
+      // The memory is given back; the passes stay, so the way back to a tier with glow links nothing.
+      chain.release();
       return;
     }
     try {
@@ -255,22 +372,47 @@ export function createPostFX(ctx: GameContext): RenderPipeline | null {
     }
   });
 
-  return {
+  // With the chain on, the scene is drawn into its buffer; without it (the low tier, a
+  // renderer that cannot do it), straight to the canvas.
+  setSceneTarget(() => (quality.settings.bloom && chain ? chain.sceneBuffer : null));
+
+  const prewarm = (root: THREE.Object3D): Promise<void> => {
+    // Before the first frame the chain is not built yet: build it now, so the programs are
+    // compiled against the buffer they will be drawn into.
+    if (quality.settings.bloom) ensureChain();
+    return prewarmRoot(ctx, root);
+  };
+  const warmer = sceneWarmer(ctx, prewarm);
+
+  current = {
     render(dt) {
+      warmer.run();
       if (quality.settings.bloom) {
-        const active = ensureChain();
+        // Stood aside for a place that asked (claimPostAside): the frame goes straight to the canvas, the chain stays built.
+        let stood = false;
+        if (aside !== null && !ctx.state.photo && ctx.worlds.shown === aside.world) {
+          try {
+            stood = aside.wanted();
+          } catch {
+            stood = false;
+          }
+        }
+        const active = stood ? null : ensureChain();
         if (active) {
           try {
             active.composer.render(dt);
             watchFrameTime(dt);
+            drawnBy = 'chain';
             return;
           } catch (err) {
             fail('rendering', err);
           }
         }
-      }
+        drawnBy = stood && chain ? 'aside' : 'none';
+      } else drawnBy = 'none';
       renderer.render(scene, camera);
     },
+    prewarm,
     setSize(nextWidth, nextHeight, nextPixelRatio) {
       if (nextWidth === width && nextHeight === height && nextPixelRatio === pixelRatio) return;
       width = nextWidth;
@@ -285,8 +427,11 @@ export function createPostFX(ctx: GameContext): RenderPipeline | null {
     },
     dispose() {
       offQuality();
+      warmer.dispose();
       chain?.dispose();
       chain = null;
+      setSceneTarget(null);
     },
   };
+  return current;
 }

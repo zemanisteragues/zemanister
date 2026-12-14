@@ -18,9 +18,15 @@
  * its own and can take them out of the picture and put them back, without a rebuild.
  *
  * The grid lies round the centre it is given, so each world has its own set of sectors.
+ *
+ * On a ring (contract/ring.ts) the land across an end is the other end, drawn beside the
+ * rover while it stands one length away: a sector is judged by its image nearest the camera
+ * (`ringNear`), so no lamp, lit part or pool of light comes or goes in the frame of a carry.
+ * Off a ring the distance is the one it always was.
  */
 import * as THREE from 'three';
 import { WORLDS } from '../../config';
+import { ringNear } from '../../contract/ring';
 import { paintMaterial } from '../props';
 import { Bin, IndexRun, Mold, instanced } from './shared';
 
@@ -32,8 +38,15 @@ const CELL = 104;
 /** From the ground, self-lit and solid batches are drawn out to these distances, and cast shadows within the last. */
 const LIGHT_RANGE = 220;
 const SOLID_RANGE = 330;
-/** On the low tier both reach three quarters as far: what is given up is a few pixels of far roadside. */
-const LOW_TIER_REACH = 0.75;
+/**
+ * Below the top tier both reach less far: four fifths on the medium tier, half on the low
+ * one. What is given up is a few pixels of far roadside. MEASURED in the Moon's heaviest view
+ * (from the garden's spawn, across the map): the low tier draws 14,500 triangles fewer than
+ * at three quarters, which it had until the Moon outgrew its rows in src/contract/budget.ts.
+ */
+const TIER_REACH = { medium: 0.8, low: 0.5 } as const;
+/** The reach at a detail level (QualitySettings.detail: 1 on the top tier, 0.7 on the medium, 0.35 on the low). */
+const reachAt = (detail: number): number => (detail >= 0.9 ? 1 : detail >= 0.6 ? TIER_REACH.medium : TIER_REACH.low);
 /** The sun's shadow box reaches about 80 m from a driving camera; tall things just outside still throw shadows into it. */
 const SHADOW_RANGE = 115;
 /** A camera above this height is looking at the whole map: nothing far is hidden from it. */
@@ -145,7 +158,7 @@ export function createSectors(detail: number, opts: SectorOptions = {}): Sectors
   const lights: { geometry: THREE.BufferGeometry; always: number; all: number }[] = [];
   const nears: { mesh: THREE.InstancedMesh; kind: NearKind; total: number }[] = [];
   const lightMaterial = bin.own(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
-  let reach = detail >= 0.6 ? 1 : LOW_TIER_REACH;
+  let reach = reachAt(detail);
 
   const cellAt = (x: number, z: number): Cell => {
     const ix = Math.min(span - 1, Math.max(0, Math.floor((x - centerX + edge) / CELL)));
@@ -163,7 +176,7 @@ export function createSectors(detail: number, opts: SectorOptions = {}): Sectors
   let pending: (() => void)[] | null = [];
 
   const applyDetail = (level: number): void => {
-    reach = level >= 0.6 ? 1 : LOW_TIER_REACH;
+    reach = reachAt(level);
     for (const light of lights) light.geometry.setDrawRange(0, level >= 0.6 ? light.all : light.always);
     for (const near of nears) near.mesh.count = Math.ceil(near.total * (near.kind.share?.(level) ?? 1));
   };
@@ -291,7 +304,7 @@ export function createSectors(detail: number, opts: SectorOptions = {}): Sectors
       const high = p.y > HIGH_VIEW;
       for (let i = 0; i < ranged.length; i++) {
         const item = ranged[i];
-        const distance = Math.hypot(p.x - item.x, p.y - item.y, p.z - item.z) - item.radius;
+        const distance = Math.hypot(p.x - item.x, p.y - item.y, p.z - ringNear(item.z, p.z)) - item.radius;
         item.mesh.visible = (high && item.landmark) || distance < (item.landmark ? item.range * reach : item.range);
         if (item.shadow > 0) item.mesh.castShadow = high || distance < item.shadow;
       }

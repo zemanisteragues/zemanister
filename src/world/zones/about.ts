@@ -9,7 +9,8 @@
  * planet the dome's telescope is tracking: that is where "currently" lives.
  *
  * Nearly everything static is merged into four meshes (see about/sculpt.ts), and every sign
- * shares one texture (about/atlas.ts).
+ * shares one texture (about/atlas.ts). The three lamp posts are part of those meshes too, and
+ * are cut out of them when the rover knocks one down (about/dressing.ts).
  */
 import * as THREE from 'three';
 import { PALETTE } from '../../config';
@@ -152,6 +153,8 @@ export function createAboutZone(ctx: GameContext): System {
   batch.finish(materials);
   const signs = atlas.build();
   group.add(signs.mesh);
+  // For tests and the console: `scene.getObjectByName('about-static').userData.breakables`.
+  group.userData.breakables = batch.fragile;
 
   const still = ctx.reducedMotion;
   return {
@@ -165,6 +168,7 @@ export function createAboutZone(ctx: GameContext): System {
       observatory.dispose();
       garden.dispose();
       signs.dispose();
+      delete group.userData.breakables;
       batch.dispose();
       materials.dispose();
       group.removeFromParent();

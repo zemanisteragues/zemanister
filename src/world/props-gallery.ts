@@ -8,17 +8,23 @@
  *
  * Everything faces west, towards the spawn; driving features are entered travelling east.
  * The sun is in the east-south-east, so the fronts are in shade from the spawn: look from the
- * south or east (e.g. `__outpost.look({x:30,y:14,z:34},{x:22,y:1,z:0})`) for the sunlit sides.
+ * south or east (e.g. `__zemanister.look({x:30,y:14,z:34},{x:22,y:1,z:0})`) for the sunlit sides.
  *
  * THE SMASH LANE is a level deck south of the pad, beside the road to the circuit, with
  * everything in the kit that breaks standing in one line along it:
- *   const lane = __outpost.systems.gallery.smash;
- *   __outpost.teleport(lane.start); __outpost.drive({ throttle: 1, boost: true });
+ *   const lane = __zemanister.systems.gallery.smash;
+ *   __zemanister.teleport(lane.start); __zemanister.drive({ throttle: 1, boost: true });
  * `lane.items` names each prop, where it stands along the lane (z) and its handle.
+ *
+ * THE DRESS DECK (dress/gallery.ts) floats over the open ground to the south-east with the
+ * dress kit on it: deck pieces, rocks in every world's tones, chapter boards, both ports.
+ *   const deck = __zemanister.systems.gallery.dress;
+ *   __zemanister.look(deck.views.pieces.from, deck.views.pieces.to);
  */
 import * as THREE from 'three';
 import { PALETTE, ZONES } from '../config';
 import { carveBreakable } from './breakage';
+import { createDressDeck, dressBareWorlds, type DressDeck } from './dress/gallery';
 import { mat } from './materials';
 import { makeLabel } from './text';
 import {
@@ -67,7 +73,8 @@ import {
 } from './props';
 import type { Aimable, Placement, PropLike } from './props';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import type { BreakableHandle, CardData, GameContext, System } from '../types';
+import type { BreakableHandle, CardData, GameContext, System, WorldId } from '../types';
+import type { Dressing } from './dress/dress';
 
 /** Props face the rover spawn (west). */
 const FACE_WEST = Math.PI / 2;
@@ -93,7 +100,7 @@ interface Exhibit {
 
 /** The line of breakable props (see the header): where to put the rover, and what stands where. */
 export interface SmashLane {
-  /** For `__outpost.teleport`: the south end of the deck, facing up the lane (north). */
+  /** For `__zemanister.teleport`: the south end of the deck, facing up the lane (north). */
   start: { x: number; z: number; heading: number; surfaceY: number };
   /** Height of the deck. */
   top: number;
@@ -103,7 +110,7 @@ export interface SmashLane {
 /** Centre line of the smash lane (x), its two ends (z, south then north) and its width. */
 const LANE = { x: 9, south: 115.5, north: 29.5, width: 7 } as const;
 
-export function createPropGallery(ctx: GameContext): System & { smash: SmashLane } {
+export function createPropGallery(ctx: GameContext): System & { smash: SmashLane; dress: DressDeck; dressed: Partial<Record<WorldId, Dressing>> } {
   const props = createPropSet(ctx, 'prop-gallery');
   const slabGeometry = new THREE.BoxGeometry(1, 1, 1);
   const slabColliders: RAPIER.Collider[] = [];
@@ -571,13 +578,22 @@ export function createPropGallery(ctx: GameContext): System & { smash: SmashLane
   caption('makeBarrier  block', 32.5);
   stand('block', makeBarrier(), 32.5);
 
+  const dress = createDressDeck(ctx);
+  // ?dress=1: every world without a pack is dressed as it loads (see dress/gallery.ts).
+  const bare = ctx.params.has('dress') ? dressBareWorlds(ctx) : null;
+
   return {
     smash,
+    dress,
+    dressed: bare?.dressed ?? {},
     update(dt, elapsed) {
       for (let i = 0; i < trackers.length; i++) trackers[i].aimAt(ctx.rover.position);
       props.update(dt, elapsed);
+      dress.update(dt, elapsed);
     },
     dispose() {
+      bare?.dispose();
+      dress.dispose();
       // Before its collider goes: a carved bollard lying broken is written back into its mesh.
       carved.remove();
       for (const collider of slabColliders) ctx.physics.removeStatic(collider);

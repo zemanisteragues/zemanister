@@ -36,6 +36,11 @@ export interface PennantMastOptions {
   reducedMotion: boolean;
 }
 
+const UP = new THREE.Vector3(0, 1, 0);
+const _along = new THREE.Vector3();
+/** Radius of the three-sided bar a pennant string is drawn with below full detail: as wide across as the square one's four centimetres. */
+const STRAND = 0.026;
+
 function haloTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
@@ -57,10 +62,29 @@ export function makePennantMast(opts: PennantMastOptions): PennantMast {
   const postH = opts.postHeight ?? 4.8;
   const color = opts.color;
   const rich = opts.detail >= 0.6;
+  const full = opts.detail >= 0.9;
   const sides = rich ? 8 : 6;
 
   const s = new Sculpt();
   const lamps = new Sculpt();
+
+  /**
+   * One step of a pennant string, four centimetres thick. At full detail a square bar, as it
+   * always was. Below it a three-sided bar with no ends (each end lies inside the next step,
+   * the hub or the post's lamp): six triangles for twelve, and the four strings were 1,248 of
+   * the mast's triangles at medium detail, drawn again in the shadow pass. Reckoned, not driven.
+   */
+  const strand = (a: V3, b: V3): void => {
+    if (full) {
+      s.beam(a, b, 0.04, 0.04, PALETTE.trim);
+      return;
+    }
+    _along.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const length = _along.length();
+    if (length < 1e-5) return;
+    const q = new THREE.Quaternion().setFromUnitVectors(UP, _along.divideScalar(length));
+    s.cyl(STRAND, STRAND, length, 3, PALETTE.trim, { p: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], q }, true);
+  };
 
   // Plinth.
   s.cyl(2.0, 2.25, 0.5, 8, PALETTE.trim, { p: [0, 0.25, 0] });
@@ -127,7 +151,7 @@ export function makePennantMast(opts: PennantMastOptions): PennantMast {
     const az = -Math.cos(bearing) * 0.5;
     const sag = 1.5;
     const point = (t: number): V3 => [ax + (px - ax) * t, yHub + (postH - yHub) * t - sag * 4 * t * (1 - t), az + (pz - az) * t];
-    for (let i = 0; i < steps; i++) s.beam(point(i / steps), point((i + 1) / steps), 0.04, 0.04, PALETTE.trim);
+    for (let i = 0; i < steps; i++) strand(point(i / steps), point((i + 1) / steps));
     for (let i = 0; i < flags; i++) {
       const t = (i + 0.5) / flags;
       // Pennants are 0.6 m across the top whatever the length of the string.

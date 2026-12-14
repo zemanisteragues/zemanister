@@ -2,18 +2,25 @@
  * SPLIT CANYON and its timed run.
  *
  * The run ("Canyon run", `canyon.run`) starts under the gantry at the trailhead, dives down the
- * east mouth into the canyon, threads its floor (two rock falls, a natural arch, a squeeze, a
- * ledge to jump, two boost refills), climbs out of the west mouth and races over open ground
- * to the gate at the edge of Touchdown Base. Seven checkpoints must be passed in order; the
- * clock is the result. The best run is replayed as a ghost and its checkpoint times are on the
- * board at the trailhead.
+ * east mouth into the canyon, threads its floor (two rock falls to steer round, a natural arch,
+ * a squeeze, a ledge to jump, a boost refill on the outside of the last bend), climbs out of
+ * the west mouth and races over open ground (a second refill lies off the track) to the gate at
+ * the edge of Touchdown Base. Seven checkpoints must be passed in order; the clock is the
+ * result. The best run is replayed as a ghost and its checkpoint times are on the board at the
+ * trailhead. A run ends early when the rover leaves the course, goes back past a checkpoint,
+ * is reset or stands still; wherever it ends, the next one is offered on the spot.
  *
  * The shape of the course is in canyon/course.ts (everything is placed in metres along the
  * 'canyon-run' road and metres to its right); this file stands things on it and runs the runs.
- * The canyon itself is the terrain's: nothing here moves the ground.
+ * The canyon itself is the terrain's: nothing here moves the ground. Everything solid in the
+ * canyon has sheer sides from the floor to above the rover's roof (canyon/rocks.ts), because a
+ * rounded boulder clipped at boost speed lifts the rover; the buttresses stand as tall as the
+ * walls, because the walls can be ridden at speed and a lower one could be landed on.
  */
 import * as THREE from 'three';
+import { PALETTE } from '../../config';
 import { formatResult } from '../../core/activities';
+import { ghostsShown } from '../../core/ghosts/store';
 import {
   breakHandle,
   createPropSet,
@@ -66,16 +73,31 @@ import {
 import { BOARD, GANTRY, GroundPaint, boardStand, gantry, inFrame, lookout, shelter } from './canyon/furniture';
 import { RunRecorder, clearMemory, loadMemory, poseGhost, saveMemory, type CanyonMemory } from './canyon/ghost';
 import { BoostPads, GATE_LINES, GateLights, Pools, lantern, studs, taper } from './canyon/lights';
-import { MARS_TONES, MARS_TONES_PALE, lintel, reachOf, strata, type Outline } from './canyon/rocks';
+import { MARS_TONES, MARS_TONES_PALE, lintel, rng, strata, type Outline } from './canyon/rocks';
 import { Site, TINT } from './canyon/site';
 
 const ACTIVITY = 'canyon.run';
 /**
  * Gold, silver, bronze in seconds, set from scripted runs of the finished course (a pursuit
- * driver, rover as tuned for Mars: 14 m/s, 21.7 boosted). See the builder's report for the
- * times they were set from.
+ * driver that looks further ahead the faster it goes; rover as tuned for Mars: 14 m/s, 21.7
+ * boosted; every run starts with a full reserve):
+ *   clean line, no boost                                               31.1 s
+ *   boost down the east ramp only                                      29.2 s
+ *   boost on the way out only (from the last bend of the floor)        27.9 s
+ *   boost on the ramp, from the arch to the jump, and on the way out   25.5 s
+ *   the same, with the detour to the refill on the plain               24.6 s
+ *   never above 10 m/s                                                 42.1 s
+ * and with one crash (straight into the first rock fall, three seconds at a standstill, back
+ * off and on along the clear line; five seconds at a standstill cost about 3 s more):
+ *   flat out, no boost                                                 38.5 s
+ *   never above 10 m/s                                                 49.4 … 49.5 s
+ *   never above 8 m/s                                                  59.5 … 59.9 s
+ * Boost held through the rock falls, or from the arch into the squeeze, put the script into
+ * the rocks. A person is a second or two slower than the script at each of these. Gold is out
+ * of reach without boost on at least two stretches and a clean line through the falls; silver
+ * is a clean run without boost; bronze is a careful run, also one that hit a rock fall once.
  */
-const MEDALS: readonly [number, number, number] = [30, 34, 46];
+const MEDALS: readonly [number, number, number] = [28, 33, 55];
 
 /** The run is abandoned after this long at a standstill, or this long in all. */
 const IDLE_SECONDS = 20;
@@ -101,6 +123,7 @@ const RETRY_REACH_FINISH = 38;
 const NEXT_MEDAL: Record<Medal, Medal | null> = { bronze: 'silver', silver: 'gold', gold: null };
 
 const GATE_STATUS: readonly string[] = GATES.map((_, i) => `Checkpoint ${i + 1} / ${GATES.length}`);
+const SPLIT_LABEL: readonly string[] = GATES.map((_, i) => `Checkpoint ${i + 1}`);
 const MISSED_STATUS: readonly string[] = GATES.map((_, i) => `Missed checkpoint ${i + 1}: go back to the bright gate`);
 const OFF_STATUS: readonly string[] = ['Off the course', 'Off the course: back on it within 1 s', 'Off the course: back on it within 2 s', 'Off the course: back on it within 3 s'];
 
@@ -225,17 +248,15 @@ export function createCanyon(ctx: GameContext): System {
   const LOOKOUT_S = 63;
   const deck = lookout(site, LOOKOUT_S, -1);
 
-  // Fingerpost by the road in from the base.
+  // Fingerpost by the road in from the base (two boards: each one is three draw calls).
   {
     const x = ZONE.center[0] - 4.6;
     const z = ZONE.center[1] + 11.4;
-    poseAt(40, 0, pose);
     keep(
       props.place(
         makeSignpost({
           boards: [
-            { text: 'Canyon run', direction: headingTo(x, z, startFrame.x, startFrame.z), color },
-            { text: 'Lookout', direction: headingTo(x, z, deck.x, deck.z) },
+            { text: 'Lookout', direction: headingTo(x, z, deck.x, deck.z), color },
             { text: 'Touchdown Base', direction: headingTo(x, z, ZONE.center[0] - 4, ZONE.center[1] + 60) },
           ],
         }),
@@ -246,7 +267,7 @@ export function createCanyon(ctx: GameContext): System {
 
   // Lamps round the disc: one instanced row, each one breakable.
   const lampSpots: Placement[] = [
-    { x: ZONE.center[0] + 13.6, z: ZONE.center[1] - 3.2 },
+    { x: ZONE.center[0] + 14.6, z: ZONE.center[1] - 13.8 },
     { x: ZONE.center[0] + 6.4, z: ZONE.center[1] + 12.6 },
     { x: ZONE.center[0] - 13.2, z: ZONE.center[1] + 8.6 },
     { x: deck.x + Math.sin(deck.heading) * 5.4 + Math.cos(deck.heading) * 3.9, z: deck.z + Math.cos(deck.heading) * 5.4 - Math.sin(deck.heading) * 3.9 },
@@ -271,32 +292,37 @@ export function createCanyon(ctx: GameContext): System {
   // Warning stripes along both lips of the east mouth, where the plain breaks off.
   const paint = new GroundPaint(site);
   for (const sign of [-1, 1]) {
+    // The lip at each station: where the ground, coming up out of the mouth, reaches the plain.
     const lips: number[] = [];
-    const from = 18;
+    const from = 20;
     const to = 66;
     for (let s = from; s <= to; s += 2) {
-      const plain = site.floor(s, sign * 26);
-      let lip = 26;
-      for (let d = 4; d <= 26; d += 0.25) {
-        if (site.floor(s, sign * d) >= plain - 0.3) {
-          lip = d;
-          break;
+      const plain = site.floor(s, sign * 25);
+      let lip = NaN;
+      // Only where there is a drop worth a warning.
+      if (plain - site.floor(s) > 1.2) {
+        for (let d = 4; d <= 24; d += 0.25) {
+          if (site.floor(s, sign * d) >= plain - 0.3) {
+            lip = d;
+            break;
+          }
         }
       }
       lips.push(lip);
     }
+    // Smoothed over five stations, so the line does not follow every facet of the edge.
+    const at = (k: number): number => {
+      let sum = 0;
+      let n = 0;
+      for (let j = k - 2; j <= k + 2; j++) {
+        if (j < 0 || j >= lips.length || Number.isNaN(lips[j])) continue;
+        sum += lips[j];
+        n++;
+      }
+      return n === 0 ? NaN : sum / n + 1.1;
+    };
     for (let i = 0; i + 1 < lips.length; i++) {
-      // Smoothed over five stations, so the line does not follow every facet of the edge.
-      const at = (k: number): number => {
-        let sum = 0;
-        let n = 0;
-        for (let j = k - 2; j <= k + 2; j++) {
-          if (j < 0 || j >= lips.length) continue;
-          sum += lips[j];
-          n++;
-        }
-        return sum / n + 1.1;
-      };
+      if (Number.isNaN(lips[i]) || Number.isNaN(lips[i + 1])) continue;
       poseAt(from + i * 2, sign * at(i), pose);
       const ax = pose.x;
       const az = pose.z;
@@ -314,42 +340,73 @@ export function createCanyon(ctx: GameContext): System {
   };
 
   /**
-   * A rock fall off one wall (`sign`: -1 left, +1 right): a slumped slab of the wall with a
-   * pile of boulders spilt from it, its innermost point at `edge` metres right of the line.
+   * A boulder of the canyon's own rock: an upright block of strata `radius` across and `height`
+   * tall, standing at `ds` along and `side` right of the course frame at `s0`. Its sides are
+   * sheer from the floor to above the rover's roof, so a rover that clips it at any speed is
+   * turned aside or stopped, never lifted. With `inner`, the block is shifted across the course
+   * until its innermost point (towards the line, coming from the `sign` side) lies exactly there.
+   */
+  const block = (s0: number, ds: number, side: number, radius: number, height: number, seed: number, inner?: { sign: number; edge: number }): void => {
+    const rand = rng(seed * 7 + 3);
+    const corners = 6 + Math.floor(rand() * 2);
+    const turn = rand() * Math.PI * 2;
+    const stretch = 0.82 + rand() * 0.3;
+    const shape: [number, number][] = [];
+    for (let i = 0; i < corners; i++) {
+      const a = turn + ((i + (rand() - 0.5) * 0.3) / corners) * Math.PI * 2;
+      const r = radius * (0.9 + rand() * 0.16);
+      shape.push([Math.cos(a) * r * stretch, Math.sin(a) * r]);
+    }
+    let shift = 0;
+    if (inner) {
+      // Furthest reach of the outline towards the line, measured across the course.
+      let reach = Infinity;
+      for (const [, across] of shape) reach = Math.min(reach, inner.sign * (side + across));
+      shift = inner.sign * (inner.sign * inner.edge - reach);
+    }
+    const outline: Outline = shape.map(([a, c]) => local(s0, ds + a, side + shift + c));
+    const [mx, mz] = local(s0, ds, side + shift);
+    site.hull(strata(site.paint(s0), outline, site.y(mx, mz), height, { seed, taper: 0.09, band: 0.72, lean: [(rand() - 0.5) * 0.3, (rand() - 0.5) * 0.3] }));
+  };
+
+  /**
+   * Height of a buttress that stands against one wall at `s0`: up to just under the plain, so
+   * that a rover riding along the wall meets its face and can never come to rest on top of it.
+   */
+  const tall = (s0: number, sign: number): number => Math.max(8, site.floor(s0, sign * 21) - site.floor(s0) - 0.45);
+
+  /**
+   * A rock fall off one wall (`sign`: -1 left, +1 right): blocks lying from the foot of the wall
+   * out across the track, packed so that nothing passes between them, the front of the heap
+   * running back to the wall at an angle. Its innermost blocks stand with their edge at `edge`
+   * metres right of the line; the rest of the floor is the clear line.
    */
   const fall = (s0: number, sign: number, edge: number, seed: number): void => {
     const foot = site.wall(s0, sign, 0.5);
-    const floor = site.floor(s0);
-    const back = foot + 3.2;
-    const tip = 4.4;
-    const outline: Outline = [
-      local(s0, -7.5, sign * back),
-      local(s0, -3.6, sign * (tip + 1.5)),
-      local(s0, 0, sign * tip),
-      local(s0, 3.6, sign * (tip + 1.5)),
-      local(s0, 7.5, sign * back),
-    ];
-    site.hull(strata(site.paint(s0), outline, floor, 2.7, { seed, taper: 0.2, band: 0.7 }));
-    poseAt(s0, 0, pose);
-    const inX = pose.tz * sign;
-    const inZ = -pose.tx * sign;
-    const heading = headingOf(pose.tx, pose.tz);
-    // The pile: its nearest rock stands exactly on `edge`.
-    const pile = makeBoulders({ seed, size: 1.35, tones: MARS_TONES });
-    const turn = seed * 1.7;
-    rock(s0, pile, spot(s0, edge + sign * reachOf(pile, heading + turn, inX, inZ), turn));
-    // Two more boulders up and down the course, each standing further back from the line.
-    const up = makeRock({ seed: seed + 3, size: 1.3, tones: MARS_TONES_PALE });
-    rock(s0, up, spot(s0 - 4.6, edge + sign * (2.4 + reachOf(up, heading + 0.6, inX, inZ)), 0.6));
-    const down = makeRock({ seed: seed + 7, size: 1.2, tones: MARS_TONES });
-    rock(s0, down, spot(s0 + 4.4, edge + sign * (1.7 + reachOf(down, heading + 2.1, inX, inZ)), 2.1));
+    const rand = rng(seed);
+    // Distances across are measured from the edge towards the wall.
+    const reach = foot - sign * edge + 0.6;
+    const rows = Math.max(3, Math.round((reach - 1.4) / 2.35) + 1);
+    const pitch = (reach - 1.4) / (rows - 1);
+    for (let k = 0; k < rows; k++) {
+      const u = 1.4 + k * pitch;
+      // One more block in each row back: the rows interlock, and the heap widens towards the wall.
+      const count = 2 + k;
+      for (let i = 0; i < count; i++) {
+        const ds = (i - (count - 1) / 2) * 2.55 + (k === 0 ? 0 : (rand() - 0.5) * 0.4);
+        const radius = 1.5 + rand() * 0.2;
+        const height = 1.7 + 0.4 * k + rand() * 0.6;
+        block(s0, ds, edge + sign * (u + (k === 0 ? 0 : (rand() - 0.5) * 0.3)), radius, height, seed * 31 + k * 7 + i, k === 0 ? { sign, edge } : undefined);
+      }
+    }
     // The lane closes along a row of red studs running in from the wall.
-    taper(site, s0 - 19, sign * (foot - 0.5), s0 - 5.5, edge - sign * 0.2, color);
+    taper(site, s0 - rows * 1.3 - 13, sign * (foot - 0.5), s0 - 3.6, edge - sign * 0.3, color);
   };
   fall(AT.fallA, -1, 1.0, 5);
   fall(AT.fallB, 1, -1.0, 8);
 
-  // The natural arch: two buttresses standing out from the walls and a lintel of slabs across.
+  // The natural arch: a buttress standing out from each wall, as tall as the wall, and a lintel
+  // of slabs wedged between them.
   {
     const s0 = AT.arch;
     const floor = site.floor(s0);
@@ -363,7 +420,7 @@ export function createCanyon(ctx: GameContext): System {
         local(s0, 2.2, sign * (ARCH_HALF + 0.2)),
         local(s0, 7.5, sign * back),
       ];
-      site.hull(strata(site.paint(s0), outline, floor, 6.5, { seed: 21 + sign, taper: 0.05, band: 0.95 }));
+      site.hull(strata(site.paint(s0), outline, floor, tall(s0, sign), { seed: 21 + sign, taper: 0.04, band: 1.05 }));
       taper(site, s0 - 13, sign * (back - 3.7), s0 - 3, sign * (ARCH_HALF - 0.35), color);
     }
     poseAt(s0, 0, pose);
@@ -384,7 +441,8 @@ export function createCanyon(ctx: GameContext): System {
     glowS.pop();
   }
 
-  // The squeeze: a shoulder of rock off each wall, with the track through the gap between.
+  // The squeeze: a shoulder of rock off each wall, as tall as the wall, with the track through
+  // the slot between them.
   {
     const s0 = AT.squeeze;
     const floor = site.floor(s0);
@@ -398,8 +456,8 @@ export function createCanyon(ctx: GameContext): System {
         local(s0, 3.2, sign * (SQUEEZE_HALF + 0.85)),
         local(s0, 9, sign * back),
       ];
-      // Tapered away from the gap, so it only widens with height.
-      site.hull(strata(site.paint(s0), outline, floor, 5.2, { seed: 41 + sign, taper: 0.07, band: 0.9, lean: [0, 0] }));
+      // Tapered away from the gap, so the slot only widens with height.
+      site.hull(strata(site.paint(s0), outline, floor, tall(s0, sign), { seed: 41 + sign, taper: 0.05, band: 1.05 }));
       taper(site, s0 - 12.5, sign * (back - 3.9), s0 - 3, sign * (SQUEEZE_HALF + 0.1), color);
     }
     // A lantern over each side of the gap, on an arm off the top of its shoulder.
@@ -463,38 +521,30 @@ export function createCanyon(ctx: GameContext): System {
     site.hull({ at: [pose.x, floor, pose.z], points: new Float32Array(points) }, 0.95);
   }
 
-  // Boulders against the walls and on the plain: dressing that is the same at every quality
-  // tier, because each one is solid.
-  const dressing: readonly (readonly [s: number, side: number, size: number, seed: number, pile?: boolean])[] = [
-    [70, 1, 1.5, 2],
-    [108, -1, 1.3, 9],
-    [160, 1, 1.4, 4],
-    [166, -1, 1.1, 11],
-    [190, 1, 1.6, 6],
-    [197, -1, 1.2, 1],
-    [212, 1, 1.2, 10],
+  // Blocks fallen at the foot of the walls, on the inside of the bends (the outside is where a
+  // rover that runs wide ends up). The same at every quality tier, because each is solid.
+  const wallBlocks: readonly (readonly [s: number, sign: number, radius: number, height: number, seed: number])[] = [
+    [64, -1, 1.3, 1.9, 52],
+    [108, -1, 1.2, 1.7, 59],
+    [163, -1, 1.1, 1.8, 61],
+    [189, -1, 1.3, 2.1, 66],
+    [221, -1, 1.0, 1.6, 73],
   ];
-  for (const [s, sign, size, seed] of dressing) {
-    const foot = site.wall(s, sign, 0.5);
-    const tones = seed % 2 === 0 ? MARS_TONES : MARS_TONES_PALE;
-    rock(s, makeRock({ seed, size, tones }), spot(s, sign * (foot + 0.2), seed * 0.9));
-  }
-  const plainRocks: readonly (readonly [s: number, side: number, size: number, seed: number, pile: boolean])[] = [
-    [272, -8.6, 1.0, 3, true],
-    [286, 8.8, 1.3, 7, false],
-    [318, 8.4, 0.9, 5, true],
-    [334, -8.8, 1.4, 2, false],
-    [366, 8.6, 1.1, 8, false],
-    [378, -8.4, 0.85, 6, true],
+  for (const [s, sign, radius, height, seed] of wallBlocks) block(s, 0, sign * (site.wall(s, sign, 0.5) + 0.3), radius, height, seed);
+  // Boulders beside the track across the plain, at the edge of the place's ground.
+  const plainRocks: readonly (readonly [s: number, side: number, size: number, seed: number])[] = [
+    [276, -9.2, 1.3, 3],
+    [322, 9.3, 1.5, 7],
+    [344, -9.2, 1.4, 2],
+    [372, 9.3, 1.2, 8],
   ];
-  for (const [s, side, size, seed, pile] of plainRocks) {
-    const tones = seed % 2 === 0 ? MARS_TONES : MARS_TONES_PALE;
-    rock(s, pile ? makeBoulders({ seed, size, tones }) : makeRock({ seed, size, tones }), spot(s, side, seed * 1.1));
+  for (const [s, side, size, seed] of plainRocks) {
+    rock(s, makeRock({ seed, size, tones: seed % 2 === 0 ? MARS_TONES : MARS_TONES_PALE }), spot(s, side, seed * 1.1));
   }
   // Round the trailhead, clear of the lane and of the road in from the base.
   const trailRocks: readonly (readonly [dx: number, dz: number, size: number, seed: number, pile: boolean])[] = [
-    [14.8, -9.6, 1.2, 4, true],
-    [15.4, 6.2, 1.5, 9, false],
+    [16.6, -6, 1.0, 4, true],
+    [15.4, 8.2, 1.5, 9, false],
     [-11.5, 13.2, 1.0, 1, true],
     [-2.4, -16.4, 1.7, 6, false],
     [3.6, -17.2, 1.0, 3, false],
@@ -508,15 +558,13 @@ export function createCanyon(ctx: GameContext): System {
 
   // Studs along both edges of the track, from the mouth of the canyon to its far crest.
   studs(site, 10, AT.crest, rich ? 6 : 9, 3.45, TINT.lamp);
-  // Lanterns on the walls wherever they stand tall enough, alternating sides.
+  // Lanterns on the walls where they stand tall enough, clear of the falls and the buttresses.
   const pools = rich ? new Pools(site) : null;
-  {
-    let sign = 1;
-    for (let s = 46; s <= 232; s += 15.5) {
-      lantern(site, pools, s, sign, TINT.lamp);
-      sign = -sign;
-    }
-  }
+  const lanterns: readonly (readonly [s: number, sign: number])[] = [
+    [46, 1], [60, -1], [76, 1], [98, -1], [104, 1], [113, -1],
+    [158, -1], [166, 1], [176, -1], [186, 1], [198, -1], [208, 1], [217, -1], [228, 1],
+  ];
+  for (const [s, sign] of lanterns) lantern(site, pools, s, sign, TINT.lamp);
   pools?.build(group);
 
   const gates = new GateLights(site, group, still);
@@ -524,8 +572,9 @@ export function createCanyon(ctx: GameContext): System {
     site,
     group,
     [
-      { s: AT.refillA, side: 5.6 },
-      { s: AT.refillB, side: 5.2 },
+      // Both lie off the fast line: the wide way round the last bend, and a detour off the track.
+      { s: AT.refillFloor, side: 4.4 },
+      { s: AT.refillPlain, side: 7.6 },
     ],
     still,
   );
@@ -534,7 +583,8 @@ export function createCanyon(ctx: GameContext): System {
 
   // Marker posts either side of the track across the plain: lamps, each one breakable.
   const markerSpots: Placement[] = [spot(AT.crest + 5, -5.6), spot(AT.crest + 5, 5.6)];
-  for (let s = 282, side = 1; s <= 386; s += 21, side = -side) markerSpots.push(spot(s, side * 5.4));
+  // (None between the refill on the plain and the track: the way back from it is kept clear.)
+  for (let s = 290, side = -1; s <= 374; s += 21, side = -side) markerSpots.push(spot(s, side * 5.4));
   breakables.push(...props.row(() => makeLampPost({ height: 3.2, color: TINT.lamp, halo: false, pool: false }), markerSpots).handles);
 
   const finishFrame = gantry(site, AT.finishGate, { chequer: true });
@@ -552,7 +602,8 @@ export function createCanyon(ctx: GameContext): System {
   const finishRails: Placement[] = [];
   for (const side of [-1, 1]) {
     for (let i = 0; i < 4; i++) finishCones.push(spot(AT.finish - 3 - i * 4.4, side * (4.5 + i * 0.3)));
-    finishRails.push(spot(AT.finishGate - 0.4, side * 8.3, Math.PI / 2 - side * 0.5), spot(AT.finishGate - 2.4, side * 11, Math.PI / 2 - side * 0.5));
+    // A wing either side, running back and out from the foot of each post.
+    finishRails.push(spot(AT.finishGate - 1.9, side * 7.7, Math.PI / 2 - side * 0.62), spot(AT.finishGate - 4.5, side * 9.55, Math.PI / 2 - side * 0.62));
   }
   breakables.push(...props.row(() => makeCone({ color }), finishCones).handles);
   breakables.push(...props.row(() => makeBarrier({ style: 'rail', length: 3 }), finishRails).handles);
@@ -642,6 +693,15 @@ export function createCanyon(ctx: GameContext): System {
   /** Frames the ghost is still drawn, tiny, so that its shader is ready before it is needed. */
   let warming = 0;
   let runs = 0;
+  // Mars is built after the rover: the ghost is made with the place and hangs hidden under its
+  // group, so the world's load compiles its program and nothing links once the visitor drives.
+  // (A place built before there is a rover still makes it on the first frame, see `update`.)
+  const early = roverOf();
+  if (early) {
+    ghost = early.makeGhost(color);
+    ghost.visible = false;
+    group.add(ghost);
+  }
 
   const hold = (on: boolean): void => {
     if (holding === on) return;
@@ -662,7 +722,7 @@ export function createCanyon(ctx: GameContext): System {
   };
 
   // The offer to go again, where a run ended: a prompt without a pad, for a short while.
-  const retry: Interactable = { id: 'canyon-retry', position: new THREE.Vector3(), radius: RETRY_REACH, prompt: 'Try again' };
+  const retry: Interactable = { id: 'canyon-retry', position: new THREE.Vector3(), radius: RETRY_REACH, prompt: 'Try again', yields: true };
   let retryFor = 0;
   let retryListed = false;
   /** Set when a run ends: the offer is placed on the next step, where the rover then is. */
@@ -696,6 +756,8 @@ export function createCanyon(ctx: GameContext): System {
     offShown = -1;
     splits.length = 0;
     fix.index = -1;
+    // The seconds the rover stood held on the mark are not part of the run.
+    since = 0;
     gates.show(0, false);
     status();
     const rover = roverOf();
@@ -731,6 +793,8 @@ export function createCanyon(ctx: GameContext): System {
       hold(false);
       green = 1.6;
       restoreProps();
+      // Every run starts with a full reserve, also one started straight after another.
+      roverOf()?.refillBoost();
       openRun();
     }),
     ctx.events.on('activity:cancel', ({ id, reason, restart }) => {
@@ -771,8 +835,9 @@ export function createCanyon(ctx: GameContext): System {
       }
       refresh();
     }),
-    ctx.events.on('rover:respawn', () => {
-      if (ctx.activities.current?.def.id === ACTIVITY) ctx.activities.cancel('Rover reset');
+    ctx.events.on('rover:respawn', ({ cause }) => {
+      if (ctx.activities.current?.def.id !== ACTIVITY) return;
+      ctx.activities.cancel(cause === 'reset' ? 'Rover reset' : cause === 'range' ? 'Rover recalled from the rim' : 'Rover recalled');
     }),
     ctx.events.on('rover:travel', dropRetry),
     ctx.events.on('world:change', dropRetry),
@@ -792,7 +857,7 @@ export function createCanyon(ctx: GameContext): System {
   );
 
   // At the finish, beside the gate: the way back to the start mark for another run.
-  poseAt(AT.finishGate + 1.4, 8.4, pose);
+  poseAt(AT.finishGate + 2.6, 9.2, pose);
   const againPad = makeBeaconPad({ color, radius: 1.7 });
   props.place(againPad, { x: pose.x, z: pose.z }, { collide: false });
   const again: Interactable = {
@@ -896,10 +961,8 @@ export function createCanyon(ctx: GameContext): System {
       const first = Number.isNaN(prevX);
       const moved = first || x !== prevX || z !== prevZ;
       if (!moved) {
-        if (phase === 'run') {
-          idle += dt;
-          if (idle > IDLE_SECONDS) ctx.activities.cancel('Run abandoned');
-        }
+        // Standing quite still: the seconds are in `since` until the rover is next seen to move.
+        if (phase === 'run' && idle + since > IDLE_SECONDS) ctx.activities.cancel('Run abandoned');
         return;
       }
       const jumped = first || Math.hypot(x - prevX, z - prevZ) > TELEPORT;
@@ -916,7 +979,7 @@ export function createCanyon(ctx: GameContext): System {
           if (nextGate < gateCount && crossed(GATE_LINES[nextGate], x, z, GATES[nextGate].reach) >= 0) {
             splits[nextGate] = run.time;
             const best = memory.bestSplits[nextGate];
-            ctx.activities.split(`Checkpoint ${nextGate + 1}`, best !== undefined ? run.time - best : undefined);
+            ctx.activities.split(SPLIT_LABEL[nextGate], best !== undefined ? run.time - best : undefined);
             nextGate++;
             missed = false;
             gates.show(nextGate, false);
@@ -989,7 +1052,6 @@ export function createCanyon(ctx: GameContext): System {
 
     update(dt, elapsed) {
       props.update(dt, elapsed);
-      againPad.update(dt, elapsed);
       gates.update(elapsed);
       pads.update(elapsed);
 
@@ -999,7 +1061,7 @@ export function createCanyon(ctx: GameContext): System {
       // Start lights: they fill up red through the countdown and turn green at the start.
       if (green > 0) green -= dt;
       if (mine && mine.phase === 'countdown') setLamps(Math.min(GANTRY.lights, 1 + Math.floor((1 - mine.countdown / 3) * GANTRY.lights)), color, 2.2);
-      else if (green > 0) setLamps(GANTRY.lights, TINT.boost, 2);
+      else if (green > 0) setLamps(GANTRY.lights, PALETTE.turf, 2);
       else setLamps(GANTRY.lights, color, mine ? 1.1 : 0.6);
 
       // The ghost is made on the first frame the rover exists and drawn, tiny, for a few frames.
@@ -1018,7 +1080,8 @@ export function createCanyon(ctx: GameContext): System {
           ghost.scale.setScalar(1);
         }
       } else if (ghost.visible && memory.ghost) {
-        ghost.visible = mine !== null && mine.phase === 'running' && poseGhost(memory.ghost, mine.time, ghost);
+        // The visitor's "Ghost runs" switch (core/ghosts/store.ts) hides this ghost with the rest; turned on again, it is back with the next run.
+        ghost.visible = ghostsShown() && mine !== null && mine.phase === 'running' && poseGhost(memory.ghost, mine.time, ghost);
       }
 
       if (flash > 0) {

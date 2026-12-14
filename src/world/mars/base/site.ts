@@ -47,6 +47,8 @@ export interface Site {
   claim(name: string, x: number, z: number, radius: number): void;
   /** What the layout check found: solid things standing on ground that must stay clear. */
   readonly trespass: string[];
+  /** Sculpt something that is under cover (inside the greenhouse): no dust settles on it. */
+  indoors(build: () => void): void;
   /** Settle dust on everything solid sculpted so far. */
   settle(): void;
 }
@@ -60,6 +62,8 @@ export function createSite(ctx: GameContext): Site {
   const colliders: RAPIER.Collider[] = [];
   const carves: Carve[] = [];
   const trespass: string[] = [];
+  /** Vertex ranges of the solid sculpt that stay clean, in the order they were sculpted. */
+  const sealed: [number, number][] = [];
 
   const site: Site = {
     ctx,
@@ -111,12 +115,21 @@ export function createSite(ctx: GameContext): Site {
       const why = blockedBy(x, z, radius);
       if (why) trespass.push(`${name} at (${x.toFixed(1)}, ${z.toFixed(1)}) stands on the ${why}`);
     },
+    indoors(build) {
+      const from = solid.vertices;
+      build();
+      sealed.push([from, solid.vertices]);
+    },
     settle() {
       // Thick near the ground, a film on anything that faces up, a trace everywhere else.
-      solid.dust(KIT.dust, (_x, y, _z, ny) => {
-        const low = 1 - Math.min(1, Math.max(0, y / 1.5));
-        return 0.07 + 0.42 * low * low + 0.2 * Math.max(0, ny);
-      });
+      solid.dust(
+        KIT.dust,
+        (_x, y, _z, ny) => {
+          const low = 1 - Math.min(1, Math.max(0, y / 1.5));
+          return 0.07 + 0.42 * low * low + 0.2 * Math.max(0, ny);
+        },
+        sealed,
+      );
     },
   };
   return site;

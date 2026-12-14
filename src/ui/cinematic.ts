@@ -1,6 +1,8 @@
 /**
  * The cinematic layer: letterbox bars, one caption line under the picture, a Skip button, a
- * sound button (the HUD's is hidden with the HUD), and a full-screen curtain for fades.
+ * sound button (the HUD's is hidden with the HUD), and a full-screen curtain for fades. The
+ * curtain can carry a card of its own ("Approaching Mars", with the load's progress): it is
+ * part of the curtain, so it is only ever seen as far as the curtain is drawn.
  *
  * It only draws. Whoever directs a cinematic keeps the clock and sends 'cine:*' events; the
  * interface (index.ts) passes them on to this layer. Nothing here waits on a transition to
@@ -32,6 +34,13 @@ export interface CinematicLayer {
   fade(opacity: number, seconds: number, color?: CurtainColor): void;
   /** Bars out, caption and Skip gone. A curtain still drawn is lifted over a moment, not cut. */
   end(): void;
+  /**
+   * Words on the curtain while a world loads; null takes them away. `glyph` is trusted markup
+   * (the world's small picture). The card shows only where the curtain is drawn.
+   */
+  transit(card: { kicker: string; title: string; glyph?: string } | null): void;
+  /** The load's progress (0 … 1) and its step, under the card's title. */
+  transitProgress(progress: number, label: string): void;
   setMuted(muted: boolean): void;
   /** No sound system: there is nothing to mute. */
   setAudio(available: boolean): void;
@@ -52,7 +61,22 @@ const CAPTION_OUT_MS = 260;
 const BARS_OUT_MS = 650;
 
 export function createCinematicLayer(options: CinematicOptions): CinematicLayer {
-  const curtain = h('div', { class: 'cine-fade', attrs: { hidden: true, 'data-color': 'black' } });
+  const transitGlyph = h('span', 'cine-transit-glyph');
+  const transitKicker = h('span', 'cine-kicker');
+  const transitTitle = h('span', 'cine-transit-title');
+  const transitFill = h('i');
+  const transitLabel = h('span', 'cine-transit-label');
+  // Seen, not spoken here: the interface says it once through its live region.
+  const transitCard = h(
+    'div',
+    { class: 'cine-transit', attrs: { hidden: true, 'aria-hidden': true } },
+    transitGlyph,
+    transitKicker,
+    transitTitle,
+    h('span', 'cine-transit-bar', transitFill),
+    transitLabel,
+  );
+  const curtain = h('div', { class: 'cine-fade', attrs: { hidden: true, 'data-color': 'black' } }, transitCard);
 
   const kicker = h('span', 'cine-kicker');
   const text = h('span', 'cine-text');
@@ -198,6 +222,22 @@ export function createCinematicLayer(options: CinematicOptions): CinematicLayer 
         },
         options.reducedMotion ? 0 : BARS_OUT_MS,
       );
+    },
+    transit(card) {
+      transitCard.hidden = card === null;
+      if (!card) return;
+      transitKicker.textContent = card.kicker;
+      transitTitle.textContent = card.title;
+      transitGlyph.innerHTML = card.glyph ?? '';
+      transitGlyph.hidden = !card.glyph;
+      transitFill.style.transform = 'scaleX(0.02)';
+      transitLabel.textContent = '';
+    },
+    transitProgress(progress, label) {
+      // Never quite empty: a sliver of bar reads as "working" from the first frame.
+      const share = Math.min(Math.max(Number.isFinite(progress) ? progress : 0, 0.02), 1);
+      transitFill.style.transform = `scaleX(${Math.round(share * 100) / 100})`;
+      if (label) transitLabel.textContent = label;
     },
     setMuted(muted) {
       sound.classList.toggle('is-muted', muted);

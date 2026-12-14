@@ -54,6 +54,8 @@ export interface Signal {
   /** How open each station's channel is, 0 … 1, eased. */
   readonly levels: Float32Array;
   update(dt: number, elapsed: number, state: SignalState): void;
+  /** Put out (or light again) the halo of lantern `index` of `build.lamps`: it was knocked off, or put back. */
+  setLampLit(index: number, lit: boolean): void;
   dispose(): void;
 }
 
@@ -300,9 +302,14 @@ export function createSignal(build: Build, layout: Layout, options: SignalOption
   group.add(flare);
   owned.push(halo, flareMaterial);
 
+  /** One point per lantern; a lantern that is out has its point parked far under the ground. */
+  let haloAt: THREE.BufferAttribute | null = null;
   if (build.lamps.length > 0 && build.lod > 0) {
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(build.lamps.flatMap((lamp) => [lamp.x, lamp.y, lamp.z]), 3));
+    haloAt = new THREE.Float32BufferAttribute(build.lamps.flatMap((lamp) => [lamp.x, lamp.y, lamp.z]), 3);
+    geometry.setAttribute('position', haloAt);
+    // Fixed now, round the lanterns as they stand: a parked point must not stretch it.
+    geometry.computeBoundingSphere();
     const material = new THREE.PointsMaterial({
       map: halo,
       color: PALETTE.accent3,
@@ -511,6 +518,12 @@ export function createSignal(build: Build, layout: Layout, options: SignalOption
     object: group,
     levels,
     update,
+    setLampLit(index, lit) {
+      const lamp = build.lamps[index];
+      if (!haloAt || !lamp) return;
+      haloAt.setY(index, lit ? lamp.y : -1e4);
+      haloAt.needsUpdate = true;
+    },
     dispose() {
       for (const item of owned) item.dispose();
       owned.length = 0;

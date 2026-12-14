@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { PALETTE } from '../config';
+import { BEND_PARS, BEND_UNIFORM } from '../render/bend';
 import type { BreakableHandle, BreakHit, BreakKind, BreakPiece, GameContext, ImpactKind, Vec3Like } from '../types';
 
 /* ================================================================== sparks */
@@ -32,10 +33,12 @@ uniform float uScale;
 attribute vec3 aColor;
 attribute float aSize;
 varying vec3 vColor;
+${BEND_PARS}
 void main() {
 	vColor = aColor;
 	vec4 mv = modelViewMatrix * vec4( position, 1.0 );
-	gl_Position = projectionMatrix * mv;
+	// Drawn where the world's bend draws the prop they fly from; their size is that of where they are.
+	gl_Position = projectionMatrix * zemanisterBent( mv );
 	gl_PointSize = aSize * uScale / max( 0.2, - mv.z );
 }
 `;
@@ -81,7 +84,7 @@ export function createBreakFx(ctx: GameContext): BreakFx {
   geometry.setAttribute('aSize', size);
 
   const material = new THREE.ShaderMaterial({
-    uniforms: { uScale: { value: 900 } },
+    uniforms: { uScale: { value: 900 }, zemanisterBend: BEND_UNIFORM },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     blending: THREE.AdditiveBlending,
@@ -486,6 +489,13 @@ export interface CarveDef {
   radius?: number;
   height?: number;
   base?: number;
+  /**
+   * Seconds for which what falls does not touch the rover's hull (its wheels still feel it):
+   * the rover drives through it. For something too wide to be thrown clear, like a row of
+   * boards: at speed the rover is on top of it while it is still coming down, and would be
+   * tipped up by it. Default 0: struck and solid from the start.
+   */
+  hullFree?: number;
   /** Called as it gives way and once it is back: for what the merged meshes do not hold (a halo, a pool of light). */
   onBreak?(twin: THREE.Object3D): void;
   onRestore?(): void;
@@ -672,10 +682,18 @@ export function carveBreakable(ctx: GameContext, def: CarveDef): BreakableHandle
       const lo = -half + (b / bands) * half * 2 - 0.02;
       const hi = -half + ((b + 1) / bands) * half * 2 + 0.02;
       const band: number[] = [];
+      let bottom = Infinity;
+      let top = -Infinity;
       for (let i = 0; i < points.length; i += 3) {
-        if (points[i + 1] >= lo && points[i + 1] <= hi) band.push(points[i], points[i + 1], points[i + 2]);
+        const y = points[i + 1];
+        if (y < lo || y > hi) continue;
+        band.push(points[i], y, points[i + 2]);
+        bottom = Math.min(bottom, y);
+        top = Math.max(top, y);
       }
-      const hull = band.length >= 12 ? ctx.rapier.ColliderDesc.convexHull(Float32Array.from(band)) : null;
+      // Corners all at one height make a flat polygon: a hull with no volume throws the body away.
+      const hull =
+        band.length >= 12 && top - bottom > 0.02 ? ctx.rapier.ColliderDesc.convexHull(Float32Array.from(band)) : null;
       if (hull) out.push(hull);
     }
     if (out.length === 0) out.push(ctx.rapier.ColliderDesc.cuboid(Math.max(0.05, region.halfX * 0.6), Math.max(0.05, half), Math.max(0.05, region.halfZ * 0.6)));
@@ -699,7 +717,7 @@ export function carveBreakable(ctx: GameContext, def: CarveDef): BreakableHandle
       twin.position.set(region.x, middle, region.z);
       twin.quaternion.copy(turn);
       def.onBreak?.(twin);
-      return [{ object: twin, colliders: def.shapes?.() ?? hulls(), mass: def.mass ?? BREAK_MASS[def.kind], impact: def.impact ?? 'metal' }];
+      return [{ object: twin, colliders: def.shapes?.() ?? hulls(), mass: def.mass ?? BREAK_MASS[def.kind], impact: def.impact ?? 'metal', hullFree: def.hullFree }];
     },
     restore() {
       show(true);

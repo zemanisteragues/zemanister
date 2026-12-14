@@ -19,6 +19,8 @@
  *   Affordances          makeBeaconPad* · makeBeaconPadRow* (many pads, four draw calls) · makeHoloScreen* · makeBillboard
  *   Driving              makeRamp · makeKicker · makeHalfPipe · makeBankedCurve · makeBumpStrip
  *   (* returns `{ object, update, … }`; see `?gallery=1` for all of them, captioned.)
+ *   For another world   rockTones(world) for makeRock / makeBoulders / pebbleGeometry; and in world/dress:
+ *                        deck pieces, the standard port, chapter boards and `dressWorld`
  *
  * BREAKING
  *   Lamp posts, signposts, flags, banners, barriers and cones that are `place`d break when the
@@ -51,7 +53,7 @@
  */
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { PALETTE } from '../config';
+import { PALETTE, WORLDS } from '../config';
 import { livePieces } from './breakage';
 import type { LiveBreakOptions, LivePieces } from './breakage';
 import { glow, HaloMaterial, holo, HoloMaterial, mat } from './materials';
@@ -67,6 +69,7 @@ import type {
   ImpactKind,
   Interactable,
   Vec3Like,
+  WorldId,
 } from '../types';
 
 /* ================================================================== tokens */
@@ -368,6 +371,29 @@ function parts<T extends Parts>(key: string, build: () => T): T {
     partCache.set(full, found);
   }
   return found;
+}
+
+/**
+ * The kit's own geometry cache and segment rule, for kit pieces written outside this file
+ * (world/dress): a variant is built once per detail level and shared, like every prop here.
+ */
+export function kitParts<T extends Record<string, THREE.BufferGeometry>>(key: string, build: () => T): T {
+  return parts(key, build);
+}
+
+/** Even segment count for a round part at the kit's detail level (see `configureProps`). */
+export function kitSeg(high: number, min = 6): number {
+  return seg(high, min);
+}
+
+/** The kit's detail level: 0 low, 1 medium, 2 high. */
+export function kitLod(): 0 | 1 | 2 {
+  return KIT.lod;
+}
+
+/** True when the visitor asked for reduced motion (as `configureProps` last read it). */
+export function kitStill(): boolean {
+  return KIT.reducedMotion;
 }
 
 function ownMaterial<T extends THREE.Material>(key: string, create: () => T): T {
@@ -968,7 +994,7 @@ export interface PropSet {
    * `beacon` for several items of one size and colour at once, drawn together (see
    * `makeBeaconPadRow`): for a place with many pads of a kind. No floating markers.
    */
-  beacons(items: readonly Interactable[], opts?: { radius?: number; color?: string }): BeaconPadRow;
+  beacons(items: readonly Interactable[], opts?: { radius?: number; color?: string; focusGlow?: number }): BeaconPadRow;
   /** A cable lying on the terrain through the given [x, z] points. */
   cable(points: readonly (readonly [number, number])[], opts?: CableOptions): THREE.Group;
   /** Call from your system's `update`. */
@@ -1597,10 +1623,14 @@ export function makeDomino(opts: { pips?: readonly [number, number] } = {}): THR
     s.box(w, h, d, C.trim, { p: [0, h / 2, 0] });
     s.box(w - 0.08, h - 0.08, d + 0.024, C.hull, { p: [0, h / 2, 0] });
     s.box(w - 0.08, 0.04, d + 0.04, C.trim, { p: [0, h / 2, 0] });
+    // A pip is one painted square, 4 mm proud of the face plate, not a raised block: a run of
+    // 54 slabs carried 560 blocks (6,720 triangles a pass, and the Moon's lower tiers were over
+    // their rows); as squares they are 1,120, and from a rover's distance nothing else changes.
     for (const side of [-1, 1]) {
-      const z = side * (d / 2 + 0.018);
-      for (const [x, y] of PIPS[upper]) s.box(0.09, 0.09, 0.02, C.orange, { p: [x * 0.155 * side, h * 0.75 + y * 0.155, z] });
-      for (const [x, y] of PIPS[lower]) s.box(0.09, 0.09, 0.02, C.teal, { p: [x * 0.155 * side, h * 0.25 + y * 0.155, z] });
+      const z = side * ((d + 0.024) / 2 + 0.004);
+      const r: [number, number, number] = [0, side < 0 ? Math.PI : 0, 0];
+      for (const [x, y] of PIPS[upper]) s.add(new THREE.PlaneGeometry(0.09, 0.09), C.orange, { p: [x * 0.155 * side, h * 0.75 + y * 0.155, z], r });
+      for (const [x, y] of PIPS[lower]) s.add(new THREE.PlaneGeometry(0.09, 0.09), C.teal, { p: [x * 0.155 * side, h * 0.25 + y * 0.155, z], r });
     }
     return { body: s.build() };
   });
@@ -1654,7 +1684,8 @@ export function makeSupplyPod(opts: { color?: string } = {}): THREE.Group {
 
 /* ================================================================== nature */
 
-const ROCK_VARIANTS = 12;
+/** How many rock shapes there are: a seed picks one of them (the workshop on Ceres says so on its seed dial). */
+export const ROCK_VARIANTS = 12;
 const variantOf = (seed: number | undefined): number => (((seed ?? 0) % ROCK_VARIANTS) + ROCK_VARIANTS) % ROCK_VARIANTS;
 
 /** The colours a rock is painted in. The kit's own are the moon's. */
@@ -1667,6 +1698,68 @@ export interface RockTones {
 }
 
 const tonesKey = (tones: RockTones | undefined): string => (tones ? `|${tones.base}|${tones.dark}|${tones.dust ?? ''}` : '');
+
+const worldTones = new Map<WorldId, RockTones>();
+
+/**
+ * This world's rock colours, from its ground palette: rock, its dark clefts, and the pale
+ * ground as the dust on top. Hand them to `makeRock`, `makeBoulders` and the dressing, and a
+ * pack gets "this world's rocks" without naming a colour. Undefined for the moon, whose rocks
+ * are the kit's own (so its geometry and its cache keys stay what they were). The same object
+ * on every call. Tones are part of the geometry (vertex colours): one material, one program,
+ * about 105 kB of cached shapes per world that uses them.
+ */
+export function rockTones(world: WorldId): RockTones | undefined {
+  if (world === 'moon') return undefined;
+  let tones = worldTones.get(world);
+  if (!tones) {
+    const ground = WORLDS[world].ground;
+    tones = { base: ground.rock, dark: ground.rockDark, dust: ground.groundLight };
+    worldTones.set(world, tones);
+  }
+  return tones;
+}
+
+/**
+ * A pebble: the rock recipe on a 20-face solid, since nobody sees more on a thing this small.
+ * Unit size, flat-bottomed, in a world's `tones` (the moon's without). Cached like the rocks;
+ * meant to be instanced, with the instance colour as a gain on its own colours.
+ */
+export function pebbleGeometry(variant = 0, tones?: RockTones): THREE.BufferGeometry {
+  return parts(`pebble|${variant}${tonesKey(tones)}`, () => {
+    const rand = rng(variant * 131 + 7);
+    const geometry = new THREE.IcosahedronGeometry(1, 0);
+    const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+    const sx = 0.8 + rand() * 0.5;
+    const sy = 0.5 + rand() * 0.3;
+    const sz = 0.8 + rand() * 0.5;
+    const phase = rand() * 40;
+    for (let i = 0; i < position.count; i++) {
+      _a.fromBufferAttribute(position, i);
+      // Hash the corner itself so the copies of a shared corner move together.
+      const h = Math.sin(Math.round(_a.x * 100) * 0.129 + Math.round(_a.y * 100) * 0.782 + Math.round(_a.z * 100) * 0.377 + phase) * 43758.5453;
+      _a.multiplyScalar(0.8 + (h - Math.floor(h)) * 0.4);
+      position.setXYZ(i, _a.x * sx, Math.max(_a.y * sy, -0.2) + 0.16, _a.z * sz);
+    }
+    geometry.computeVertexNormals();
+    const normal = geometry.getAttribute('normal');
+    const colors = new Float32Array(position.count * 3);
+    const base = new THREE.Color(tones?.base ?? C.rock);
+    const dark = new THREE.Color(tones?.dark ?? C.rockDark);
+    const dust = tones ? (tones.dust ? new THREE.Color(tones.dust) : base.clone().lerp(new THREE.Color('#ffffff'), 0.3)) : new THREE.Color(C.dust);
+    for (let face = 0; face < position.count; face += 3) {
+      const up = normal.getY(face);
+      _sc.copy(base).lerp(dark, THREE.MathUtils.clamp(0.32 - up * 0.55, 0, 0.8));
+      if (up > 0.5) _sc.lerp(dust, (up - 0.5) * 0.8);
+      _sc.multiplyScalar(0.94 + rand() * 0.12);
+      for (let k = 0; k < 3; k++) colors.set([_sc.r, _sc.g, _sc.b], (face + k) * 3);
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.deleteAttribute('uv');
+    geometry.computeBoundingSphere();
+    return { body: geometry };
+  }).body;
+}
 
 /** Unit-size irregular rock, flat-bottomed and sunk a little into the ground; hull points in userData.hull. */
 function rockGeometry(variant: number, tones?: RockTones): THREE.BufferGeometry {
@@ -1745,7 +1838,7 @@ function standingRock(points: Float32Array): ColliderSpec {
  * Irregular low-poly rock. `size` is roughly its radius in metres (or 'small' | 'medium' | 'large');
  * `seed` picks one of twelve shapes. `place` it as scenery or `spawn` it as a loose rock. Placed,
  * a rock half a metre tall or more is an obstacle with sheer sides (see `standingRock`).
- * `tones` paints it for another world (`{ base: ground.rock, dark: ground.rockDark }` of WORLDS.mars).
+ * `tones` paints it for another world: `makeRock({ tones: rockTones('venus') })`.
  */
 export function makeRock(opts: { size?: number | keyof typeof ROCK_SIZE; seed?: number; tones?: RockTones } = {}): THREE.Group {
   const size = typeof opts.size === 'string' ? ROCK_SIZE[opts.size] : (opts.size ?? 1);
@@ -1992,6 +2085,20 @@ function poolMesh(color: string, radius: number, opacity: number): THREE.Mesh {
   mesh.scale.set(radius, 1, radius);
   mesh.position.y = 0.04;
   return mesh;
+}
+
+/**
+ * The lamp post's halo and its pool of light, for a lamp of your own: the same sprite and the
+ * same disc, so they draw with what the kit's lamps already draw with. `size` is the halo's
+ * diameter and `radius` the pool's, in metres. Neither has a collider; both are shared-material
+ * objects, so hide them (never tint them) when the lamp goes out.
+ */
+export function makeHalo(color: string, size = 1.7, opacity = 0.42): THREE.Sprite {
+  return halo(color, size, opacity);
+}
+
+export function makeLightPool(color: string, radius = 2.8, opacity = 0.26): THREE.Mesh {
+  return poolMesh(color, radius, opacity);
 }
 
 /** What a lit part is swapped to when its lamp is broken: the same colour, all but out. */
@@ -3345,6 +3452,8 @@ export interface BeaconPadOptions {
   color?: string;
   /** Floating diamond above the pad, visible from far away. Default true. */
   marker?: boolean;
+  /** Multiplies what a focused pad adds to its light column. Default 1; about 0.5 on bright ground, where the full column hides what stands behind it. */
+  focusGlow?: number;
 }
 
 export interface BeaconPad {
@@ -3407,6 +3516,7 @@ function beaconParts(): { casing: THREE.BufferGeometry; ring: THREE.BufferGeomet
 export function makeBeaconPad(opts: BeaconPadOptions = {}): BeaconPad {
   const R = opts.radius ?? 1.8;
   const color = opts.color ?? C.teal;
+  const glowGain = opts.focusGlow ?? 1;
   const geo = beaconParts();
 
   const tint = new THREE.Color(color);
@@ -3441,7 +3551,7 @@ export function makeBeaconPad(opts: BeaconPadOptions = {}): BeaconPad {
   let wave = 0;
   const apply = (pulse: number): void => {
     ringMaterial.color.copy(tint).multiplyScalar(1.05 + 0.35 * pulse + 0.7 * k);
-    columnMaterial.opacity = 0.1 + 0.05 * pulse + 0.14 * k;
+    columnMaterial.opacity = 0.1 + 0.05 * pulse + 0.14 * glowGain * k;
     column.scale.y = 0.6 + 1.6 * k;
   };
   apply(0.5);
@@ -3496,8 +3606,9 @@ const _rowColor = new THREE.Color();
  * `makeBeaconPad({ marker: false })`. `spots` are in the object's own space.
  * `PropSet.beacons` wires a row to its interactables.
  */
-export function makeBeaconPadRow(spots: readonly Vec3Like[], opts: { radius?: number; color?: string } = {}): BeaconPadRow {
+export function makeBeaconPadRow(spots: readonly Vec3Like[], opts: { radius?: number; color?: string; focusGlow?: number } = {}): BeaconPadRow {
   const R = opts.radius ?? 1.8;
+  const glowGain = opts.focusGlow ?? 1;
   const count = spots.length;
   const geo = beaconParts();
   const tint = new THREE.Color(opts.color ?? C.teal);
@@ -3537,7 +3648,7 @@ export function makeBeaconPadRow(spots: readonly Vec3Like[], opts: { radius?: nu
     for (let i = 0; i < count; i++) {
       const k = level[i];
       rings.setColorAt(i, _rowColor.copy(tint).multiplyScalar(1.05 + 0.35 * pulse + 0.7 * k));
-      columns.setColorAt(i, _rowColor.copy(tint).multiplyScalar(0.1 + 0.05 * pulse + 0.14 * k));
+      columns.setColorAt(i, _rowColor.copy(tint).multiplyScalar(0.1 + 0.05 * pulse + 0.14 * glowGain * k));
       place(columns, i, 1, 0.6 + 1.6 * k);
     }
     columns.instanceMatrix.needsUpdate = true;

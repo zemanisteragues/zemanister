@@ -6,6 +6,8 @@
  * everything through `activity:*` events. The HUD draws from those events and from `current`;
  * the audio plays from them. Nothing here touches the DOM or the scene.
  */
+import { EDGE } from '../contract/edge';
+import { edge } from './edge';
 import type { EventBus } from './events';
 import type {
   ActivitiesApi,
@@ -18,7 +20,7 @@ import type {
   System,
 } from '../types';
 
-const STORAGE_KEY = 'outpost.records.v1';
+const STORAGE_KEY = 'zemanister.records.v1';
 const DEFAULT_COUNTDOWN = 3;
 const MEDALS: readonly Medal[] = ['gold', 'silver', 'bronze'];
 /** Reason given when `start` replaces a run in progress (the cancel event also says `restart: true`). */
@@ -189,6 +191,15 @@ export function createActivities(events: EventBus<GameEvents>): ActivitiesSystem
       return outcome;
     },
     cancel,
+    report(id, value) {
+      // Kept exactly as `finish` keeps a run's result, and announced to nobody (see ActivitiesApi).
+      const def = need(id);
+      const before = store[id] ?? { best: null, last: null, plays: 0 };
+      const improved = before.best === null || isBetter(def, value, before.best);
+      store[id] = { best: improved ? value : before.best, last: value, plays: before.plays + 1 };
+      writeStore(store);
+      return { id, value, previous: before.best, improved, medal: medalFor(def, value) };
+    },
     clearRecords() {
       store = {};
       writeStore(store);
@@ -198,6 +209,15 @@ export function createActivities(events: EventBus<GameEvents>): ActivitiesSystem
       const run = current;
       if (!run) return;
       if (run.phase === 'running') {
+        // Out over the horizon of a world that ends in its own curve, a run ends where the
+        // plain has sunk behind the rover, well short of where it is carried round: the line
+        // that says so is then not timed to the carry, which nothing may mark. Only while
+        // running: `edge` is last frame's, and a run started again from out there is counting
+        // down on its mark by now.
+        if (edge.past > EDGE.ramp) {
+          cancel('Left the area');
+          return;
+        }
         run.time += dt;
         return;
       }
@@ -225,6 +245,17 @@ export function createActivities(events: EventBus<GameEvents>): ActivitiesSystem
   // So does leaving for another world, however the rover got there.
   events.on('world:change', () => {
     if (current) cancel('Left for another world');
+  });
+  // And being carried round a world that ends in its own curve (src/contract/edge.ts): the
+  // rover drove over the horizon and is half a world from where it was, with its speed. A run
+  // that roams must not gain that (the dawn of Mercury is led by a bearing, which turns half
+  // round; a sample run would cross the dune sea in 50 m). A run on its way out there has
+  // already ended, 15 m past the radius (see `fixedUpdate`); this is the net under that.
+  // Only that carry (`by: 'edge'`): the same event comes from a lift's platform under the
+  // wheels, sixty times a second, and from a ship put somewhere else with the rover inside
+  // (`by: 'carry'`, RoverApi.shift), and neither takes the rover out of anything.
+  events.on('rover:shift', ({ by }) => {
+    if (by === 'edge' && current) cancel('Left the area');
   });
 
   return api;

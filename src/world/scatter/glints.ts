@@ -4,8 +4,12 @@
  * forty lamp posts along the roads that would be most of the budget.
  *
  * Blinking runs in the vertex shader from a time uniform, so it costs nothing per frame.
+ *
+ * A glint is drawn where the world's bend (render/bend) draws the lamp it belongs to: the whole
+ * quad is lowered by the drop at its centre, so it stays a square facing the camera.
  */
 import * as THREE from 'three';
+import { BEND_PARS, BEND_UNIFORM } from '../../render/bend';
 
 export interface GlintBlink {
   /** Seconds per cycle. */
@@ -44,11 +48,13 @@ attribute vec4 aTint;
 attribute vec4 aBlink;
 varying vec2 vUv;
 varying vec4 vTint;
+${BEND_PARS}
 void main() {
 	vUv = uv;
 	vec4 centre = modelViewMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 );
-	centre.xy += position.xy * length( instanceMatrix[ 0 ].xyz );
-	gl_Position = projectionMatrix * centre;
+	vec4 corner = centre;
+	corner.xy += position.xy * length( instanceMatrix[ 0 ].xyz );
+	gl_Position = projectionMatrix * zemanisterBentAt( corner, centre );
 	float level = 1.0;
 	if ( aBlink.x > 0.0 ) {
 		float t = fract( uTime / aBlink.x + aBlink.y );
@@ -99,7 +105,7 @@ export function createGlints(capacity: number, opts: { still?: boolean; roaming?
   geometry.setAttribute('aBlink', blink);
   const map = haloTexture();
   const material = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uMap: { value: map } },
+    uniforms: { uTime: { value: 0 }, uMap: { value: map }, zemanisterBend: BEND_UNIFORM },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     transparent: true,
@@ -122,7 +128,7 @@ export function createGlints(capacity: number, opts: { still?: boolean; roaming?
     add(x, y, z, diameter, color, opacity, pulse) {
       const i = mesh.count;
       if (i >= size) {
-        if (!full) console.warn(`[outpost] ${mesh.name}: more than ${size} glints asked for; the rest are left out`);
+        if (!full) console.warn(`[zemanister] ${mesh.name}: more than ${size} glints asked for; the rest are left out`);
         full = true;
         return -1;
       }

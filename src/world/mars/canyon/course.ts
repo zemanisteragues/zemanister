@@ -222,16 +222,16 @@ export const AT = {
   /** Rock falls: the first comes off the left wall, the second off the right. */
   fallA: 85.5,
   fallB: 120,
-  /** A boost refill, wide of the fast line between the two falls. */
-  refillA: 97,
   arch: 132,
   squeeze: 144.5,
   /** The foot of the jump; its lip is JUMP.length further on. */
   jump: 153.6,
-  /** The second refill, on the outside of the last bend of the floor. */
-  refillB: 180,
+  /** A boost refill on the outside of the last bend of the floor, before the climb out. */
+  refillFloor: 180,
   /** Where the west ramp reaches the plain. */
   crest: 258,
+  /** The second refill, off the track on the plain, where the first reserve runs out. */
+  refillPlain: 272,
   /** The finish: the line, and the gate that stands just behind it. */
   finish: 400.5,
   finishGate: 403,

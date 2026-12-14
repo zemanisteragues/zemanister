@@ -37,6 +37,18 @@ export class Scenery {
   readonly signals = new Signals();
   private readonly glows = new Map<THREE.Material, Sculpt>();
   private readonly meshes: THREE.Mesh[] = [];
+  private readonly built = new Map<THREE.Material, THREE.Mesh>();
+  private solid: THREE.Mesh | null = null;
+
+  /** The merged mesh of lit, shadow-casting paint, once built. */
+  get structures(): THREE.Mesh | null {
+    return this.solid;
+  }
+
+  /** The merged mesh of one glow colour, once built (see `glow`). */
+  glowMesh(color: string, intensity = 1.7): THREE.Mesh | null {
+    return this.built.get(glow(color, intensity)) ?? null;
+  }
 
   /** The merged self-lit geometry of one glow colour. Parts added to it should be white. */
   glow(color: string, intensity = 1.7): Sculpt {
@@ -80,17 +92,18 @@ export class Scenery {
   /** Create the merged meshes inside `frame`. Call once, after everything was added. */
   build(frame: THREE.Object3D): void {
     const paint = paintMaterial();
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, cast: boolean): void => {
+    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, cast: boolean): THREE.Mesh => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.name = 'gym-static';
       mesh.castShadow = cast;
       mesh.receiveShadow = material === paint;
       frame.add(mesh);
       this.meshes.push(mesh);
+      return mesh;
     };
-    add(this.paint.build(), paint, true);
+    this.solid = add(this.paint.build(), paint, true);
     add(this.ground.build(), paint, false);
-    for (const [material, sculpt] of this.glows) add(sculpt.build(), material, false);
+    for (const [material, sculpt] of this.glows) this.built.set(material, add(sculpt.build(), material, false));
     frame.add(this.signals.build());
   }
 
@@ -101,6 +114,8 @@ export class Scenery {
     }
     this.meshes.length = 0;
     this.glows.clear();
+    this.built.clear();
+    this.solid = null;
     this.signals.dispose();
   }
 }
@@ -333,12 +348,18 @@ export function buildPlaza(k: Scenery, f: number, r: number): void {
 
 /* ------------------------------------------------------------------- lamps */
 
-export function buildLamp(k: Scenery, pole: Pole, f: number, r: number): void {
-  const Hl = 4.4;
-  k.paint.box(0.46, 0.24, 0.46, T, { p: at(f, r, 0.12) });
-  k.paint.cyl(0.06, 0.085, Hl - 0.6, 6, TL, { p: at(f, r, 0.24 + (Hl - 0.6) / 2) });
+/** Height of a yard lamp, the top of the foot block it stands on, and how its lantern glows. */
+export const LAMP = { height: 4.4, foot: 0.24, radius: 0.12, color: Y, glow: 1.9 } as const;
+
+/**
+ * A yard lamp at (f, r): drawn into the merged paint and the LAMP glow. It gets no collider
+ * here: the zone gives each lamp its own, so that it can be knocked over (see gym.ts).
+ */
+export function buildLamp(k: Scenery, f: number, r: number): void {
+  const Hl = LAMP.height;
+  k.paint.box(0.46, LAMP.foot, 0.46, T, { p: at(f, r, LAMP.foot / 2) });
+  k.paint.cyl(0.06, 0.085, Hl - 0.6, 6, TL, { p: at(f, r, LAMP.foot + (Hl - 0.6) / 2) });
   k.paint.cyl(0.14, 0.4, 0.17, 8, H, { p: at(f, r, Hl - 0.02) });
   k.paint.cyl(0.43, 0.43, 0.045, 8, T, { p: at(f, r, Hl - 0.115) });
-  k.glow(Y, 1.9).cyl(0.21, 0.16, 0.25, 8, WHITE, { p: at(f, r, Hl - 0.26) });
-  pole(f, r, 0.12, Hl);
+  k.glow(LAMP.color, LAMP.glow).cyl(0.21, 0.16, 0.25, 8, WHITE, { p: at(f, r, Hl - 0.26) });
 }

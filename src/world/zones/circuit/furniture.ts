@@ -46,6 +46,24 @@ interface DrumCollider {
   radius: number;
 }
 
+/** Sizes of a chevron board row: the pitch of its boards, how tall it stands, and the top of the feet that stay when it is knocked flat. */
+export const CHEVRONS = { pitch: 1.7, height: 1.9, foot: 0.12, depth: 0.2 } as const;
+
+/**
+ * One row of chevron boards as it stands, for the zone to make breakable: its middle on the
+ * ground, the heading its front faces, half its width over the end posts' feet, and (once
+ * built) the collider that stands for it. Its drawing is part of `structures`.
+ */
+export interface ChevronRow {
+  x: number;
+  z: number;
+  heading: number;
+  halfWidth: number;
+  /** Where each post stands along the row, metres from its middle. */
+  posts: readonly number[];
+  collider: RAPIER.Collider | null;
+}
+
 const _pose: TrackPose = { x: 0, z: 0, tx: 0, tz: 1, k: 0 };
 const _next: TrackPose = { x: 0, z: 0, tx: 0, tz: 1, k: 0 };
 
@@ -57,6 +75,18 @@ export class Furniture {
   private readonly colliders: RAPIER.Collider[] = [];
   private readonly meshes: THREE.Mesh[] = [];
   private lampMaterial: THREE.Material | null = null;
+  /** The rows of chevron boards, and for each the place of its box in `boxes` until `build` has made it. */
+  private readonly rows: { row: ChevronRow; box: number }[] = [];
+
+  /** The merged mesh of everything painted, once built. */
+  get structures(): THREE.Mesh | null {
+    return this.meshes[0] ?? null;
+  }
+
+  /** The chevron board rows, with their colliders once `build` has run. */
+  get chevrons(): readonly ChevronRow[] {
+    return this.rows.map((entry) => entry.row);
+  }
 
   /** A box collider given in the local frame of something standing at (x, z) and turned by `heading`. */
   private boxAt(x: number, z: number, heading: number, lx: number, ly: number, lz: number, hx: number, hy: number, hz: number): void {
@@ -127,9 +157,10 @@ export class Furniture {
    */
   chevronRow(x: number, z: number, heading: number, count: number, right: boolean): void {
     const s = this.solid;
-    const pitch = 1.7;
+    const pitch = CHEVRONS.pitch;
     const width = count * pitch;
     const tip = right ? -1 : 1;
+    const posts: number[] = [];
     s.push({ p: [x, 0, z], r: [0, heading, 0] });
     for (let i = 0; i < count; i++) {
       const cx = -width / 2 + (i + 0.5) * pitch;
@@ -142,12 +173,14 @@ export class Furniture {
     }
     for (let i = 0; i <= count; i++) {
       const px = -width / 2 + i * pitch;
-      s.box(0.16, 1.9, 0.16, TRIM, { p: [px, 0.95, 0] });
-      s.box(0.5, 0.12, 0.5, TRIM, { p: [px, 0.06, 0] });
+      posts.push(px);
+      s.box(0.16, CHEVRONS.height, 0.16, TRIM, { p: [px, CHEVRONS.height / 2, 0] });
+      s.box(0.5, CHEVRONS.foot, 0.5, TRIM, { p: [px, CHEVRONS.foot / 2, 0] });
     }
-    s.box(width + 0.16, 0.08, 0.2, TRIM, { p: [0, 1.82, 0] });
+    s.box(width + 0.16, 0.08, CHEVRONS.depth, TRIM, { p: [0, 1.82, 0] });
     s.pop();
-    this.boxAt(x, z, heading, 0, 0.95, 0, width / 2 + 0.1, 0.95, 0.22);
+    this.rows.push({ row: { x, z, heading, halfWidth: width / 2 + 0.25, posts, collider: null }, box: this.boxes.length });
+    this.boxAt(x, z, heading, 0, CHEVRONS.height / 2, 0, width / 2 + 0.1, CHEVRONS.height / 2, 0.22);
   }
 
   /** A fat striped marker for the middle of a tight loop: something to steer round, not through. */
@@ -317,9 +350,11 @@ export class Furniture {
     this.meshes.push(lamps);
     this.lampMaterial = material;
 
+    const first = this.colliders.length;
     for (const box of this.boxes) {
       this.colliders.push(ctx.physics.addStaticBox({ x: box.x, y: box.y, z: box.z }, { x: box.hx, y: box.hy, z: box.hz }, box.rotation));
     }
+    for (const entry of this.rows) entry.row.collider = this.colliders[first + entry.box] ?? null;
     for (const drum of this.drums) {
       this.colliders.push(ctx.physics.addStatic(ctx.rapier.ColliderDesc.cylinder(drum.halfHeight, drum.radius), { position: { x: drum.x, y: drum.y, z: drum.z } }));
     }
@@ -335,6 +370,7 @@ export class Furniture {
       mesh.removeFromParent();
     }
     this.meshes.length = 0;
+    this.rows.length = 0;
     this.lampMaterial?.dispose();
     this.lampMaterial = null;
   }

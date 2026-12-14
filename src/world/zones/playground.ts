@@ -18,10 +18,27 @@
  *   leap   13.0 m/s at the lip: 16 m, wheels 2.7 m up, 1.3 s      boosted 20-21 m/s: 34-36 m, 4 m up
  *   hoop   12.9 m/s at the lip: 18 m, 2.8 m up, through the ring at 3.7 m      boosted: 37-41 m, at 4.2-4.5 m
  * A boosted jump lands inside the park but needs the open ground beyond it to stop.
+ *
+ * DRAW CALLS. What never moves is merged into a mesh per material (playground/batch.ts). The
+ * loose toys, some ninety of fifteen kinds, are one mesh while they lie still, and an instance
+ * of their kind's batch only while they move (playground/toys.ts). At rest they cost one draw
+ * call and one more in the shadow pass, where a batch per kind was fifteen of each, and those
+ * were in the Moon's busiest view, the one from the Comms Array's spawn (29 were counted
+ * there). Reckoned, not driven.
+ *
+ * DEBUG. `__zemanister.systems['zone:playground'].debug`:
+ *   draws   what the place hands the renderer as it stands, counted when read: `main`, the draw
+ *           calls of the main pass, and `casters`, those of them the shadow pass draws again
+ *   toys    the loose toys: `total`; `awake`, the bodies awake; `moving`, those drawn as
+ *           instances; `meshes`, the toys' meshes with something to draw (with the park at
+ *           rest 1, or 2 on the low tier, where canisters and pylons throw no shadow)
+ * And on `scene.getObjectByName('playground').userData`: `park` (the scores, the toys, the
+ * dominoes down) and `breakables` (the flag).
  */
 import * as THREE from 'three';
 import { PALETTE } from '../../config';
 import {
+  breakHandle,
   createPropSet,
   makeBillboard,
   makeCanister,
@@ -94,7 +111,13 @@ interface BallState {
   stray: number;
 }
 
-export function createPlaygroundZone(ctx: GameContext): System {
+/** What the place shows of itself (see DEBUG in the header). */
+export interface PlaygroundDebug {
+  readonly draws: { main: number; casters: number };
+  readonly toys: { total: number; awake: number; moving: number; meshes: number };
+}
+
+export function createPlaygroundZone(ctx: GameContext): System & { readonly debug: PlaygroundDebug } {
   const detail = ctx.quality.settings.detail;
   const rich = detail >= 0.6;
   const still = ctx.reducedMotion;
@@ -158,8 +181,11 @@ export function createPlaygroundZone(ctx: GameContext): System {
   /* ---------------------------------------------------------- entrance */
 
   stand(makeGateway({ label: ZONE.name, sublabel: ZONE.subtitle, color, span: 13, height: 6.1 }), spot(ARCH_F, 0));
-  // The owner's flag by the gate, facing whoever arrives.
-  stand(makeFlag({ label: ctx.content.owner.initials, color, height: 5.6 }), spot(ARCH_F - 2, 9.5, Math.PI));
+  // The owner's flag by the gate, facing whoever arrives. It is the one piece of street
+  // furniture in the park, so it stays a prop of its own (not merged into the batch): rammed,
+  // its pole snaps and falls with the cloth, as the kit's flags do.
+  const flagAt = spot(ARCH_F - 2, 9.5, Math.PI);
+  const flag = props.place(makeFlag({ label: ctx.content.owner.initials, color, height: 5.6 }), flagAt);
 
   /* ------------------------------------------------------------- lanes */
 
@@ -337,7 +363,7 @@ export function createPlaygroundZone(ctx: GameContext): System {
   const card: CardData = {
     kicker: `${ZONE.name} · ${ZONE.subtitle}`,
     title: 'Reset the park',
-    body: 'Low gravity, loose cargo and nothing to break. Take the leap, fly through the hoop, smash the crate stack, score in the arena, tip the dominoes. This pad puts every toy back where it started.',
+    body: 'Low gravity, loose cargo and nothing that stays broken. Take the leap, fly through the hoop, smash the crate stack, score in the arena, tip the dominoes. This pad puts every toy back where it started.',
     facts: [
       { label: 'Hoops', value: '0' },
       { label: 'Goals', value: '0' },
@@ -366,6 +392,8 @@ export function createPlaygroundZone(ctx: GameContext): System {
       },
       onActivate: () => {
         toys.reset();
+        // The flag by the gate too, if it lies broken (the pad is well clear of where it stands).
+        breakHandle(flag)?.restore();
         for (const ball of balls) {
           ball.inGoal = false;
           ball.returnIn = 0;
@@ -426,6 +454,10 @@ export function createPlaygroundZone(ctx: GameContext): System {
 
   const arenaHalf = ARENA.width / 2 + 1.4;
 
+  // For tests and the console: `scene.getObjectByName('playground').userData.breakables`.
+  const flagBreak = breakHandle(flag);
+  props.group.userData.breakables = flagBreak ? [{ name: 'flag', x: flagAt.x, z: flagAt.z, handle: flagBreak }] : [];
+
   // For tests and the console: `scene.getObjectByName('playground').userData.park`.
   props.group.userData.park = {
     scores,
@@ -442,7 +474,35 @@ export function createPlaygroundZone(ctx: GameContext): System {
     dominoes: dominoes.length,
   };
 
+  const draws = { main: 0, casters: 0 };
+  /** Count what the place hands the renderer as it stands (see DEBUG in the header). On request only, never in a frame. */
+  const census = (): { main: number; casters: number } => {
+    draws.main = draws.casters = 0;
+    props.group.traverseVisible((node) => {
+      const drawn = (node as THREE.Mesh).isMesh || (node as THREE.Points).isPoints || (node as THREE.Sprite).isSprite;
+      // What the far-cull has left out (a layer mask of nothing) and an empty batch are not drawn.
+      if (!drawn || !node.layers.test(ctx.camera.layers) || (node as THREE.InstancedMesh).count === 0) return;
+      draws.main++;
+      if (node.castShadow && ctx.quality.settings.shadows) draws.casters++;
+    });
+    return draws;
+  };
+  const toyCount = { total: 0, awake: 0, moving: 0, meshes: 0 };
+
   return {
+    debug: {
+      get draws() {
+        return census();
+      },
+      get toys() {
+        toyCount.total = toys.all.length;
+        toyCount.awake = toys.awake;
+        toyCount.moving = toys.moving;
+        toyCount.meshes = toys.meshes;
+        return toyCount;
+      },
+    },
+
     update(dt, elapsed) {
       const rover = ctx.rover as GameContext['rover'] | undefined;
       props.update(dt, elapsed);
@@ -540,6 +600,7 @@ export function createPlaygroundZone(ctx: GameContext): System {
       batch.dispose();
       board.dispose();
       delete props.group.userData.park;
+      delete props.group.userData.breakables;
       props.dispose();
     },
   };

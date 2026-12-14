@@ -1,6 +1,6 @@
 import './touch.css';
 import { FONTS, PALETTE } from '../config';
-import type { ControlState, GameContext, RoverSystem } from '../types';
+import type { ControlState, GameContext, GameEvents, RoverSystem } from '../types';
 import { clearAxes, deadZone, neutralAxes, shapeStick, type InputHost } from './shared';
 
 /** Knob travel from the centre of the base at full deflection, CSS px. */
@@ -16,10 +16,56 @@ const CLICK_AFTER_POINTER_MS = 700;
 /** The boost ring redraws only when the reserve moves by one of this many steps. */
 const ENERGY_STEPS = 48;
 
+/** What the stick reads, and what a screen reader is told of it, while the rover is the visitor's to drive. */
+const STICK_LABEL = 'Drive';
+const STICK_ARIA = 'Joystick: drag sideways to steer, up to drive, down to reverse';
+
 const STICK_MARKUP =
   '<div class="touch-stick-base"><svg viewBox="0 0 132 132">' +
   '<path d="M59 21l7-7 7 7M59 111l7 7 7-7M21 59l-7 7 7 7M111 59l7 7-7 7"/></svg></div>' +
-  '<span class="touch-stick-label">Drive</span>';
+  `<span class="touch-stick-label">${STICK_LABEL}</span>`;
+
+/** The part of a ship's trip its helm is held in, as 'flight:helm' names it. */
+type HelmLeg = GameEvents['flight:helm']['leg'];
+
+/**
+ * What the stick, Boost and Brake read while the visitor has a ship's controls ('flight:helm'),
+ * leg by leg. The controls are the ones in hand and thrust hurries on every leg; what each is
+ * CALLED follows what it does to the ship there (the keyboard's and the pad's words for the
+ * same are FLIGHT_HINTS in ui/controls.ts). Going up, the ship is steered against its drift,
+ * Boost burns harder and Brake eases off; coming down, Boost drops it faster and Brake brakes
+ * harder; in open space there is nothing to steer against, and the stick, like the two
+ * buttons, only makes the trip faster or slower. The longest of these words on the smallest
+ * button ("Slower" on Brake's 56 px: six capitals of 5.4 px and their spacing, 39 px) is
+ * inside the 43 px that button has within its border at the foot of its label. (Reckoned,
+ * not driven.)
+ */
+const HELM: Record<HelmLeg, { stick: string; stickAria: string; boost: string; boostAria: string; brake: string; brakeAria: string }> = {
+  up: {
+    stick: 'Steer',
+    stickAria: 'Joystick: drag sideways to steer the ship, up to burn harder, down to ease off',
+    boost: 'Burn',
+    boostAria: 'Burn harder (hold)',
+    brake: 'Ease',
+    brakeAria: 'Ease off (hold)',
+  },
+  down: {
+    stick: 'Steer',
+    stickAria: 'Joystick: drag sideways to steer the ship, up to drop faster, down to brake harder',
+    boost: 'Drop',
+    boostAria: 'Drop faster (hold)',
+    brake: 'Brake',
+    brakeAria: 'Brake harder (hold)',
+  },
+  space: {
+    stick: 'Speed',
+    stickAria: 'Joystick: drag up to go faster, down to go slower',
+    boost: 'Faster',
+    boostAria: 'Faster (hold)',
+    brake: 'Slower',
+    brakeAria: 'Slower (hold)',
+  },
+};
 
 const svg = (body: string): string => `<svg viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
 const ICON = {
@@ -71,6 +117,8 @@ interface Stick {
   /** The viewport changed under a held stick: refresh the bounds it is clamped to. */
   measure(): void;
   release(): void;
+  /** Change the word over the base and what a screen reader is told the stick does. */
+  relabel(label: string, ariaLabel: string): void;
 }
 
 /**
@@ -80,10 +128,11 @@ interface Stick {
 function createStick(root: HTMLElement, axes: ControlState): Stick {
   const zone = element('div', 'touch-stick-zone');
   zone.setAttribute('role', 'group');
-  zone.setAttribute('aria-label', 'Joystick: drag sideways to steer, up to drive, down to reverse');
+  zone.setAttribute('aria-label', STICK_ARIA);
   const stick = element('div', 'touch-stick');
   stick.setAttribute('aria-hidden', 'true');
   stick.innerHTML = STICK_MARKUP;
+  const text = stick.querySelector<HTMLElement>('.touch-stick-label');
   const knob = element('div', 'touch-stick-knob');
   stick.append(knob);
   zone.append(stick);
@@ -187,6 +236,10 @@ function createStick(root: HTMLElement, axes: ControlState): Stick {
       }
     },
     release,
+    relabel(label, ariaLabel) {
+      if (text) text.textContent = label;
+      zone.setAttribute('aria-label', ariaLabel);
+    },
   };
 }
 
@@ -204,6 +257,12 @@ interface PadButton {
   readonly node: HTMLButtonElement;
   readonly held: boolean;
   release(): void;
+  /**
+   * Change the word under the icon and what a screen reader is told. `latch`: a press button
+   * is meanwhile toggled by a click as a hold button is (the press itself is not sent), for
+   * the time its press means a hold to the game.
+   */
+  relabel(label: string, ariaLabel: string, latch?: boolean): void;
 }
 
 function createButton(
@@ -218,17 +277,20 @@ function createButton(
   node.type = 'button';
   node.setAttribute('aria-label', ariaLabel);
   node.innerHTML = `${ICON[kind]}<span class="touch-btn-label">${label}</span>`;
+  const text = node.querySelector<HTMLElement>('.touch-btn-label');
   if (mode === 'hold') node.setAttribute('aria-pressed', 'false');
 
   let pointer = -1;
   /** Hold buttons can be toggled on by a keyboard or switch device, which cannot hold. */
   let latched = false;
+  /** A click toggles the button: always for a hold button, for another only while `relabel` asks. */
+  let latches = mode === 'hold';
   let lastPointerEnd = -Infinity;
 
   function paint(): void {
     const down = pointer !== -1 || latched;
     node.classList.toggle('touch-btn--down', down);
-    if (mode === 'hold') node.setAttribute('aria-pressed', String(down));
+    if (latches) node.setAttribute('aria-pressed', String(down));
   }
 
   function release(): void {
@@ -276,7 +338,7 @@ function createButton(
   node.addEventListener('click', (event) => {
     // Pointer taps were handled above; what is left is Enter/Space or assistive technology.
     if (event.timeStamp - lastPointerEnd < CLICK_AFTER_POINTER_MS) return;
-    if (mode === 'hold') {
+    if (latches) {
       latched = !latched;
       paint();
     } else {
@@ -290,6 +352,17 @@ function createButton(
       return pointer !== -1 || latched;
     },
     release,
+    relabel(nextLabel, nextAria, latch = false) {
+      if (text) text.textContent = nextLabel;
+      node.setAttribute('aria-label', nextAria);
+      const next = mode === 'hold' || latch;
+      if (next === latches) return;
+      latches = next;
+      latched = false;
+      if (latches) node.setAttribute('aria-pressed', 'false');
+      else node.removeAttribute('aria-pressed');
+      paint();
+    },
   };
 }
 
@@ -318,6 +391,41 @@ export function createTouchControls(ctx: GameContext, host: InputHost): TouchDev
   let controls: Controls | null = null;
   let visible = false;
   let energyStep = -1;
+  /** The rover is weightless ('rover:weightless'): Hop and Boost are Rise and Sink meanwhile. */
+  let afloat = false;
+  /** The visitor has a ship's controls ('flight:helm'), on this leg: the stick, Hop, Boost and Brake are the helm's meanwhile. */
+  let helm: HelmLeg | null = null;
+
+  /**
+   * What the stick and the buttons read. A weightless rover rises while Hop is held and sinks
+   * while Boost is (`RoverApi.setWeightless`), and neither hops nor boosts, so the buttons say
+   * what they do there. Hop also latches on a click then, as Boost always does: a switch or a
+   * keyboard cannot hold a button down. At a ship's helm the stick, Boost and Brake read what
+   * they do to the ship on that leg (HELM), over whatever they read before, and are put back
+   * when the helm is let go; Hop reads "View" there, afloat or not: the held rover neither hops
+   * nor rises, and a press of it goes between the bridge and the outside view
+   * (world/flight/helm.ts). It is a press again and no latch: a click sends it as a tap does.
+   * `#touch-controls[data-helm]` says the leg to a check.
+   */
+  function nameButtons(): void {
+    if (!controls) return;
+    if (helm) controls.hop.relabel('View', 'Bridge or outside view');
+    else if (afloat) controls.hop.relabel('Rise', 'Rise (hold)', true);
+    else controls.hop.relabel('Hop', 'Hop');
+    if (helm) {
+      const at = HELM[helm];
+      controls.stick.relabel(at.stick, at.stickAria);
+      controls.boost.relabel(at.boost, at.boostAria);
+      controls.brake.relabel(at.brake, at.brakeAria);
+      controls.root.dataset.helm = helm;
+    } else {
+      controls.stick.relabel(STICK_LABEL, STICK_ARIA);
+      if (afloat) controls.boost.relabel('Sink', 'Sink (hold)');
+      else controls.boost.relabel('Boost', 'Boost (hold)');
+      controls.brake.relabel('Brake', 'Handbrake (hold)');
+      delete controls.root.dataset.helm;
+    }
+  }
 
   function haptic(): void {
     // Without a prior tap Chrome blocks vibrate() and logs a warning, so ask first.
@@ -360,6 +468,8 @@ export function createTouchControls(ctx: GameContext, host: InputHost): TouchDev
 
     controls = { root, stick, hop, boost, brake, interact };
     showInteract(ctx.interactions.focused?.prompt ?? null);
+    // Mounted on the first touch, which may come while the rover is already weightless, or at a helm.
+    if (afloat || helm) nameButtons();
   }
 
   function releaseAll(): void {
@@ -405,6 +515,14 @@ export function createTouchControls(ctx: GameContext, host: InputHost): TouchDev
     ctx.events.on('resize', () => controls?.stick.measure()),
     ctx.events.on('interact:focus', ({ item }) => showInteract(item.prompt)),
     ctx.events.on('interact:blur', () => showInteract(null)),
+    ctx.events.on('rover:weightless', ({ active }) => {
+      afloat = active;
+      nameButtons();
+    }),
+    ctx.events.on('flight:helm', ({ active, leg }) => {
+      helm = active ? leg : null;
+      nameButtons();
+    }),
   ];
 
   if (ctx.isTouch) mount();
@@ -417,6 +535,8 @@ export function createTouchControls(ctx: GameContext, host: InputHost): TouchDev
       if (!controls || !visible) return;
       axes.brake = controls.brake.held;
       axes.boost = controls.boost.held;
+      // The hop itself went out as the finger landed; this is the finger still being there.
+      axes.hop = controls.hop.held;
 
       const rover = ctx.rover as RoverSystem | undefined;
       if (rover) {

@@ -5,6 +5,7 @@
  *   makeLabel(text, opts)            → a plane sized in metres, optionally on a backing plate
  *   makeTextPanelTexture(card, opts) → a designed card (kicker, title, body, chips …) as a texture
  *   makeTextPanel(card, opts)        → the same card on a plane, for billboards and screens
+ *   makeTextPanelAtlas(cells, opts)  → several cards in ONE texture, for a row of boards drawn as one mesh
  *   makeGroundText(color)            → words painted flat on the ground, all in one mesh
  *
  * CONVENTIONS
@@ -120,6 +121,13 @@ export interface TextPanelStyle {
   footer?: string;
   /** Texture pixels across the panel width. Default 1024. */
   resolution?: number;
+  /** A word in a filled pill in the top-right corner, e.g. the mark of a placeholder. */
+  tag?: string;
+  /**
+   * A card that is waiting for its text: a dashed border and a faint hatch, so that it reads
+   * as set aside on purpose and never as broken. Default false.
+   */
+  draft?: boolean;
 }
 
 export interface TextPanelTextureOptions extends TextPanelStyle {
@@ -148,6 +156,26 @@ export interface PanelTexture {
   /** True for the 'holo' theme (no background). */
   transparent: boolean;
   redraw(card: CardData): void;
+  dispose(): void;
+}
+
+/** One card of an atlas: what to print, the proportions of the board it goes on, and its style. */
+export interface PanelAtlasCell {
+  card: CardData;
+  /** width / height of the board. */
+  aspect: number;
+  style?: TextPanelStyle;
+  /** Pixels across this cell, where it should differ from the atlas's `cellWidth` (a title board). */
+  width?: number;
+}
+
+/** Several cards drawn into one opaque texture. */
+export interface PanelAtlas {
+  texture: THREE.CanvasTexture;
+  width: number;
+  height: number;
+  /** Where each cell lies in the texture, in the order given: UVs of its left, bottom, right and top edges. */
+  cells: readonly { u0: number; v0: number; u1: number; v1: number }[];
   dispose(): void;
 }
 
@@ -520,6 +548,30 @@ function drawPanel(g: Ctx2D, W: number, H: number, card: CardData, style: TextPa
     g.fillRect(0, 0, W, H);
   }
 
+  if (style.draft) {
+    // Set aside, not broken: a faint hatch across the card and a dashed line round it.
+    g.save();
+    g.beginPath();
+    g.rect(0, 0, W, H);
+    g.clip();
+    g.strokeStyle = alpha(accent, 0.09);
+    g.lineWidth = 10 * u;
+    for (let x = -H; x < W; x += 44 * u) {
+      g.beginPath();
+      g.moveTo(x, H);
+      g.lineTo(x + H, 0);
+      g.stroke();
+    }
+    g.restore();
+    g.save();
+    g.strokeStyle = alpha(accent, 0.8);
+    g.lineWidth = 4 * u;
+    g.setLineDash([22 * u, 14 * u]);
+    roundRect(g, pad * 0.42, pad * 0.42, W - pad * 0.84, H - pad * 0.84, 14 * u);
+    g.stroke();
+    g.restore();
+  }
+
   // Accent bar down the left edge.
   g.fillStyle = accent;
   roundRect(g, pad, pad, 10 * u, H - 2 * pad, 5 * u);
@@ -529,6 +581,21 @@ function drawPanel(g: Ctx2D, W: number, H: number, card: CardData, style: TextPa
   const x1 = W - pad;
   let top = pad;
   let reserved = 0;
+  /** Room the tag takes from the kicker's line. */
+  let tagged = 0;
+  if (style.tag) {
+    const px = 22 * u;
+    const pillH = 40 * u;
+    setFont(g, 'mono', 700, px, 0.1);
+    const label = style.tag.toUpperCase();
+    const width = measure(g, label, 0.1 * px) + 36 * u;
+    g.fillStyle = accent;
+    roundRect(g, x1 - width, pad - 6 * u, width, pillH, pillH / 2);
+    g.fill();
+    g.fillStyle = theme.onAccent;
+    g.fillText(label, Math.round(x1 - width + 18 * u), Math.round(pad - 6 * u + pillH / 2 + px * 0.35));
+    tagged = width + 20 * u;
+  }
 
   // Large index numeral, top right, outlined so it never competes with the title.
   if (style.index !== undefined && style.index !== '') {
@@ -547,7 +614,7 @@ function drawPanel(g: Ctx2D, W: number, H: number, card: CardData, style: TextPa
   if (card.kicker) {
     const px = 25 * u;
     const pitch = px * 1.34;
-    const room = x1 - x0 - reserved;
+    const room = x1 - x0 - Math.max(reserved, tagged);
     setFont(g, 'mono', 600, px, 0.14);
     g.fillStyle = accent;
     const lines = clampLines(g, wrap(g, card.kicker.toUpperCase(), room, 0.14 * px), 2, room);
@@ -681,6 +748,71 @@ export function makeTextPanelTexture(card: CardData, opts: TextPanelTextureOptio
       drawPanel(g, canvas.width, canvas.height, next, opts);
       texture.needsUpdate = true;
     },
+    dispose: () => texture.dispose(),
+  };
+}
+
+/**
+ * Several cards in one opaque texture, laid out in rows: a set of boards then costs one
+ * texture and, with their faces merged into one geometry, one draw call. `cellWidth` is the
+ * pixels across an ordinary cell (default 640: a 2.7 m board read from six metres); the atlas
+ * is at most 2048 px either way, and the cells shrink together to fit.
+ */
+export function makeTextPanelAtlas(cells: readonly PanelAtlasCell[], opts: { cellWidth?: number } = {}): PanelAtlas {
+  const GUTTER = 8;
+  let scale = 1;
+  let boxes: { x: number; y: number; w: number; h: number }[] = [];
+  let width = 2;
+  let height = 2;
+  // Shelf-pack; if the shelves run past the limit, shrink every cell and pack again.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    boxes = [];
+    let x = GUTTER;
+    let y = GUTTER;
+    let row = 0;
+    width = 2;
+    for (const cell of cells) {
+      const w = Math.max(64, Math.round((cell.width ?? opts.cellWidth ?? 640) * scale));
+      const h = Math.max(32, Math.round(w / cell.aspect));
+      if (x + w + GUTTER > MAX_TEXTURE_SIZE && x > GUTTER) {
+        x = GUTTER;
+        y += row + GUTTER;
+        row = 0;
+      }
+      boxes.push({ x, y, w, h });
+      x += w + GUTTER;
+      row = Math.max(row, h);
+      width = Math.max(width, x);
+    }
+    height = y + row + GUTTER;
+    if (width <= MAX_TEXTURE_SIZE && height <= MAX_TEXTURE_SIZE) break;
+    scale *= 0.84;
+  }
+  const { canvas, g } = createCanvas(Math.min(width, MAX_TEXTURE_SIZE), Math.min(height, MAX_TEXTURE_SIZE));
+  g.fillStyle = PALETTE.uiBg;
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  cells.forEach((cell, i) => {
+    const at = boxes[i];
+    g.save();
+    g.translate(at.x, at.y);
+    g.beginPath();
+    g.rect(0, 0, at.w, at.h);
+    g.clip();
+    drawPanel(g, at.w, at.h, cell.card, cell.style ?? {});
+    g.restore();
+  });
+  const texture = toTexture(canvas, false);
+  return {
+    texture,
+    width: canvas.width,
+    height: canvas.height,
+    // Half a pixel in from each edge: the neighbour never bleeds in.
+    cells: boxes.map((at) => ({
+      u0: (at.x + 0.5) / canvas.width,
+      v0: 1 - (at.y + at.h - 0.5) / canvas.height,
+      u1: (at.x + at.w - 0.5) / canvas.width,
+      v1: 1 - (at.y + 0.5) / canvas.height,
+    })),
     dispose: () => texture.dispose(),
   };
 }

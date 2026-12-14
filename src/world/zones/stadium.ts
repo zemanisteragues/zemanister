@@ -30,6 +30,7 @@ import { Builder } from './stadium/build';
 import { buildStand, makeCrowd, standSeats } from './stadium/crowd';
 import { buildDugouts, buildFloodlights, buildTrophy, makeCornerFlags } from './stadium/dressing';
 import { BALL_RADIUS, GAPS, GATE_TOP, GOAL, PITCH, ZONE, insideBoards, localX, localZ, turnX, turnZ, worldHeading, worldX, worldZ } from './stadium/frame';
+import { makeGatePosts } from './stadium/gatepost';
 import { GOAL_CLEARANCE, aroundGoal, buildGoal, insideGoal } from './stadium/goal';
 import { makeKeeper } from './stadium/keeper';
 import { buildLightGates, buildPitch } from './stadium/pitch';
@@ -136,7 +137,7 @@ export function createStadiumZone(ctx: GameContext): System {
 
   /* ------------------------------------------------------------- the place */
 
-  buildPitch(b, GOAL_CLEARANCE);
+  const postSpots = buildPitch(b, GOAL_CLEARANCE);
   const gates = buildLightGates(b);
   const goals = [buildGoal(b, -1, still), buildGoal(b, 1, still)];
   buildStand(b);
@@ -146,6 +147,22 @@ export function createStadiumZone(ctx: GameContext): System {
   const flags = makeCornerFlags(b);
   const crowd = makeCrowd(b, [...standSeats(), ...benches], still);
   b.finish();
+
+  // The posts at the openings in the boards: one row of six, each of which a rover can knock over.
+  const gatePosts = makeGatePosts();
+  const postRow = props.row(
+    () => gatePosts.make(),
+    postSpots.map(([x, z]) => at(x, z)),
+  );
+  /**
+   * Stand up whatever of the stadium's furniture lies broken: the gate posts and the corner
+   * flags. Done before every shot of a shoot-out, so nothing lies in the goal mouth or under
+   * the rover's mark (the service does the same, once, as a run starts).
+   */
+  const standFurniture = (): void => {
+    for (const handle of postRow.handles) handle.restore();
+    for (const handle of flags.handles) handle.restore();
+  };
 
   // Tall enough that the scoreboard over the stand shows under its header on the way in.
   props.place(makeGateway({ label: ZONE.name, sublabel: ZONE.subtitle, color, span: 12, height: 7.6 }), at(0, GATE_Z, Math.PI));
@@ -261,8 +278,8 @@ export function createStadiumZone(ctx: GameContext): System {
   /**
    * A run ends in front of the goal, with the start pad twenty metres behind the rover and out
    * of view. For a while afterwards another go is one key away: a trigger with no pad and no
-   * place of its own, which rides with the rover. It outranks whatever else the rover is at,
-   * so it is withdrawn once the rover has left the goal mouth.
+   * place of its own, which rides with the rover. It stands back for whatever else the rover
+   * is at (`yields`), and is withdrawn once the rover has left the goal mouth.
    */
   const againItem: Interactable = {
     id: 'stadium-penalties-again',
@@ -270,6 +287,7 @@ export function createStadiumZone(ctx: GameContext): System {
     radius: 4,
     prompt: 'Shoot again',
     card: startCard,
+    yields: true,
     onFocus: refreshRecord,
     onActivate: () => beginRun(),
   };
@@ -391,6 +409,7 @@ export function createStadiumZone(ctx: GameContext): System {
 
   /** Ball on the spot, rover on its mark facing the goal, keeper showing what it will do about this one. */
   const setShot = (): void => {
+    standFurniture();
     ball.place(SPOT_X, 0);
     rover()?.teleport(worldX(MARK_X, 0), worldZ(MARK_X, 0), worldHeading(Math.PI / 2));
     hold(true);
@@ -583,15 +602,23 @@ export function createStadiumZone(ctx: GameContext): System {
       offerAgain(AGAIN_SECONDS);
     }),
     events.on('activity:records', refreshRecord),
-    // The reset key takes the rover back to the gate: that ends the shoot-out rather than leaving it to time out.
-    events.on('rover:respawn', () => {
-      if (run.phase !== 'idle') activities.cancel('Reset');
+    // The reset key takes the rover back to the gate, and so does a recall: that ends the shoot-out rather than leaving it to time out.
+    events.on('rover:respawn', ({ cause }) => {
+      if (run.phase !== 'idle') activities.cancel(cause === 'reset' ? 'Rover reset' : cause === 'range' ? 'Rover recalled from the rim' : 'Rover recalled');
       offerAgain(0);
     }),
     // The offer rides with the rover: it must not ride out of the stadium with it.
     events.on('rover:travel', () => offerAgain(0)),
     events.on('zone:leave', ({ id }) => {
       if (id === 'stadium') offerAgain(0);
+    }),
+    // Gone to another world: the stadium is not updated until the rover is back, so nothing may
+    // be left half done. (The activity service has cancelled a shoot-out by now; this is for
+    // whatever that cancel does not reach.)
+    events.on('world:change', () => {
+      endRun();
+      hold(false);
+      offerAgain(0);
     }),
   ];
 
@@ -604,6 +631,9 @@ export function createStadiumZone(ctx: GameContext): System {
     state,
     crowd,
     spot: { x: worldX(SPOT_X, 0), z: worldZ(SPOT_X, 0) },
+    /** What can be knocked over: the gate posts and the corner flags, where each stands and its break handle. */
+    posts: postSpots.map(([x, z], i) => ({ x: worldX(x, z), z: worldZ(x, z), handle: postRow.handles[i] })),
+    flags: [-1, 1].flatMap((sx) => [-1, 1].map((sz) => ({ x: worldX(sx * PITCH.halfLength, sz * PITCH.halfWidth), z: worldZ(sx * PITCH.halfLength, sz * PITCH.halfWidth) }))).map((spot, i) => ({ ...spot, handle: flags.handles[i] })),
     /** World position of a point of the stadium frame. */
     world: (x: number, z: number) => ({ x: worldX(x, z), z: worldZ(x, z) }),
     heading: worldHeading,
@@ -665,7 +695,9 @@ export function createStadiumZone(ctx: GameContext): System {
       flags.dispose();
       board.dispose();
       b.dispose();
+      // The prop set takes the gate posts' break handles and colliders with it; then their shapes.
       props.dispose();
+      gatePosts.dispose();
     },
   };
 }

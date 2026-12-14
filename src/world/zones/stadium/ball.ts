@@ -16,7 +16,7 @@ type P3 = readonly [number, number, number];
  * `pentagon` is how far along each edge the pentagons reach (1/3 is the regular solid; a little
  * more makes the dark patches read from across the pitch).
  */
-function footballGeometry(radius: number, pentagon = 0.37): THREE.BufferGeometry {
+export function footballGeometry(radius: number, pentagon = 0.37): THREE.BufferGeometry {
   const ico = new THREE.IcosahedronGeometry(1, 0);
   const position = ico.getAttribute('position');
   const corners: THREE.Vector3[] = [];

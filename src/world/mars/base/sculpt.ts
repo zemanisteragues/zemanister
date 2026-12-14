@@ -74,7 +74,7 @@ export class Sculpt {
     return this.idx.length / 3;
   }
 
-  /** Vertices added so far: a mark for `dust` to start from. */
+  /** Vertices added so far: two of these mark a range for `dust` to leave clean. */
   get vertices(): number {
     return this.pos.length / 3;
   }
@@ -282,12 +282,17 @@ export class Sculpt {
   /* ------------------------------------------------------------- finishing */
 
   /**
-   * Settle dust on what has been added from vertex `from` on: each vertex colour is pulled
-   * towards `color` by `amount(x, y, z, ny)` (0 … 1), where `ny` is how far its face looks up.
+   * Settle dust on everything added so far: each vertex colour is pulled towards `color` by
+   * `amount(x, y, z, ny)` (0 … 1), where `ny` is how far its face looks up. Vertices inside
+   * one of the `skip` ranges [from, to) are left clean (see `vertices`).
    */
-  dust(color: string, amount: (x: number, y: number, z: number, ny: number) => number, from = 0): this {
+  dust(color: string, amount: (x: number, y: number, z: number, ny: number) => number, skip: readonly (readonly [number, number])[] = []): this {
     _sc.set(color);
-    for (let i = from * 3; i < this.pos.length; i += 3) {
+    let next = 0;
+    for (let v = 0; v < this.pos.length / 3; v++) {
+      while (next < skip.length && v >= skip[next][1]) next++;
+      if (next < skip.length && v >= skip[next][0]) continue;
+      const i = v * 3;
       const k = Math.min(1, Math.max(0, amount(this.pos[i], this.pos[i + 1], this.pos[i + 2], this.nor[i + 1])));
       this.col[i] += (_sc.r - this.col[i]) * k;
       this.col[i + 1] += (_sc.g - this.col[i + 1]) * k;

@@ -34,6 +34,16 @@ export interface AtlasStyle {
   maxWidth?: number;
 }
 
+/**
+ * The three styles everything at the base is set in. Sharing them matters: a string is stored
+ * once per style, so the name on a sign, on the ground and on the board is one piece of atlas.
+ */
+export const TEXT = {
+  display: { size: 96, weight: 700, tracking: 0.04, maxWidth: 1000 },
+  mono: { font: 'mono', size: 56, weight: 700, tracking: 0.12, maxWidth: 1000 },
+  big: { size: 128, weight: 700, tracking: 0.02, maxWidth: 1000 },
+} as const satisfies Record<string, AtlasStyle>;
+
 /** Box height and baseline as multiples of the font size; capitals are 0.7 of it. */
 const BOX = 1.12;
 const BASELINE = 0.82;
@@ -109,7 +119,7 @@ export class TextAtlas {
       let shelf = shelves.find((candidate) => candidate.x + slot.w + GUTTER <= this.width);
       if (!shelf) {
         if (bottom + slot.h + GUTTER > MAX_HEIGHT) {
-          console.warn(`[outpost] base: text atlas is full, "${slot.text}" was left out`);
+          console.warn(`[zemanister] base: text atlas is full, "${slot.text}" was left out`);
           continue;
         }
         shelf = { y: bottom, x: GUTTER };

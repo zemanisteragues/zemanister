@@ -29,6 +29,14 @@ const COURSE_KEEP = 12;
 const CLEAR_KEEP = 8;
 /** Beyond the last ripple of a dune field: with the Dune Sea's 62 m radius, 66 m from its centre. */
 const DUNE_APRON = 4;
+/**
+ * Lanes a place marks out across open ground, as offsets from the world's centre: High Table's
+ * drive back from the landing strip round the mesa's west side to its foot. Kept bare this far
+ * either side of the line.
+ */
+const LANES: readonly { id: string; from: readonly [number, number]; to: readonly [number, number]; half: number }[] = [
+  { id: 'High Table way back', from: [78.5, -15.7], to: [89.5, 44], half: 4.5 },
+];
 
 /**
  * The scatter leaves a stone out when its nominal radius reaches bare ground, but a kit rock
@@ -152,6 +160,15 @@ export function createFence(world: 'mars' = 'mars'): Fence {
     const line = lineOf([strip.from, strip.to]);
     const reach = strip.halfWidth + CLEAR_KEEP;
     keeps.push({ id: `clear strip ${strip.id} + ${CLEAR_KEEP} m`, gap: (x, z) => lineDistance(line, x, z, reach + FAR) - reach });
+  }
+
+  for (const lane of LANES) {
+    const [cx, cz] = def.center;
+    const line = lineOf([
+      [cx + lane.from[0], cz + lane.from[1]],
+      [cx + lane.to[0], cz + lane.to[1]],
+    ]);
+    keeps.push({ id: `lane ${lane.id} + ${lane.half} m`, gap: (x, z) => lineDistance(line, x, z, lane.half + FAR) - lane.half });
   }
 
   const beds: { line: Line; half: number }[] = [];

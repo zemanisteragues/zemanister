@@ -377,8 +377,8 @@ export function buildEcho(g: Garden, props: PropSet, play: (name: SfxName) => vo
       if (id === ECHO_ID && !restart && phase !== 'idle') toIdle();
     }),
     ctx.events.on('activity:records', refreshRecord),
-    ctx.events.on('rover:respawn', () => {
-      if (phase !== 'idle') ctx.activities.cancel('Rover reset');
+    ctx.events.on('rover:respawn', ({ cause }) => {
+      if (phase !== 'idle') ctx.activities.cancel(cause === 'reset' ? 'Rover reset' : cause === 'range' ? 'Rover recalled from the rim' : 'Rover recalled');
     }),
     ctx.events.on('pause', ({ paused }) => {
       if (!paused) replay();

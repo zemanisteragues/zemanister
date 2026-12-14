@@ -5,7 +5,8 @@
  * engines have left. All of it lies within three centimetres of the ground and none of it has
  * a collider, because the rocket stands here and the rover drives over all of it.
  *
- * The lights are flush studs round the rim and down both edges of the lane, drawn as one
+ * The lights are flush studs just outside the rim and down both edges of the lane (under five
+ * centimetres proud, no collider either), drawn as one
  * instanced mesh whose brightness is carried per instance (no real lights). They say what the
  * rocket is doing: a slow breath while the pad waits, a chase while it comes down, steady
  * while it stands here, a flash as it leaves. The same mesh carries the two other blinking
@@ -23,9 +24,11 @@ export const PAINT_TOP = 0.026;
 
 /** Half the width of the lane between its painted edges. */
 export const LANE_HALF = 5;
-/** The lane's painted length: from just off the pad to the spawn (z offsets from the pad centre). */
+/** The lane, as z offsets from the pad centre: from just off the pad to the spawn. */
 const LANE_FROM = PAD.radius + 1.3;
 const LANE_TO = SPAWN.z - PAD.z - 0.6;
+/** Its painted edges stop short of the spawn, where the arrows to the roads take over. */
+const LINES_TO = LANE_TO - 7.2;
 
 /** Where the feet of the rocket's four legs come down: on the diagonals, this far from the axis. */
 const FOOT_RING = 7.4;
@@ -132,11 +135,10 @@ export function paintPad(paint: Sculpt, detail: number): void {
     );
   }
 
-  // The lane: two edge lines, a dashed centre line, and a hazard band where the ramp ends.
+  // The lane: two edge lines, and a hazard band where the ramp ends.
   for (const side of [-1, 1]) {
-    paint.stripe(0, 0, 0, 1, (LANE_FROM + LANE_TO) / 2, LANE_TO - LANE_FROM, 0.16, KIT.white, PAINT_Y, side * LANE_HALF);
+    paint.stripe(0, 0, 0, 1, (LANE_FROM + LINES_TO) / 2, LINES_TO - LANE_FROM, 0.16, KIT.white, PAINT_Y, side * LANE_HALF);
   }
-  for (let z = LANE_FROM + 1.6; z + 1.4 < LANE_TO - 4; z += 3.2) paint.stripe(0, 0, 0, 1, z + 0.7, 1.4, 0.2, KIT.amber, PAINT_Y);
   const bands = 16;
   const bandPitch = (LANE_HALF * 2) / bands;
   for (let i = 0; i < bands; i++) {
@@ -194,20 +196,22 @@ export function makePadLights(paint: Sculpt, spots: PadLightSpots, detail: numbe
   const rim = detail >= 0.9 ? 24 : detail >= 0.6 ? 18 : 12;
   const rows = detail >= 0.6 ? 6 : 3;
   const count = rim + rows * 2 + 2;
-  const geometry = new THREE.CylinderGeometry(0.15, 0.19, 0.03, 6);
-  const material = new THREE.MeshBasicMaterial({ toneMapped: false });
+  const geometry = new THREE.CylinderGeometry(0.15, 0.19, 0.016, 6);
+  // Pulled towards the camera a little further than the paint they sit on, which is itself
+  // pulled: seen from low and far, their dark seats would otherwise be drawn over them.
+  const material = new THREE.MeshBasicMaterial({ toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.name = 'base-pad-lights';
 
   let next = 0;
-  const place = (x: number, y: number, z: number, scale: number): number => {
-    _matrix.compose(_position.set(x, y, z), _quaternion.identity(), _scale.setScalar(scale));
+  const place = (x: number, y: number, z: number, across: number, up: number): number => {
+    _matrix.compose(_position.set(x, y, z), _quaternion.identity(), _scale.set(across, up, across));
     mesh.setMatrixAt(next, _matrix);
     return next++;
   };
-  const seat = (x: number, z: number): void => {
+  const seat = (x: number, z: number, radius: number): void => {
     paint.push({ p: [x, 0, z] });
-    paint.arc(0, 0.3, 0, TAU, KIT.dark, PAINT_TOP, 60);
+    paint.arc(0, radius, 0, TAU, KIT.dark, PAINT_TOP, 60);
     paint.pop();
   };
 
@@ -215,8 +219,8 @@ export function makePadLights(paint: Sculpt, spots: PadLightSpots, detail: numbe
     const a = ((i + 0.5) / rim) * TAU;
     const x = PAD.x + Math.sin(a) * (PAD.radius + 0.5);
     const z = PAD.z - Math.cos(a) * (PAD.radius + 0.5);
-    seat(x, z);
-    place(x, PAINT_TOP + 0.015, z, 1);
+    seat(x, z, 0.42);
+    place(x, PAINT_TOP + 0.009, z, 1.5, 1);
   }
   const laneFrom = PAD.z + LANE_FROM + 1.2;
   const laneTo = PAD.z + LANE_TO - 0.4;
@@ -224,16 +228,17 @@ export function makePadLights(paint: Sculpt, spots: PadLightSpots, detail: numbe
     const z = laneFrom + ((laneTo - laneFrom) * row) / Math.max(1, rows - 1);
     for (const side of [-1, 1]) {
       const x = PAD.x + side * (LANE_HALF + 0.42);
-      seat(x, z);
-      place(x, PAINT_TOP + 0.015, z, 1);
+      seat(x, z, 0.34);
+      place(x, PAINT_TOP + 0.009, z, 1.2, 1);
     }
   }
   const mastIndex = next;
-  if (spots.mast) place(spots.mast[0], spots.mast[1], spots.mast[2], 1.5);
-  else place(PAD.x, -5, PAD.z, 0.001);
+  // The two lamps up on poles are the same stud, drawn taller.
+  if (spots.mast) place(spots.mast[0], spots.mast[1], spots.mast[2], 1.5, 16);
+  else place(PAD.x, -5, PAD.z, 0.001, 0.001);
   const kioskIndex = next;
-  if (spots.kiosk) place(spots.kiosk[0], spots.kiosk[1], spots.kiosk[2], 0.55);
-  else place(PAD.x, -5, PAD.z, 0.001);
+  if (spots.kiosk) place(spots.kiosk[0], spots.kiosk[1], spots.kiosk[2], 0.5, 7);
+  else place(PAD.x, -5, PAD.z, 0.001, 0.001);
   mesh.instanceMatrix.needsUpdate = true;
   mesh.computeBoundingSphere();
 
@@ -295,13 +300,19 @@ export function makePadLights(paint: Sculpt, spots: PadLightSpots, detail: numbe
           level = still ? 1.7 : Math.sin(elapsed * 9) > 0 ? 2.2 : 0.3;
           tint = white;
         } else {
-          level = still ? 0.6 : 0.42 + 0.26 * Math.sin(elapsed * 1.3 - (i / rim) * TAU);
+          level = still ? 0.8 : 0.72 + 0.34 * Math.sin(elapsed * 1.3 - (i / rim) * TAU);
+        }
+        // Leading home, the crest that runs up the lane ends on the studs either side of the ramp.
+        if (leadLeft > 0 && leadWay === 'home' && Math.abs(i + 0.5 - rim / 2) < 2) {
+          const phase = (((elapsed * 1.25 - 1 - 1 / rows) % 1) + 1) % 1;
+          level = Math.max(level, still ? 1.9 : 0.5 + 2.8 * Math.max(0, 1 - phase * 2.4) * Math.min(1, leadLeft));
+          tint = white;
         }
         set(i, tint, level + boost);
       }
 
       for (let row = 0; row < rows; row++) {
-        let level = mode === 'standing' ? 1 : 0.6;
+        let level = mode === 'standing' ? 1 : 0.7;
         if (leadLeft > 0 && !still) {
           const along = leadWay === 'out' ? row / rows : 1 - row / rows;
           const phase = (((elapsed * 1.25 - along) % 1) + 1) % 1;

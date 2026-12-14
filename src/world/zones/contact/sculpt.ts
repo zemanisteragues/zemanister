@@ -5,7 +5,9 @@
  * one self-lit) instead of one mesh per prop, which is what keeps a place with a dozen dishes,
  * a lattice mast and eight consoles inside its draw-call budget. The prop kit merges per prop
  * with the same idea but keeps its builder private, so this is a local equivalent that paints
- * with the same palette and the same shared materials.
+ * with the same palette and the same shared materials. That sameness is what lets the still
+ * parts of the kit props that stand in the array be copied into these meshes too (`merge`),
+ * and look as they did.
  */
 import * as THREE from 'three';
 import { glow, mat } from '../../materials';
@@ -99,6 +101,23 @@ export class Sculpt {
   add(geometry: THREE.BufferGeometry, tint: Tint, xf?: Xf, flip = false): this {
     _m.copy(this.stack[this.stack.length - 1]);
     if (xf) _m.multiply(matrixOf(xf, _local));
+    this.pour(geometry, tint, flip);
+    geometry.dispose();
+    return this;
+  }
+
+  /**
+   * Copies in a geometry that is somebody else's (a part from the kit's shared cache, standing
+   * in the world as a kit prop) and leaves it whole, where `add` would dispose it. `matrix`
+   * places it inside the current transform; `tint` is as for `add`.
+   */
+  merge(geometry: THREE.BufferGeometry, tint: Tint, matrix: THREE.Matrix4): this {
+    _m.copy(this.stack[this.stack.length - 1]).multiply(matrix);
+    return this.pour(geometry, tint, false);
+  }
+
+  /** Copy a geometry in through `_m`, which the caller has just set. */
+  private pour(geometry: THREE.BufferGeometry, tint: Tint, flip: boolean): this {
     _n.getNormalMatrix(_m);
     const reverse = _m.determinant() < 0 !== flip;
     const position = geometry.getAttribute('position');
@@ -130,7 +149,6 @@ export class Sculpt {
       if (reverse) this.idx.push(a, c, b);
       else this.idx.push(a, b, c);
     }
-    geometry.dispose();
     return this;
   }
 

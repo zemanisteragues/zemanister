@@ -13,6 +13,8 @@ import type { Garden, Instrument } from './shared';
 export interface TonePads extends Instrument {
   /** Play the whole run by itself, one pad after the other. Returns how long it takes, seconds. */
   demo(): number;
+  /** Drop what is left of a demo run: its pads no longer light up. */
+  hush(): void;
   /** World positions of the pads, for tests. */
   readonly spots: readonly { x: number; z: number }[];
 }
@@ -83,6 +85,9 @@ export function buildTonePads(g: Garden): TonePads {
         g.note(firstDegree + i, 'pluck', { volume: DEMO_VOLUME, delay: DEMO_LEAD + i * DEMO_STEP });
       }
       return DEMO_LEAD + count * DEMO_STEP;
+    },
+    hush() {
+      demoIn.fill(-1);
     },
     fixedUpdate(_dt, rover) {
       const p = rover.position;

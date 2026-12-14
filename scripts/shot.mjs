@@ -14,13 +14,13 @@
  *   --mobile           Emulate a touch phone (390x844 unless --size is given).
  *   --wait <ms>        Settle time after the world reports ready, default 1200.
  *   --timeout <ms>     How long to wait for ready, default 60000.
- *   --no-ready         Do not wait for window.__outpost.ready (e.g. to capture the loading screen).
+ *   --no-ready         Do not wait for window.__zemanister.ready (e.g. to capture the loading screen).
  *   --actions <json>   Array of steps, run in order:
  *       {"wait": 500}
  *       {"keys": ["KeyW","KeyA"], "ms": 1500}      hold keys for a duration
  *       {"press": "Enter"}                         tap a key
- *       {"eval": "window.__outpost.teleport('projects')"}   run JS; a returned value is printed
- *       {"state": true}                            print window.__outpost.state()
+ *       {"eval": "window.__zemanister.teleport('projects')"}   run JS; a returned value is printed
+ *       {"state": true}                            print window.__zemanister.state()
  *       {"shot": "/abs/path/step.png"}             screenshot now
  *       {"click": "#selector"} | {"click": [x, y]}
  *       {"drag": [x1, y1, x2, y2], "ms": 400}      pointer drag (mouse, or touch with --mobile)
@@ -89,7 +89,7 @@ try {
 
   await page.goto(url, { waitUntil: 'load', timeout });
   if (!has('no-ready')) {
-    await page.waitForFunction(() => window.__outpost && window.__outpost.ready === true, null, { timeout });
+    await page.waitForFunction(() => window.__zemanister && window.__zemanister.ready === true, null, { timeout });
   }
   await page.waitForTimeout(wait);
 
@@ -106,7 +106,7 @@ try {
       const value = await page.evaluate(step.eval);
       if (value !== undefined) console.log('[eval]', JSON.stringify(value));
     } else if (step.state) {
-      console.log('[state]', JSON.stringify(await page.evaluate(() => window.__outpost.state())));
+      console.log('[state]', JSON.stringify(await page.evaluate(() => window.__zemanister.state())));
     } else if (step.shot) {
       ensureDir(step.shot);
       await page.screenshot({ path: step.shot });
@@ -155,7 +155,7 @@ try {
   }
 
   const summary = await page
-    .evaluate(() => (window.__outpost ? window.__outpost.state() : null))
+    .evaluate(() => (window.__zemanister ? window.__zemanister.state() : null))
     .catch(() => null);
   if (summary) console.log('[final state]', JSON.stringify(summary));
 } catch (error) {

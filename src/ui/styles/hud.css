@@ -1,6 +1,6 @@
 /*
- * HUD: identity, toolbar, telemetry, minimap, zone banner, and the "stack" (run panel, card,
- * warnings, hints).
+ * HUD: identity, toolbar, telemetry, minimap, zone banner, and the "stack" (the standing
+ * readout, run panel, card, warnings, hints).
  *
  * Two arrangements, chosen in index.ts:
  *   default  — desktop: telemetry bottom-left with the card above it, minimap bottom-right.
@@ -93,6 +93,13 @@
   right: calc(var(--safe-r) + var(--pad));
   display: flex;
   gap: var(--gap);
+}
+
+/* What keeps clear of the toolbar (the stack in the middle, the identity chip on a phone) goes
+   by its width. hud.ts counts the buttons into --hud-tools, on the HUD itself, so the width is
+   right however many there are. */
+.hud {
+  --hud-tools-w: calc(var(--btn) * var(--hud-tools, 4) + var(--gap) * (var(--hud-tools, 4) - 1));
 }
 
 .hud.no-audio .hud-sound {
@@ -203,7 +210,8 @@
 }
 
 .tel-unit,
-.tel-label {
+.tel-label,
+.readout-label {
   color: var(--muted);
   font: 500 10px/1 var(--font-mono);
   letter-spacing: 0.16em;
@@ -369,7 +377,7 @@
   align-items: center;
   gap: 10px;
   /* Clear of the identity chip and the toolbar on either side. */
-  padding: 0 calc(var(--pad) * 2 + var(--btn) * 4 + var(--gap) * 3);
+  padding: 0 calc(var(--pad) * 2 + var(--hud-tools-w));
 }
 
 /* Weak signal */
@@ -503,6 +511,120 @@
   overflow-wrap: anywhere;
 }
 
+/* Standing readout (ui/readout.ts): fed every frame by whoever shows it, first in the stack.
+   It comes and goes as the run panel does. Its figures may change every frame: their layout
+   and paint stay inside the box, and the box has one width whatever they say. (Where the
+   stack's place in the top row is narrower than that width, the stack steps down a row while
+   a readout is up: see "A standing readout wants its 272 px", near the end of this file.) */
+
+.readout {
+  display: none;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  width: min(100%, 272px);
+  padding: 11px 16px 10px;
+  border-radius: 16px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(-8px);
+  contain: layout paint;
+  transition:
+    opacity 0.25s ease,
+    transform 0.35s var(--ease-out),
+    display 0.25s allow-discrete;
+}
+
+.readout.is-on {
+  display: grid;
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .readout.is-on {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+/* The run panel's title, but a readout's may be a whole sentence: closer set, so that the
+   longest there is, the tesseract's "1 second in here · 1 year outside" (33 glyphs, each
+   0.6 em wide and 0.08 em from the next), is 235.6 px at 10.5 px, inside the 238 px the panel
+   has between its padding and border, and keeps to one row. (Reckoned, not driven.) A longer
+   one goes on a second row rather than be cut short. The run panel's own rule for the top
+   arrangement (.is-top .run-title in activity.css, which is read after this file) names a
+   grid area this panel does not have: that would stand the title in a column of its own and
+   leave the values none. One class more than that rule has takes the placement back; the
+   size it sets there is left to apply. */
+.ui .readout .run-title {
+  grid-area: auto;
+  align-self: auto;
+  margin-right: 0;
+  letter-spacing: 0.08em;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+.readout-cells {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 18px;
+  min-width: 0;
+}
+
+.readout-cell {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.readout-value {
+  font: 600 19px/1 var(--font-mono);
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
+/* The tail changes many times a second and its length with it ("0 d", "36 d", "109 d"): it
+   has room for five figures from the start, so the values beside it do not shiver. */
+.readout-fine {
+  display: inline-block;
+  min-width: 5ch;
+  margin-left: 0.4em;
+  color: var(--ink-soft);
+  font-size: 0.62em;
+  text-align: left;
+}
+
+.readout-note {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A narrow phone, or one held sideways: the values and the line, without the title over them. */
+@media (max-width: 450px), (max-height: 500px) {
+  .readout {
+    gap: 5px;
+    padding: 8px 14px 7px;
+    border-radius: 14px;
+  }
+
+  .readout .run-title {
+    display: none;
+  }
+
+  .readout-value {
+    font-size: 17px;
+  }
+}
+
 /* Control hints */
 
 .hud-hints {
@@ -517,7 +639,7 @@
   border-radius: 14px;
   transition:
     opacity 0.9s ease,
-    visibility 0s linear 0.9s;
+    visibility 0s;
 }
 
 .hud-hints .cheats {
@@ -525,9 +647,14 @@
   color: var(--ink-soft);
 }
 
+/* (The wait before it is hidden belongs to the way out only: hints that are shown again, for a
+   weightless rover, must be there to fade in.) */
 .hud-hints.is-done {
   opacity: 0;
   visibility: hidden;
+  transition:
+    opacity 0.9s ease,
+    visibility 0s linear 0.9s;
 }
 
 /* A countdown or a run has the visitor's eyes: the hints wait for it to end. */
@@ -920,7 +1047,7 @@
 
   /* Nothing shares this row but the toolbar: the chip may run up to it. */
   .hud-id {
-    max-width: calc(100vw - var(--safe-l) - var(--safe-r) - var(--pad) * 3 - var(--btn) * 4 - var(--gap) * 3);
+    max-width: calc(100vw - var(--safe-l) - var(--safe-r) - var(--pad) * 3 - var(--hud-tools-w));
     padding-right: 12px;
   }
 }
@@ -931,7 +1058,7 @@
   .ui.is-top .hud-stack {
     top: calc(var(--safe-t) + var(--pad));
     gap: 6px;
-    padding: 0 calc(var(--safe-r) + var(--pad) * 2 + var(--btn) * 4 + var(--gap) * 3);
+    padding: 0 calc(var(--safe-r) + var(--pad) * 2 + var(--hud-tools-w));
   }
 
   .ui.is-top[data-card='card'] .hud-stack {
@@ -1044,6 +1171,47 @@
   }
 }
 
+/* A standing readout wants its 272 px, and with six buttons in the toolbar the gap between
+   the identity chip and the toolbar is narrower than that on any phone held sideways and in
+   any window under 944 px. While one is up the stack takes the second row, as it always does
+   on a small phone (above): between the telemetry and the minimap where those hang from the
+   top, across the window on a desktop. Nothing moves while no readout is up.
+   The readout goes at once here: fading, it would be seen squeezed back into the gap.
+   (152px: the widest the telemetry gets, as above. 1050px: where the gap is wide enough again
+   on a phone whose notch takes 61 px of each side.) */
+
+/* Held sideways. A full card still takes the chip's place in the top row, as above, with the
+   readout over it. */
+@media (max-height: 500px) and (min-width: 701px) and (max-width: 1050px) {
+  .ui.is-top:not([data-card='card']) .hud-stack:has(> .readout.is-on) {
+    top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+    padding: 0 calc(var(--safe-r) + var(--pad) + var(--map-size) + var(--gap)) 0
+      calc(var(--safe-l) + var(--pad) + 152px + var(--gap));
+  }
+
+  .readout:not(.is-on) {
+    transition: none;
+  }
+}
+
+/* A tablet upright, half a desktop screen. (Neither of the two blocks for phones applies in
+   this range, so the stack's first rule is the only other one.) */
+@media (min-height: 501px) and (min-width: 721px) and (max-width: 943px) {
+  .hud-stack:has(> .readout.is-on) {
+    top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+    padding: 0 var(--pad);
+  }
+
+  .ui.is-top .hud-stack:has(> .readout.is-on) {
+    padding: 0 calc(var(--safe-r) + var(--pad) + var(--map-size) + var(--gap)) 0
+      calc(var(--safe-l) + var(--pad) + 152px + var(--gap));
+  }
+
+  .readout:not(.is-on) {
+    transition: none;
+  }
+}
+
 /* The shortest screens: the bottom centre is the rover itself, and nothing is left over for
    the hints. The start screen has shown them and the pause menu has the full list. */
 @media (max-height: 340px) {
@@ -1059,4 +1227,35 @@
   .is-top .toast-name {
     font-size: 14px;
   }
+}
+
+/* The narrowest phones: six buttons take the whole top row, so the identity chip gives it up;
+   on the very narrowest the buttons close up to fit. */
+@media (max-width: 385px) {
+  .hud:has(.hud-actions > :nth-child(6)) .hud-id {
+    display: none;
+  }
+}
+
+@media (max-width: 330px) {
+  .hud:has(.hud-actions > :nth-child(6)) .hud-actions {
+    gap: 4px;
+  }
+}
+
+/* The ?debug readout: one line, out of the way of everything a visitor uses. */
+.dbg {
+  position: absolute;
+  bottom: calc(var(--safe-b) + 4px);
+  left: 50%;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  color: var(--ink-soft);
+  font: 500 10.5px/1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
 }

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CONFIG, worldAt, type WorldDef } from '../config';
+import { EDGE, edgeFall } from '../contract/edge';
+import { RING, ringLength } from '../contract/ring';
 import type { EventBus } from './events';
 import type {
   DynamicHandle,
@@ -11,6 +13,7 @@ import type {
   RayHit,
   StaticOptions,
   Vec3Like,
+  WorldId,
 } from '../types';
 
 interface Tracked extends DynamicHandle {
@@ -36,6 +39,10 @@ interface Tracked extends DynamicHandle {
   restsAtHome: boolean;
   /** The world it was created on: "off the map" is measured from that world's centre. */
   world: WorldDef;
+  /** Below this height it has fallen off its world and is put back: that world's `fallY - 20`. */
+  floor: number;
+  /** Further than this from that world's centre a loose body is off the map (see `strayLimit`). */
+  edge: number;
 }
 
 interface ImpactWatch {
@@ -48,6 +55,8 @@ const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _vert = new THREE.Vector3();
 
+/** How far below its world's `fallY` (where the rover is recalled) a body falls before it is put back, metres. */
+const FALL_MARGIN = 20;
 /** Minimum seconds between two impact events from the same collider. */
 const IMPACT_COOLDOWN = 0.09;
 /**
@@ -72,6 +81,20 @@ const STILL = { x: 0, y: 0, z: 0 } as const;
  */
 const STRAY_MARGIN = 12;
 
+/**
+ * How far from its world's centre a loose body may be before it is sent home. A world that
+ * ends in its own curve has no recall radius to measure from: its rover drives on and is
+ * carried round (src/contract/edge.ts), and whatever it pushed out there would be left in
+ * plain view on bare ground, on one side of the carry and not on the other. There a loose body
+ * goes home `EDGE.loose` past the radius, while the far ground is still sinking out of sight.
+ * On a ring (src/contract/ring.ts) the rover is carried one length where the strip ends, and
+ * what lies across an end is the other end: a loose body goes home as far out as the rover is
+ * carried from, half the length and RING.hold (nothing loose is put near an end).
+ */
+function strayLimit(world: WorldDef): number {
+  return ringLength(world) > 0 ? ringLength(world) / 2 + RING.hold : edgeFall(world) !== null ? world.radius + EDGE.loose : world.recallRadius + STRAY_MARGIN;
+}
+
 export class Physics implements PhysicsApi {
   readonly rapier = RAPIER;
   readonly world: RAPIER.World;
@@ -83,6 +106,8 @@ export class Physics implements PhysicsApi {
   private debugLines: THREE.LineSegments | null = null;
   /** Ground height, once there is a terrain (see `setGround`). */
   private ground: ((x: number, z: number) => number) | null = null;
+  /** Where a loose body's object hangs, once there are worlds (see `setRoots`). */
+  private roots: ((world: WorldId, object: THREE.Object3D) => THREE.Object3D) | null = null;
   /** Some tracked body has `nap` set and is dealt with after the next step. */
   private naps = false;
   private auditAt = 0;
@@ -110,6 +135,16 @@ export class Physics implements PhysicsApi {
   /** Tell the physics where the ground is, so loose props pushed under it can be fetched back. */
   setGround(heightAt: ((x: number, z: number) => number) | null): void {
     this.ground = heightAt;
+  }
+
+  /**
+   * Tell the physics where each world's things hang: a loose body's object is parented under
+   * the group of the world it stands on, so it is drawn only while that world is. The answer
+   * may be a group inside that one, as long as it does not move (a place still being built,
+   * which shows what it holds only when it is whole).
+   */
+  setRoots(rootOf: ((world: WorldId, object: THREE.Object3D) => THREE.Object3D) | null): void {
+    this.roots = rootOf;
   }
 
   /* ------------------------------------------------------------- statics */
@@ -162,8 +197,12 @@ export class Physics implements PhysicsApi {
     colliders: RAPIER.ColliderDesc | RAPIER.ColliderDesc[],
     opts: DynamicOptions = {},
   ): DynamicHandle {
-    // The body lives in world space, so the object must too.
-    this.scene.attach(object);
+    // The body lives in world space, so the object must too: under the group of the world it
+    // stands on (an identity transform), never at the scene's root, where it would be drawn
+    // whichever world is shown.
+    object.updateWorldMatrix(true, false);
+    _pos.setFromMatrixPosition(object.matrixWorld);
+    (this.roots ? this.roots(worldAt(_pos.x, _pos.z).id, object) : this.scene).attach(object);
     object.updateWorldMatrix(true, false);
     object.matrixWorld.decompose(_pos, _quat, _scale);
 
@@ -206,6 +245,7 @@ export class Physics implements PhysicsApi {
     const r = body.rotation();
     const p = new THREE.Vector3(t.x, t.y, t.z);
     const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+    const home = worldAt(p.x, p.z);
 
     const tracked: Tracked = {
       body,
@@ -221,7 +261,9 @@ export class Physics implements PhysicsApi {
       nap: false,
       loose: false,
       restsAtHome: false,
-      world: worldAt(p.x, p.z),
+      world: home,
+      floor: home.fallY - FALL_MARGIN,
+      edge: strayLimit(home),
       reset: (opts) => {
         const wake = !opts?.asleep;
         body.setTranslation(tracked.homeP, wake);
@@ -244,6 +286,19 @@ export class Physics implements PhysicsApi {
         tracked.prevP.copy(tracked.currP);
         tracked.prevQ.copy(tracked.currQ);
         tracked.settled = false;
+        tracked.dirty = true;
+      },
+      shift: (dx, dz, dy = 0) => {
+        // Both ends of the interpolation move, so the pose drawn between them is the pose that
+        // would have been drawn, moved: `snap` would drop the part of a step not yet shown.
+        // In height too, for a body that is carried up or down (a lift's platform under the
+        // rover, a ship put somewhere else with the rover inside); round a world the carry is level.
+        tracked.prevP.x += dx;
+        tracked.prevP.y += dy;
+        tracked.prevP.z += dz;
+        tracked.currP.x += dx;
+        tracked.currP.y += dy;
+        tracked.currP.z += dz;
         tracked.dirty = true;
       },
     };
@@ -357,7 +412,7 @@ export class Physics implements PhysicsApi {
         sleeping = false;
       }
       const bt = body.translation();
-      if (bt.y < CONFIG.physics.killY) {
+      if (bt.y < t.floor) {
         t.reset();
         continue;
       }
@@ -431,8 +486,7 @@ export class Physics implements PhysicsApi {
   private strayed(t: Tracked, at: Vec3Like): boolean {
     const dx = at.x - t.world.center[0];
     const dz = at.z - t.world.center[1];
-    const limit = t.world.recallRadius + STRAY_MARGIN;
-    if (dx * dx + dz * dz > limit * limit) return true;
+    if (dx * dx + dz * dz > t.edge * t.edge) return true;
     const ground = this.ground;
     if (!ground) return false;
     const depth = ground(at.x, at.z) - at.y;

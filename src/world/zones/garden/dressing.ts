@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { PALETTE } from '../../../config';
 import { makeLabel } from '../../text';
 import { KIT_COLORS as C, Sculpt, headingTo, layFlat, makeHabitat, makeLampPost } from '../../props';
-import type { PropSet, Xf } from '../../props';
+import type { PropRow, PropSet, Xf } from '../../props';
 import { ECHO, HUT, REEDS, SIGN, SPIRE, VIOLET, ZONE, at, rng } from './layout';
 import type { Garden } from './shared';
 
@@ -111,7 +111,8 @@ function buildReeds(g: Garden): void {
       const lean = 0.08 + random() * 0.2;
       if (tuft % every !== 0) continue;
       const xf: Xf = { p: [x + Math.cos(turn) * out, g.y, z + Math.sin(turn) * out], r: [Math.sin(turn) * lean, 0, -Math.cos(turn) * lean] };
-      stalks.push(xf).cyl(0.012, 0.04, height, 4, C.trimLight, { p: [0, height / 2, 0] }).pop();
+      // A stalk has no ends: its foot is on the ground and its tip inside its bead, and neither is ever seen.
+      stalks.push(xf).cyl(0.012, 0.04, height, 4, C.trimLight, { p: [0, height / 2, 0] }, true).pop();
       beads.push(xf).cyl(0.035, 0.055, 0.26, 4, tints[(tuft + i) % tints.length], { p: [0, height + 0.1, 0] }).pop();
     }
   });
@@ -126,7 +127,14 @@ function groundWord(g: Garden, props: PropSet, text: string, x: number, z: numbe
   label.object.scale.set(1, 1.7, 1);
 }
 
-export function buildDressing(g: Garden, props: PropSet): void {
+/** What the dressing hands back: the lamps, each of which the rover can knock over. */
+export interface Dressing {
+  readonly lamps: PropRow;
+  /** Where each lamp stands, in the order of `lamps.handles`. */
+  readonly lampSpots: readonly { x: number; z: number }[];
+}
+
+export function buildDressing(g: Garden, props: PropSet): Dressing {
   buildSign(g, props);
 
   // The control hut, door towards the avenue.
@@ -134,13 +142,11 @@ export function buildDressing(g: Garden, props: PropSet): void {
   props.place(hut, { x: HUT.x, z: HUT.z, heading: Math.PI });
   g.statics.bake(hut);
 
-  // Lamps: by the hut door and by the loop ring.
-  for (const [east, south] of [[-6.4, -9.2], [-7.5, 14.6]] as const) {
-    const spot = at(east, south);
-    const lamp = makeLampPost({ color: VIOLET, height: 4.4 });
-    props.place(lamp, { x: spot.x, z: spot.z });
-    g.statics.bake(lamp);
-  }
+  // Lamps: by the hut door and by the loop ring. Street furniture: they are kit lamp posts left
+  // live (not merged into the statics), drawn together as one row, and each snaps off its foot
+  // and falls when the rover rams it.
+  const lampSpots = ([[-6.4, -9.2], [-7.5, 14.6]] as const).map(([east, south]) => at(east, south));
+  const lamps = props.row(() => makeLampPost({ color: VIOLET, height: 4.4 }), lampSpots);
 
   // Cables from the hut to the echo ring and to the north chime gate.
   const runs: (readonly [number, number])[][] = [
@@ -161,4 +167,6 @@ export function buildDressing(g: Garden, props: PropSet): void {
 
   groundWord(g, props, 'ECHO', ECHO.center.x - 9.4, ECHO.center.z + 0.6, -HALF_PI, 1);
   groundWord(g, props, 'LOOP', SPIRE.x - 11.6, SPIRE.z - 1.6, -HALF_PI, 1.1);
+
+  return { lamps, lampSpots };
 }

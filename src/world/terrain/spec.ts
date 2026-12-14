@@ -1,23 +1,32 @@
 /**
- * What the terrain builds one world from: its entry in WORLDS, turned into the shape of its
- * field and the look of its surface.
+ * What the terrain builds one field world from: its entry in WORLDS, turned into the shape of
+ * its field and the look of its surface.
  *
- * A field is laid out around its own centre (see field.ts), so everything the config declares
- * in scene coordinates is moved there here. The roads are the shared sampled paths (roads.ts)
- * moved, not sampled again: the terrain, the map and the places agree on every point of them.
+ * A field is laid out around its own centre (see field.ts), so everything the world's data
+ * declares in scene coordinates is moved there here. The roads are the shared sampled paths
+ * (roads.ts) moved, not sampled again: the terrain, the map and the places agree on every
+ * point of them. So are the fresh craters a ground keeps from earlier visits (fresh.ts): read
+ * here, once a build, for a world whose data says `craters.fresh`.
  */
-import { CONFIG, MOON_FOUNDING, type GroundPalette, type LandformDef, type WorldDef } from '../../config';
-import type { WorldId } from '../../types';
+import { WORLD_LIST, type FieldWorldDef, type GroundPalette, type LandformDef } from '../../config';
 import { roadPaths, sampleRoad, type RoadPath } from '../roads';
-import { PLAIN_FACET, ZONE_FLAT_MARGIN, distanceOutside, type Disc, type FieldSpec, type RimStyle } from './field';
+import { PLAIN_FACET, ZONE_FLAT_MARGIN, distanceOutside, type Disc, type FieldSpec } from './field';
+import { readFresh } from './fresh';
 import { buildRelief } from './landforms';
 
 /** How one world's ground is painted. Positions are the field's own. */
 export interface SurfaceLook {
   readonly palette: GroundPalette;
-  /** The discs and basins, for the pad and lake-bed shading. */
+  /** The discs, for the pad shading. */
   readonly zones: readonly Disc[];
+  /**
+   * The basins, for the lake-bed shading: wet and dark below `waterLevel`, a pale beach above
+   * it. A NEGATIVE radius turns the circle inside out: everything outside it is shaded, which
+   * is how the sea round an island is drawn (`sea` is then set).
+   */
   readonly basins: readonly { readonly x: number; readonly z: number; readonly radius: number; readonly waterLevel: number }[];
+  /** The world ends in a shore: the beach and the bed take the colours of sand and of the sea bed. */
+  readonly sea: boolean;
   /** Height at which the rock of the rim reaches the colour of its peaks. */
   readonly peakHeight: number;
   /** Seed of the albedo patches and the grain. */
@@ -27,6 +36,13 @@ export interface SurfaceLook {
    * (0 … 1). 0 leaves steep ground as dust, as on the moon, where only the rim is rock.
    */
   readonly strata: number;
+  /** Named colours the landforms paint with (TerrainPaint.tints). */
+  readonly tints: Readonly<Record<string, string>>;
+  /** Colour of glowing ground, or null where nothing glows. */
+  readonly glow: string | null;
+  /** How many discs and basins the one terrain shader loops over (see `terrainSlots`). */
+  readonly zoneSlots: number;
+  readonly basinSlots: number;
 }
 
 export interface WorldSpec {
@@ -36,25 +52,29 @@ export interface WorldSpec {
   readonly landforms: readonly LandformDef[];
 }
 
-const RIMS: Record<WorldId, RimStyle> = {
-  // Jagged peaks. Under the home planet the range dips to a saddle, so the planet stands clear
-  // of the rim on the drive north from the landing pad to Hangar Row: level for the planet's
-  // own width as seen from the pad and from Hangar Row, then climbing back.
-  moon: {
-    stature: 0.45,
-    ridges: 1,
-    chip: 5,
-    table: 0,
-    saddle: { bearing: CONFIG.sky.planetBearing, halfWidth: 16, shoulder: 26, stature: 0.28 },
-  },
-  // Tableland: lower, flat-topped, in steps. Nothing in its sky needs a gap.
-  mars: { stature: 0.3, ridges: 0.1, chip: 2.4, table: 4, saddle: null },
-};
+let slots: { readonly zones: number; readonly basins: number } | null = null;
 
-const LOOKS: Record<WorldId, { peakHeight: number; seed: number; strata: number }> = {
-  moon: { peakHeight: 27, seed: 911, strata: 0 },
-  mars: { peakHeight: 20, seed: 5309, strata: 0.3 },
-};
+/**
+ * Every field world's ground is drawn by one shader program, so the lists the shader loops
+ * over have one length for all of them: the longest any field world needs. Counted from the
+ * worlds' data, which is all there from the start, so the answer (and with it the program)
+ * does not depend on which worlds have been built or in what order. A shore takes one basin
+ * entry for its sea. Worked out on first use, not when the module loads: the data of a world
+ * of decks has neither list.
+ */
+export function terrainSlots(): { readonly zones: number; readonly basins: number } {
+  if (!slots) {
+    let zones = 1;
+    let basins = 1;
+    for (const world of WORLD_LIST) {
+      if (world.surface !== 'field') continue;
+      zones = Math.max(zones, world.zones.length);
+      basins = Math.max(basins, world.basins.length + (world.rim.kind === 'shore' ? 1 : 0));
+    }
+    slots = { zones, basins };
+  }
+  return slots;
+}
 
 function moved(paths: readonly RoadPath[], cx: number, cz: number): readonly RoadPath[] {
   if (cx === 0 && cz === 0) return paths;
@@ -63,10 +83,11 @@ function moved(paths: readonly RoadPath[], cx: number, cz: number): readonly Roa
     width: path.width,
     length: path.length,
     points: path.points.map(([x, z]): [number, number] => [x - cx, z - cz]),
+    closed: path.closed,
   }));
 }
 
-export function worldSpec(world: WorldDef): WorldSpec {
+export function worldSpec(world: FieldWorldDef): WorldSpec {
   const [cx, cz] = world.center;
   const zones: Disc[] = world.zones.map((zone) => ({ x: zone.center[0] - cx, z: zone.center[1] - cz, radius: zone.radius }));
   const roads = moved(roadPaths(world.id), cx, cz);
@@ -86,14 +107,25 @@ export function worldSpec(world: WorldDef): WorldSpec {
     half: world.size / 2,
   });
 
-  // The moon's craters were laid out before the launch complex was built (see MOON_FOUNDING).
-  const founding =
-    world.id === 'moon'
-      ? {
-          discs: MOON_FOUNDING.discs.map(([x, z, radius]) => ({ x: x - cx, z: z - cz, radius })),
-          roads: moved(MOON_FOUNDING.roads.map((road) => sampleRoad(road, 1)), cx, cz),
-        }
-      : undefined;
+  // A crater field laid out against an earlier layout keeps its bowls where they were (see CraterFieldDef.founding).
+  const first = world.craters.founding;
+  const founding = first
+    ? {
+        discs: first.discs.map(([x, z, radius]) => ({ x: x - cx, z: z - cz, radius })),
+        roads: moved(first.roads.map((road) => sampleRoad(road, 1)), cx, cz),
+      }
+    : undefined;
+
+  const basins = world.basins.map((basin) => ({
+    x: basin.center[0] - cx,
+    z: basin.center[1] - cz,
+    radius: basin.radius,
+    waterLevel: basin.waterLevel,
+  }));
+  const rim = world.rim;
+  // The sea: everything outside the circle the beaches start beyond.
+  if (rim.kind === 'shore') basins.push({ x: 0, z: 0, radius: -(rim.coast - rim.wander - rim.beachRun), waterLevel: rim.level });
+  const counts = terrainSlots();
 
   return {
     field: {
@@ -113,19 +145,22 @@ export function worldSpec(world: WorldDef): WorldSpec {
         depth: basin.depth,
       })),
       craters: { ...world.craters, founding },
+      fresh: world.craters.fresh ? readFresh(world.id).map((c) => ({ x: c.x - cx, z: c.z - cz, radius: c.radius, depth: c.depth, rim: c.rim })) : [],
       relief,
-      rim: RIMS[world.id],
+      rim,
     },
     look: {
       palette: world.ground,
       zones,
-      basins: world.basins.map((basin) => ({
-        x: basin.center[0] - cx,
-        z: basin.center[1] - cz,
-        radius: basin.radius,
-        waterLevel: basin.waterLevel,
-      })),
-      ...LOOKS[world.id],
+      basins,
+      sea: rim.kind === 'shore',
+      peakHeight: world.paint.peakHeight,
+      seed: world.paint.seed,
+      strata: world.paint.strata,
+      tints: world.paint.tints ?? {},
+      glow: world.paint.glow ?? null,
+      zoneSlots: counts.zones,
+      basinSlots: counts.basins,
     },
     landforms: relief ? relief.built : [],
   };

@@ -17,9 +17,12 @@
 import * as THREE from 'three';
 import { PALETTE } from '../../config';
 import { formatResult } from '../../core/activities';
+import { ghostsShown } from '../../core/ghosts/store';
+import { carveBreakable } from '../breakage';
 import { glow } from '../materials';
 import {
   Sculpt,
+  breakHandle,
   createPropSet,
   headingTo,
   makeCrate,
@@ -30,10 +33,10 @@ import {
   makeSignpost,
 } from '../props';
 import { makeLabel } from '../text';
-import type { ActivityDef, AudioSystem, CardData, GameContext, Medal, RoverSystem, SfxName, System } from '../../types';
+import type { ActivityDef, AudioSystem, BreakableHandle, CardData, GameContext, Medal, RoverSystem, SfxName, System } from '../../types';
 import { ARRIVALS, WALL, WALL_SIDE } from './circuit/arrivals';
 import { makeLapBoard, makeLapReadout, type LapResult } from './circuit/board';
-import { Furniture, GANTRY, TOWER } from './circuit/furniture';
+import { CHEVRONS, Furniture, GANTRY, TOWER } from './circuit/furniture';
 import { GATE_LINES, GATE_REACH, GATE_S, GateLights, SECTORS, START_LINE, across, along, type Line } from './circuit/gates';
 import { LapRecorder, clearGhost, loadGhost, poseGhost, saveGhost, type GhostLap } from './circuit/ghost';
 import { AT, LAP_LENGTH, LINE_S, SPOT, SWEEPER_RADIUS, TRACK_HALF, ZONE, headingOf, poseAt, worldX, worldZ, type TrackPose } from './circuit/layout';
@@ -124,6 +127,50 @@ export function createCircuitZone(ctx: GameContext): System {
   furniture.chevronRow(worldX(-28.5), worldZ(SPOT.westLoop.v - 18.9), Math.PI, 4, true);
   furniture.build(ctx, group);
 
+  // The chevron boards are street furniture: rammed at speed, a whole row is knocked flat as one
+  // panel and its feet stay standing. A row is part of the merged mesh, so it is cut out of
+  // that when it goes. (The wall round the lap and its posts, the gantry, the tower and the
+  // markers inside the loops define the track: they stay solid.)
+  const furnitureBreaks: BreakableHandle[] = [];
+  const structures = furniture.structures;
+  for (const row of furniture.chevrons) {
+    if (!structures || !row.collider) continue;
+    // What falls is everything above the feet; its shapes are measured from its middle.
+    const cut = CHEVRONS.foot + 0.005;
+    const top = CHEVRONS.height + 0.1;
+    const middle = (cut + top) / 2;
+    const span = row.halfWidth - 0.17;
+    furnitureBreaks.push(
+      carveBreakable(ctx, {
+        kind: 'panel',
+        meshes: [structures],
+        // Every row faces north or south, so it lies along X: the box needs no turn of its own.
+        region: { x: row.x, z: row.z, halfX: row.halfWidth + 0.1, halfZ: 0.32, y0: -0.02, y1: top },
+        stumpTop: cut,
+        colliders: [row.collider],
+        radius: row.halfWidth,
+        height: CHEVRONS.height,
+        mass: 40,
+        // A row is wider than the rover can be thrown clear of, so the rover drives through it:
+        // at speed it is on top of the row while that is still coming down. Its hull does not
+        // touch the row for the first second, and the boards have no shape of their own for its
+        // wheels (rays) to take for a ramp. With either, a boosted rover was tipped nose up and
+        // went over the wall beyond.
+        hullFree: 1,
+        // A rail along the middle of the boards, then, and a shoe on every post. The weight is
+        // shared out evenly between the shapes, so the shoes put most of it at the foot: struck
+        // at bumper height the row goes over backwards about its feet, instead of sailing off
+        // down the track. The shoes are thin: a row struck end on cannot stay standing on them,
+        // and lies on them and the rail.
+        shapes: () => [
+          ctx.rapier.ColliderDesc.cuboid(span, 0.04, 0.08).setTranslation(0, (cut + top - 0.1) / 2 - middle, 0),
+          ...row.posts.map((px) => ctx.rapier.ColliderDesc.cuboid(0.1, 0.08, 0.03).setTranslation(px, cut + 0.1 - middle, 0)),
+        ],
+      }),
+    );
+  }
+  const chevronCount = furnitureBreaks.length;
+
   // Entrance: the gateway between the spawn point and the pit lane.
   const archX = worldX(SPOT.arch.u);
   const archZ = worldZ(SPOT.arch.v);
@@ -156,7 +203,7 @@ export function createCircuitZone(ctx: GameContext): System {
     const z = pose.z;
     const side = Math.sign(x - worldX(0));
     poseAt(arrival.s, 0, pose);
-    props.place(
+    const post = props.place(
       makeSignpost({
         boards: [
           { text: 'Track', direction: headingTo(x, z, pose.x, pose.z) },
@@ -165,7 +212,18 @@ export function createCircuitZone(ctx: GameContext): System {
       }),
       { x, z },
     );
+    // A kit fingerpost: the prop set has made it breakable. Kept with the rest of what breaks here.
+    const handle = breakHandle(post);
+    if (handle) furnitureBreaks.push(handle);
   }
+  /**
+   * Put back whatever of the circuit's furniture lies broken. The service does this at the
+   * start of every lap (a flying lap is an 'activity:start'); a standing start asks for it
+   * before the rover is put on the grid, so nothing lies on the track through the count.
+   */
+  const standFurniture = (): void => {
+    for (const handle of furnitureBreaks) handle.restore();
+  };
 
   // A line of cones down the pit lane, to weave through or scatter.
   for (let i = 0; i < 5; i++) {
@@ -412,6 +470,7 @@ export function createCircuitZone(ctx: GameContext): System {
     // Pressed again while the lights are already counting: one start is enough.
     if (current && current.def.id === ACTIVITY && current.phase === 'countdown') return;
     props.reset();
+    standFurniture();
     poseAt(GRID_S, 0, pose);
     rover.teleport(pose.x, pose.z, headingOf(pose.tx, pose.tz));
     prevX = NaN;
@@ -468,8 +527,9 @@ export function createCircuitZone(ctx: GameContext): System {
       }
       refresh();
     }),
-    ctx.events.on('rover:respawn', () => {
-      if (ctx.activities.current?.def.id === ACTIVITY) ctx.activities.cancel('Rover reset');
+    ctx.events.on('rover:respawn', ({ cause }) => {
+      if (ctx.activities.current?.def.id !== ACTIVITY) return;
+      ctx.activities.cancel(cause === 'reset' ? 'Rover reset' : cause === 'range' ? 'Rover recalled from the rim' : 'Rover recalled');
     }),
   ];
 
@@ -519,6 +579,9 @@ export function createCircuitZone(ctx: GameContext): System {
     get paintTriangles(): number {
       return paint.triangles;
     },
+    /** The chevron board rows (where each stands, and its break handle), then the fingerposts' handles. */
+    chevrons: furniture.chevrons.map((row, i) => ({ x: row.x, z: row.z, heading: row.heading, halfWidth: row.halfWidth, handle: furnitureBreaks[i] })),
+    breaks: furnitureBreaks,
   };
   group.userData.debug = debug;
 
@@ -648,7 +711,8 @@ export function createCircuitZone(ctx: GameContext): System {
       else if (green > 0) setLamps(GANTRY.lights, PALETTE.turf, 2);
       else setLamps(GANTRY.lights, color, mine ? 1.1 : 0.6);
 
-      if (ghost && ghost.visible && best) ghost.visible = mine !== null && poseGhost(best, mine.time, ghost);
+      // The visitor's "Ghost runs" switch (core/ghosts/store.ts) hides this ghost with the rest; turned on again, it is back with the next lap.
+      if (ghost && ghost.visible && best) ghost.visible = ghostsShown() && mine !== null && poseGhost(best, mine.time, ghost);
 
       if (flash > 0) {
         flash -= dt;
@@ -680,6 +744,9 @@ export function createCircuitZone(ctx: GameContext): System {
       screenGeometry.dispose();
       screenMaterial.dispose();
       board.dispose();
+      // While the colliders still exist: a row lying broken is stood up before it is forgotten.
+      // (The fingerposts' handles belong to the prop set, which removes them itself.)
+      for (let i = 0; i < chevronCount; i++) furnitureBreaks[i].remove();
       furniture.dispose(ctx);
       paint.dispose();
       delete group.userData.debug;

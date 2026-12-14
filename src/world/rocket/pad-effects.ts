@@ -1,6 +1,6 @@
 /**
- * What an engine does to the ground and the air around it: smoke and dust rolling out across
- * the pad at ignition and at touchdown, and the short trail a climbing rocket leaves below it.
+ * What a ship's engines do to the ground and the air around them: smoke and dust rolling out
+ * across the pad at ignition and at touchdown, and the short trail a burn leaves below it.
  *
  * One pool of soft camera-facing puffs, drawn in a single call. Each puff carries its own tint
  * (grey regolith on the moon, rust on Mars: the caller says) and its own heat: a hot puff is
@@ -10,16 +10,26 @@
  *   fx.burst(groundPoint, { color: WORLDS.moon.dust });                  // ignition, touchdown
  *   fx.stream(groundPoint, dt, { color, strength: thrust * nearness });   // every frame near the ground
  *   fx.trail(nozzlePoint, dt, { strength: thrust });                      // every frame under thrust
+ *   fx.setGround(-h);                                                     // every frame the world is sunk under a ship
  *   fx.update(dt);                                                        // every frame
  *
- * The options are read at once and not kept: a caller that streams every frame should keep
- * one options object and rewrite it, as the lab does.
+ * WHY `setGround`. A ship never climbs: the world leaves in the picture (contract/space.ts).
+ * Smoke belongs to the world, not to the ship, so every puff in the air goes down with the
+ * ground it rolled out on; left where it was thrown, it would hang beside the cabin's windows
+ * and seem to climb with the ship.
  *
- * Counts follow `quality.settings.detail`; under reduced motion there is half as much of it,
- * moving half as fast.
+ * RULES. One draw call, only while a puff is alive; nothing allocated after it is made (the
+ * options are read at once and not kept: a caller that streams every frame keeps one options
+ * object and rewrites it, as the lab does). Counts follow `quality.settings.detail`; under
+ * reduced motion there is half as much of it, moving half as fast. It hangs in the scene
+ * itself and touches nothing of the rover, the camera or the audio: it can be made before they are.
+ *
+ * DEBUG: `alive` (puffs in the air). The flight's own is reached through its trips;
+ * `window.__zemanister.systems.rocketlab.effects` is the review aid's, with `lab.burst()`.
  */
 import * as THREE from 'three';
 import { PALETTE } from '../../config';
+import { BEND_PARS, BEND_UNIFORM } from '../../render/bend';
 import type { GameContext, System, Vec3Like } from '../../types';
 
 /** Most puffs alive at once, at full detail. */
@@ -44,13 +54,16 @@ varying vec2 vUv;
 varying vec4 vLook;
 varying float vHeat;
 #include <fog_pars_vertex>
+${BEND_PARS}
 void main() {
 	vUv = position.xy;
 	vLook = aLook;
 	vHeat = aHeat;
-	vec4 mvPosition = viewMatrix * vec4( aPuff.xyz, 1.0 );
+	vec4 centre = viewMatrix * vec4( aPuff.xyz, 1.0 );
+	vec4 mvPosition = centre;
 	mvPosition.xy += position.xy * aPuff.w;
-	gl_Position = projectionMatrix * mvPosition;
+	// The world's bend lowers the whole puff by the drop at its centre: it stays round. The haze is that of where it is.
+	gl_Position = projectionMatrix * zemanisterBentAt( mvPosition, centre );
 	#include <fog_vertex>
 }
 `;
@@ -83,7 +96,7 @@ export interface PadBurstOptions {
   color?: string;
   /** 0 … 1: how much, how fast. Default 1. */
   strength?: number;
-  /** Radius of the ring it starts from, metres. Default 4.5 (just outside the engine pods). */
+  /** Radius of the ring it starts from, metres. Default 4.5 (out from under the Moon lander's 3.1 m hull, among its feet; the Mars ship's 6 m hull wants about 7.5). */
   radius?: number;
 }
 
@@ -92,7 +105,7 @@ export interface PadTrailOptions {
   color?: string;
   /** 0 … 1: the throttle. Default 1. */
   strength?: number;
-  /** Radius of the cluster of nozzles the trail comes from. Default 4. */
+  /** Radius of the cluster of nozzles the trail comes from. Default 4 (the Moon lander's three bells stand within 1.5 m of its axis, the Mars ship's six within 5.5 m). */
   radius?: number;
   /** Velocity of whatever lays the trail, m/s: the puffs are left behind by it. */
   velocity?: Vec3Like;
@@ -107,9 +120,15 @@ export interface PadEffects extends System {
   stream(at: Vec3Like, dt: number, opts?: PadBurstOptions): void;
   /** Call every frame while the engines burn, with the middle of the nozzle plane: a short-lived trail. */
   trail(at: Vec3Like, dt: number, opts?: PadTrailOptions): void;
+  /**
+   * Scene y of the ground the smoke lies on (0 until told otherwise). When it changes, every
+   * puff in the air and the floor it rests on go by as much: the smoke sinks with a world that
+   * is sunk under a ship, and comes back up with it. Call it with what the ship's `setGround` is given.
+   */
+  setGround(y: number): void;
   /** Puffs in the air right now. */
   readonly alive: number;
-  /** Remove every puff at once (a skipped cinematic). */
+  /** Remove every puff at once (a trip cut short behind its curtain). */
   clear(): void;
   update(dt: number, elapsed?: number): void;
   dispose(): void;
@@ -124,6 +143,8 @@ export function createPadEffects(ctx: GameContext): PadEffects {
   let alive = 0;
   let streamDebt = 0;
   let trailDebt = 0;
+  /** Where the ground under the smoke stands, as `setGround` last said. */
+  let groundY = 0;
 
   const quad = new THREE.InstancedBufferGeometry();
   quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3));
@@ -138,7 +159,11 @@ export function createPadEffects(ctx: GameContext): PadEffects {
   quad.instanceCount = 1;
 
   const material = new THREE.ShaderMaterial({
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFire: { value: new THREE.Color('#ff6a1e').multiplyScalar(1.7) } }]),
+    uniforms: {
+      ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFire: { value: new THREE.Color('#ff6a1e').multiplyScalar(1.7) } }]),
+      // Outside the merge, which copies what it is given: this one is shared with every program.
+      zemanisterBend: BEND_UNIFORM,
+    },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     transparent: true,
@@ -330,11 +355,11 @@ export function createPadEffects(ctx: GameContext): PadEffects {
         trailDebt--;
         const angle = Math.random() * 6.2832;
         const r = radius * Math.sqrt(Math.random());
-        // Left behind by the rocket, and blown down and outwards by the flames.
+        // Left behind by the ship, and blown down and outwards by the flames.
         const blast = (5 + Math.random() * 9) * (0.4 + 0.6 * strength) * pace;
         emit(
           at.x + Math.cos(angle) * r,
-          // Further below a rocket that is coming down, so that it does not sink into its own smoke.
+          // Further below a ship that is coming down, so that it does not sink into its own smoke.
           Math.max(floor + 1, at.y - 1.5 - Math.random() * 4 + Math.min(0, v ? v.y : 0) * 0.3),
           at.z + Math.sin(angle) * r,
           (v ? v.x * 0.25 : 0) + Math.cos(angle) * blast * 0.22,
@@ -351,6 +376,18 @@ export function createPadEffects(ctx: GameContext): PadEffects {
           0.35,
           0.28,
         );
+      }
+    },
+    setGround(y) {
+      const by = y - groundY;
+      if (!Number.isFinite(by) || by === 0) return;
+      groundY = y;
+      if (alive === 0) return;
+      for (let slot = 0; slot < MAX_PUFFS; slot++) {
+        const i = slot * STRIDE;
+        if (data[i + LIFE] <= 0) continue;
+        data[i + 1] += by;
+        data[i + FLOOR] += by;
       }
     },
     clear() {

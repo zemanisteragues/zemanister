@@ -2,6 +2,12 @@
  * Line-of-sight probe for the chase camera: how far can the camera sit from the rover before a
  * static structure gets in the way? (The terrain is not its business: the rig keeps clear of
  * that with height lookups, which is cheaper and lets it tilt over a hill instead of zooming in.)
+ *
+ * And one question for a lens that stands INSIDE the scene rather than off it (the view from
+ * the rover's own eye, ./seat.ts): `sweep`, a ball moved from one point to another, stopped by
+ * anything solid that blocks a view, FIXED OR LOOSE. The rays above count fixed things only (a
+ * loose prop would make a lens that stands off the rover twitch); a lens at the rover's head
+ * must keep its near plane out of a crate adrift as much as out of a beam.
  */
 import type * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
@@ -51,13 +57,30 @@ export interface OcclusionProbe {
     length: number,
     exclude?: RAPIER.RigidBody,
   ): number;
+  /**
+   * How far a ball of `radius` gets from `from` towards `to` before it touches anything solid
+   * that blocks a view, FIXED OR LOOSE (a crate adrift counts; a post under THIN and the
+   * heightfield do not), as a share of the way: 1 when nothing is met. For a lens that must
+   * keep its near plane out of things (the cockpit view's neck). A start in touch answers 0.
+   * One ball is kept for each radius ever asked: ask a few, not a different one every frame.
+   */
+  sweep(from: THREE.Vector3, to: THREE.Vector3, radius: number, exclude?: RAPIER.RigidBody): number;
 }
+
+/** No turn: a ball has none. */
+const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
+/** Two points nearer than this are one: nothing is swept between them. */
+const SWEEP_MIN = 1e-4;
 
 export function createOcclusionProbe(ctx: GameContext): OcclusionProbe {
   const { world, rapier } = ctx.physics;
   const { ShapeType, QueryFilterFlags } = rapier;
   const ray = new rapier.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
   const half = { x: 0, y: 0, z: 0 };
+  /** The balls `sweep` has been asked for, by radius; the way one is moved; and where it starts. */
+  const balls = new Map<number, RAPIER.Ball>();
+  const way = { x: 0, y: 0, z: 0 };
+  const start = { x: 0, y: 0, z: 0 };
   // Only immovable things pull the camera in: loose props and trigger volumes would make it twitch.
   const flags = QueryFilterFlags.ONLY_FIXED | QueryFilterFlags.EXCLUDE_SENSORS;
 
@@ -143,6 +166,31 @@ export function createOcclusionProbe(ctx: GameContext): OcclusionProbe {
       exclude?: RAPIER.RigidBody,
     ): number {
       return cast(from, from.x + dx * length, from.y + dy * length, from.z + dz * length, exclude);
+    },
+    sweep(from: THREE.Vector3, to: THREE.Vector3, radius: number, exclude?: RAPIER.RigidBody): number {
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const dz = to.z - from.z;
+      const length = Math.hypot(dx, dy, dz);
+      // (Also for a point that is no number: nothing can be asked of it.)
+      if (!(length >= SWEEP_MIN)) return 1;
+      let ball = balls.get(radius);
+      if (!ball) {
+        ball = new rapier.Ball(radius);
+        balls.set(radius, ball);
+      }
+      start.x = from.x;
+      start.y = from.y;
+      start.z = from.z;
+      way.x = dx / length;
+      way.y = dy / length;
+      way.z = dz / length;
+      // Everything solid but sensors, loose bodies included: not the rays' `flags`. Stopped
+      // where it stands if it starts in touch (the time of impact is then 0).
+      const hit = world.castShape(start, IDENTITY, way, ball, 0, length, true, QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, exclude, blocksView);
+      if (!hit) return 1;
+      const share = hit.time_of_impact / length;
+      return share > 0 ? Math.min(share, 1) : 0;
     },
   };
   return probe;

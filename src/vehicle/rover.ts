@@ -5,13 +5,54 @@
  *
  * In water (see `ctx.water`) the same chassis floats: buoyancy takes the weight off the wheels
  * as the ground falls away, and paddles and a rudder take over from the tyres. The two overlap
- * on a shore, which is what makes driving in and out seamless.
+ * on a shore, which is what makes driving in and out seamless. It floats on the surface as it
+ * stands: the still level and whatever lifts it just now (a wave, `WaterApi.lift`), and it lies
+ * on that lifted surface by its true slope.
+ *
+ * One rover for every world. What differs from world to world is data: its gravity, its
+ * `feel` (contract/feel.ts), the height it falls out of the world at and where it is put back.
+ * What a world's own code adds is a push (a wind, a pull: `addPush`) or a change of grip
+ * (`setGrip`). A push may ask two more things of the rover itself. With `steer` it turns the
+ * front wheels of a rover that coasts on its wheels the way its path would bend if the tyres
+ * did not hold against it: they cancel a side push below their grip every step, so strength
+ * alone bends no path (`veer`). With `whip` the antenna hangs towards whatever pushes, while
+ * the rover stands on its wheels or floats. For a push that asks neither, and for a rover
+ * that is held, put away, weightless or in the air, both are nothing at all.
+ *
+ * And one place has no ground at all: there the rover is weightless (`setWeightless`). Its
+ * gravity is off, its wheels are not solved and it is locked level; the thrusters bring it to
+ * the velocity the controls ask for, in all three directions (`stepWeightless`). Every limit
+ * that reckons with ground (the fall, the range, stranded, righting) is suspended meanwhile,
+ * and the mode ends by itself the moment anything places the rover. Where a place has a spin
+ * to be matched (`WeightlessSpec.spin`) the steering changes the yaw rate instead of setting
+ * it, the rate is kept, and no push's lever turns the nose.
+ *
+ * A ship, a lift and the rover's own flight between worlds (world/flight) ask four things
+ * more. `shift` moves the rover by a vector with everything about it as it was: the edge's
+ * carry by any vector, said on 'rover:shift' with `by: 'carry'` (the edge's own says 'edge').
+ * `setSheltered` keeps every world's own push off it for its next step: a one-step latch, read
+ * and forgotten where the pushes are sampled. A push that is weight (`RoverPush.laden`: a
+ * burn) makes the engine labour for as long as it presses the rover onto its wheels. And a
+ * 'world:change' that says `carried` takes on the new world's numbers without ending a float:
+ * the rover was not placed there. `clearTracks` wipes what it has laid, which hangs in the
+ * scene and not under the world a ship leaves in the picture.
+ *
+ * What the rover wears (`wear`, `outfit`: the paint, pennant, lamps and lights the passport's
+ * stamps earn) is drawn inside the rig's own meshes (./outfit.ts): this file only hands it the
+ * frame's motion and reads back how bright the tail lights are.
+ *
+ * Round a ring (contract/ring.ts) the carry is the edge's, one length back along the ring, and
+ * is said with `by: 'ring'`. And the cockpit view (core/camera/seat.ts) asks two things of the
+ * rig: `setGaze` turns the head where the visitor looks, and `sway` hands on how the body
+ * stands on its springs as last drawn.
  */
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { CONFIG, PALETTE, ZONES, worldById, zoneById, type WorldDef, type ZoneDef } from '../config';
-import type { ControlState, GameContext, RoverSystem } from '../types';
-import { swellAt } from '../world/water';
+import { CONFIG, NO_GROUND, PALETTE, worldById, zoneById, type WorldDef, type ZoneDef } from '../config';
+import { EDGE, edgeFall, edgeImage } from '../contract/edge';
+import { RING, ringImage, ringLength } from '../contract/ring';
+import type { ControlState, GameContext, RespawnCause, RoverPush, RoverSystem, SurfaceKind, WeightlessSpec } from '../types';
+import { liftAt, swellAt } from '../world/water';
 import { RoverEffects } from './effects';
 import { buildGhostGeometry, buildRoverRig, createGhost } from './mesh';
 import {
@@ -24,7 +65,6 @@ import {
   WHEELS,
   WHEEL_COUNT,
   WHEEL_REST_Y,
-  WORLD_FEEL,
   suspensionFor,
 } from './tuning';
 
@@ -42,6 +82,46 @@ const WHIP_SHARE = [0.2, 0.36, 0.44];
 const S = T.swim;
 /** Depth of water over the tyre bottoms at which the rover floats at rest. */
 const FLOAT_DEPTH = T.rideHeight - S.floatHeight;
+/** Eight directions round a spot, as x, z pairs: where a safe spot is searched for an edge. */
+const SAFE_RING = [1, 0, 0.7071, 0.7071, 0, 1, -0.7071, 0.7071, -1, 0, -0.7071, -0.7071, 0, -1, 0.7071, -0.7071];
+/** A height at or below this is no ground at all (see NO_GROUND). */
+const VOID_BELOW = NO_GROUND + 1;
+/** Where a teleport over a void looks for something solid from: above anything a place builds. */
+const SEARCH_FROM = 120;
+/**
+ * The rover is carried round its world this far past `EDGE.reach`, metres, and not on it. The
+ * image of where it stands is as far short of the reach as it was past it, and the body keeps
+ * single precision (a quarter of a millimetre, as far out as the scene goes): with less than
+ * that to spare the image could read as past the reach too, and be carried straight back.
+ */
+const CARRY_HAIR = 0.002;
+/**
+ * The chassis's own damping, 1/s: next to none along, a little in spin. Off while the rover is
+ * weightless: there its thrusters hold it to a velocity and a yaw rate, and a drag beside them
+ * would leave it a little short of both.
+ */
+const LINEAR_DAMPING = 0.02;
+const ANGULAR_DAMPING = 0.4;
+
+/**
+ * What each kind of ground gives the wheels to throw. `dust` scales the plume a rolling or
+ * sliding tyre raises (0: none at all), `print` how deep a track it leaves (0: none), `burst`
+ * the ring of dust under a hop or a landing, `size` the puffs themselves. Loose regolith takes
+ * deep prints and throws dust; packed roads and the cleared zone pads progressively less; ice
+ * gives a fine spray and a faint scratch; a built deck stays clean (and on a world of decks the
+ * places' discs and the roads are decks too).
+ */
+const FOOTING: Readonly<Record<SurfaceKind, { dust: number; print: number; burst: number; size: number }>> = {
+  regolith: { dust: 1, print: 1, burst: 1, size: 1 },
+  road: { dust: 0.55, print: 0.55, burst: 1, size: 1 },
+  pad: { dust: 0.3, print: 0.3, burst: 0.6, size: 1 },
+  sand: { dust: 1.2, print: 1.2, burst: 1.2, size: 1.1 },
+  ice: { dust: 0.3, print: 0.22, burst: 0.5, size: 0.7 },
+  deck: { dust: 0, print: 0, burst: 0, size: 1 },
+  // Molten: it smokes a little under a tyre and keeps no print.
+  lava: { dust: 0.45, print: 0, burst: 0.5, size: 0.8 },
+  void: { dust: 0, print: 0, burst: 0, size: 1 },
+};
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 const clamp01 = (value: number): number => clamp(value, 0, 1);
@@ -81,7 +161,7 @@ function hullPoints(): Float32Array {
  * What the rover is fed while it is held still. Not the handbrake: that frees the rear tyres to
  * slide, and a held rover must stay put on a slope. The service brakes are applied instead.
  */
-const HELD_INPUT: Readonly<ControlState> = { throttle: 0, steer: 0, brake: false, boost: false };
+const HELD_INPUT: Readonly<ControlState> = { throttle: 0, steer: 0, brake: false, boost: false, hop: false };
 
 export function createRover(ctx: GameContext): RoverSystem {
   const { rapier, physics, events } = ctx;
@@ -89,18 +169,20 @@ export function createRover(ctx: GameContext): RoverSystem {
 
   const rig = buildRoverRig();
   const group = rig.root;
+  // (The whip's joints are named, base first, so that a check can read how it hangs: see `animateBody`.)
+  for (let i = 0; i < rig.antenna.length; i++) rig.antenna[i].name = `rover-whip-${i}`;
   ctx.scene.add(group);
   const effects = new RoverEffects(ctx);
 
   /* ------------------------------------------------------------------ physics body */
 
-  const spawn = ZONES[0].spawn;
+  const spawn = zoneById(ctx.worlds.current.home).spawn;
   const body = world.createRigidBody(
     rapier.RigidBodyDesc.dynamic()
       .setTranslation(spawn.x, ctx.terrain.heightAt(spawn.x, spawn.z) + T.rideHeight, spawn.z)
       .setRotation(setYaw(new THREE.Quaternion(), spawn.heading))
-      .setLinearDamping(0.02)
-      .setAngularDamping(0.4)
+      .setLinearDamping(LINEAR_DAMPING)
+      .setAngularDamping(ANGULAR_DAMPING)
       // Wheel forces are applied by the controller, which does not wake a sleeping chassis.
       .setCanSleep(false)
       .setCcdEnabled(true),
@@ -142,6 +224,8 @@ export function createRover(ctx: GameContext): RoverSystem {
     // The spring and damper rates, the force cap and the grip depend on the world: see `applyWorld`.
   });
   const rayFilter = rapier.QueryFilterFlags.EXCLUDE_SENSORS;
+  /** Straight down from the chassis: what a weightless rover would sink onto (see `stepWeightless`). */
+  const floorRay = new rapier.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
 
   /* ------------------------------------------------------------------------- state */
 
@@ -181,14 +265,63 @@ export function createRover(ctx: GameContext): RoverSystem {
 
   /**
    * Gravity where the rover stands, m/s² (magnitude), the same as a multiple of the moon's, and
-   * how the rover handles there. See `applyWorld`.
+   * how the rover handles there: the world's `feel` with its defaults filled in. See `applyWorld`.
    */
   let gravity = GRAVITY;
   let weight = 1;
-  let feel = WORLD_FEEL.moon;
+  let feel = ctx.worlds.current.feel;
+  let topSpeed: number = T.drive.topSpeed;
+  let boostSpeed: number = T.drive.boostSpeed;
+  let brakeRate: number = T.drive.brake;
+  let hillAssist = 0;
+  /** Cap on the fall speed, m/s; 0 for none. */
+  let sink = 0;
+  let airSteer = 0;
+  let boostRefill = 1;
+  /** Below this height the rover has fallen off the world it is on, and how it is put back. */
+  let fallY = ctx.worlds.current.fallY;
+  let recallSafe = false;
+  /** A world of decks: its places' discs and its roads are built platforms too. */
+  let decks = false;
+  /** How deep its decks are (PlatformGroundDef.thickness); 0 on open ground. */
+  let deckDepth = 0;
+  /** See RoverApi.setGrip. */
+  let gripScale = 1;
+  /** The gravity scale the chassis carries on this world (see `applyWorld`): what a weightless rover gets back. */
+  let gravityScale = 1;
+
+  /** See RoverApi.addPush. `push` is what blew on the rover on the last step, before the wheels' share. */
+  const pushes: RoverPush[] = [];
+  const push = new THREE.Vector3();
+  const pushOut = { x: 0, y: 0, z: 0 };
+  /** The part of the push the rover felt on the last step that lies along the ground, m/s². */
+  let pushAlong = 0;
+  /** What the pushes of the last step ask of the front wheels: each one's `steer` share of it, summed, m/s² in scene axes (see `veer`). */
+  let veerX = 0;
+  let veerZ = 0;
+  /** The largest `whip` among the pushes of the last step, radians per m/s²: 0 when none asks (see `animateBody`). */
+  let whipGain = 0;
+
+  /**
+   * Where the rover last stood safely (see `noteSafe`), a ring of spots: position of the
+   * chassis centre's footprint on the ground, heading, and the moment it was taken.
+   */
+  const safeX = new Float64Array(T.safe.slots);
+  const safeY = new Float64Array(T.safe.slots);
+  const safeZ = new Float64Array(T.safe.slots);
+  const safeH = new Float64Array(T.safe.slots);
+  const safeAt = new Float64Array(T.safe.slots).fill(-Infinity);
+  const safeTried = new Uint8Array(T.safe.slots);
+  let safeNext = 0;
+  let safeWait = 0;
+  /** Seconds of simulation, and the last moment at least two wheels touched. */
+  let clock = 0;
+  let groundedAt = 0;
 
   let steerAngle = 0;
   let contacts = 0;
+  /** Wheels that stand on something a tyre can grip (a wheel whose ray found the side of a deck touches, and stands on nothing). */
+  let footed = 0;
   let grounded = true;
   let airTime = 0;
   let sinceGround = 0;
@@ -199,6 +332,20 @@ export function createRover(ctx: GameContext): RoverSystem {
   let held = false;
   /** See RoverApi.setStowed: the body is out of the simulation and nothing of the rover is drawn. */
   let stowed = false;
+  /** See RoverApi.setWeightless: no gravity, no wheels, level; and how it moves there (a `WeightlessSpec` with its defaults filled in). */
+  let weightless = false;
+  /** See RoverApi.setSheltered: set, and not yet used by a step (`applyPushes` reads it and forgets it). */
+  let sheltered = false;
+  /** What is left of the drive under the pushes of the last step that are weight (RoverPush.laden): g / (g + what they press down with); 1 with none. */
+  let laden = 1;
+  const drift: Required<WeightlessSpec> = {
+    speed: T.weightless.speed,
+    reverse: T.weightless.reverse,
+    climb: T.weightless.climb,
+    turn: T.weightless.turn,
+    response: T.weightless.response,
+    spin: T.weightless.spin,
+  };
   let boostActive = false;
   let boostSpent = false;
   let boostWait = 0;
@@ -229,9 +376,22 @@ export function createRover(ctx: GameContext): RoverSystem {
   let outsideTime = 0;
   /** Seconds the chassis has been under the ground. */
   let buriedTime = 0;
+  /** Seconds it has been hung up, going nowhere: every wheel in the air, or belly down on a deck's edge. */
+  let strandedTime = 0;
+  /** Seconds it has been asked to drive ahead, and back, while wedged beside a void and going nowhere (worlds of decks). */
+  let wedgedAhead = 0;
+  let wedgedBack = 0;
+  /** Where that count began. */
+  let wedgedX = 0;
+  let wedgedZ = 0;
   let signalSent = -1;
   let signalClock = 0;
   const signal = { amount: 0 };
+  /** The rover is past the reach of a world that ends in its own curve, or RING.hold past an end of a ring (contract/ring.ts): this step ends with it carried round (see `carry`). */
+  let carryDue = false;
+  /** The vector of a carry or of a shift, as 'rover:shift' hands it on with who made it (one object, reused), and where the edge's carry leads. */
+  const shift: { dx: number; dz: number; dy: number; by: 'edge' | 'carry' | 'ring' } = { dx: 0, dz: 0, dy: 0, by: 'edge' };
+  const image = { x: 0, z: 0 };
 
   let recovering = false;
   let recoverT = 0;
@@ -251,6 +411,10 @@ export function createRover(ctx: GameContext): RoverSystem {
   let boostGlow = 0;
   let tailLevel = 0.5;
   let headYaw = 0;
+  /** The head is told where to look (RoverApi.setGaze): the cockpit view looks through it. */
+  let gazeHeld = false;
+  /** The sprung body's lean as last drawn (RoverApi.sway). */
+  const sway = { pitch: 0, roll: 0 };
   let headPitch = 0;
   let blinkIn = 2.5;
   let blink = 0;
@@ -319,6 +483,8 @@ export function createRover(ctx: GameContext): RoverSystem {
 
   /** Still water level over (x, z); -Infinity on dry land (and if the water system did not come up). */
   const waterLevel = (x: number, z: number): number => (ctx.water ? ctx.water.levelAt(x, z) : -Infinity);
+  /** The surface a thing floats on: the still level and whatever lifts it just now (a wave: WaterApi.lift). -Infinity on dry land. */
+  const surfaceLevel = (x: number, z: number): number => waterLevel(x, z) + liftAt(x, z);
 
   function setSwimming(active: boolean): void {
     if (swimming === active) return;
@@ -398,12 +564,20 @@ export function createRover(ctx: GameContext): RoverSystem {
   }
 
   function place(x: number, z: number, h: number, surfaceY?: number): void {
+    // Whatever places the rover puts it on something: its weight is back first, so that
+    // whoever hears of the move finds a rover that stands (see RoverApi.setWeightless).
+    endWeightless();
+    sheltered = false;
     // On the ground (or the solid surface the caller names), or afloat where the water is deep
     // enough to carry the hull.
-    const ground = ctx.terrain.heightAt(x, z);
-    const onDeck = surfaceY !== undefined && Number.isFinite(surfaceY) && surfaceY > ground;
+    const found = ctx.terrain.heightAt(x, z);
+    // Where there is no ground and nothing was named, the level every world's discs lie at:
+    // whatever happens next is then a short fall, not a start under the world.
+    const bare = found <= VOID_BELOW;
+    const ground = bare ? 0 : found;
+    const onDeck = surfaceY !== undefined && Number.isFinite(surfaceY) && (bare || surfaceY > found);
     let standing = (onDeck ? surfaceY : ground) + T.rideHeight;
-    const floating = waterLevel(x, z) + S.floatHeight;
+    const floating = surfaceLevel(x, z) + S.floatHeight;
     setYaw(q1, h);
     // On open ground the rover stands on the slope as it finds it; a deck is level, and so is the water.
     if (!onDeck && floating <= standing) standing = standOn(x, z, h, ground, q1);
@@ -412,6 +586,9 @@ export function createRover(ctx: GameContext): RoverSystem {
     setBoost(false);
     recovering = false;
     steerAngle = 0;
+    // (What the pushes asked of the wheels and the whip where it stood, they have not asked here.)
+    veerX = veerZ = 0;
+    whipGain = 0;
     draught = floating > standing ? FLOAT_DEPTH : 0;
     lift = draught > 0 ? 1 : 0;
     hullWet = lift;
@@ -431,6 +608,8 @@ export function createRover(ctx: GameContext): RoverSystem {
     tiltedTime = 0;
     outsideTime = 0;
     buriedTime = 0;
+    strandedTime = 0;
+    wedgedAhead = wedgedBack = 0;
     wheelContact.fill(swimming ? 0 : 1);
     wheelSlip.fill(0);
     wheelBite.fill(1);
@@ -442,18 +621,27 @@ export function createRover(ctx: GameContext): RoverSystem {
     }
     leanX = leanZ = leanXVel = leanZVel = 0;
     effects.reset();
+    // Wherever it stood before belongs to another journey.
+    forgetSafe();
+    groundedAt = clock;
     // Standing on another world now: say so. This is how worlds change, whoever moved the rover
     // (a flight, fast travel, a test); the handling follows through 'world:change' below.
     const there = ctx.worlds.at(x, z);
     if (there !== ctx.worlds.current) ctx.worlds.enter(there.id);
   }
 
-  /** Ring of dust under the rover, if it is standing on (or just above) open ground. */
+  /** What the ground at (x, z) gives the wheels to throw (see FOOTING). */
+  function footingAt(x: number, z: number): (typeof FOOTING)[SurfaceKind] {
+    const kind = ctx.terrain.surfaceAt(x, z);
+    return FOOTING[decks && (kind === 'pad' || kind === 'road') ? 'deck' : kind];
+  }
+
+  /** Ring of dust under the rover, if it is standing on (or just above) ground that gives any. */
   function kickDust(count: number, speed: number, size: number): void {
     const floor = ctx.terrain.heightAt(pos.x, pos.z);
-    if (Math.abs(pos.y - T.rideHeight - floor) > 0.7 || waterLevel(pos.x, pos.z) > floor) return;
-    const surface = ctx.terrain.surfaceAt(pos.x, pos.z);
-    effects.burst(pos.x, floor, pos.z, surface === 'pad' ? count * 0.6 : count, speed, size);
+    if (Math.abs(pos.y - T.rideHeight - floor) > 0.7 || surfaceLevel(pos.x, pos.z) > floor) return;
+    const footing = footingAt(pos.x, pos.z);
+    if (footing.burst > 0) effects.burst(pos.x, floor, pos.z, count * footing.burst, speed, size * footing.size);
   }
 
   /** The place to return to from (x, z): the nearest on the world the rover is on, its home if it has none. */
@@ -471,7 +659,7 @@ export function createRover(ctx: GameContext): RoverSystem {
     return best;
   }
 
-  function respawn(): void {
+  function respawn(cause: RespawnCause = 'recall'): void {
     if (stowed) return;
     // (The zone on record is refreshed once a frame: just after a flight it can still name a
     // place on the world left behind.)
@@ -480,7 +668,171 @@ export function createRover(ctx: GameContext): RoverSystem {
     place(zone.spawn.x, zone.spawn.z, zone.spawn.heading);
     thrust = 1;
     kickDust(14, 2.4, 0.13);
-    events.emit('rover:respawn');
+    events.emit('rover:respawn', { cause });
+  }
+
+  /** Forget where the rover stood. */
+  function forgetSafe(): void {
+    safeAt.fill(-Infinity);
+    safeWait = 0;
+  }
+
+  /**
+   * Could the rover stand at (x, z) with its wheels at height `y`? There is ground there, at
+   * that height (so not a roof, a float or something a place built, which may since have
+   * moved), and ground all round it with no drop and no step.
+   */
+  function standable(x: number, z: number, y: number): boolean {
+    const terrain = ctx.terrain;
+    const here = terrain.heightAt(x, z);
+    if (here <= VOID_BELOW || Math.abs(here - y) > T.safe.onGround) return false;
+    for (let i = 0; i < SAFE_RING.length; i += 2) {
+      const near = terrain.heightAt(x + SAFE_RING[i] * T.safe.clear, z + SAFE_RING[i + 1] * T.safe.clear);
+      if (near <= VOID_BELOW || Math.abs(near - here) > T.safe.step) return false;
+    }
+    return true;
+  }
+
+  /** The push a rover standing still on its wheels at `p` would feel along level ground, m/s². */
+  function pushAt(p: THREE.Vector3): number {
+    const here = ctx.worlds.current.id;
+    let x = 0;
+    let z = 0;
+    for (let i = 0; i < pushes.length; i++) {
+      const one = pushes[i];
+      if (one.world !== undefined && one.world !== here) continue;
+      pushOut.x = pushOut.y = pushOut.z = 0;
+      try {
+        one.sample(p, ZERO, pushOut);
+      } catch {
+        // (A push that fails is dealt with where it is applied: see `applyPushes`.)
+        continue;
+      }
+      const share = clamp01(one.grounded ?? 1);
+      x += pushOut.x * share;
+      z += pushOut.z * share;
+    }
+    const all = Math.hypot(x, z);
+    return Number.isFinite(all) ? Math.min(all, T.push.max) : 0;
+  }
+
+  /**
+   * Remember where the rover stands, if it stands safely: all four wheels on the ground itself,
+   * level, inside the world's radius, clear of every edge, and where no wind or pull would
+   * move it off its brakes. Looked at a few times a second, on worlds that put a fallen rover
+   * back where it stood.
+   */
+  function noteSafe(dt: number): void {
+    safeWait -= dt;
+    if (safeWait > 0) return;
+    safeWait = T.safe.every;
+    if (contacts < WHEEL_COUNT || up.y < T.safe.upright || draught > 0) return;
+    if (Math.abs(linvel.y) > T.safe.maxClimb || pushAlong > T.drive.park * weight) return;
+    const here = ctx.worlds.current;
+    if (Math.hypot(pos.x - here.center[0], pos.z - here.center[1]) > here.radius - T.safe.clear) return;
+    if (!standable(pos.x, pos.z, pos.y - T.rideHeight / up.y)) return;
+    safeX[safeNext] = pos.x;
+    safeY[safeNext] = ctx.terrain.heightAt(pos.x, pos.z);
+    safeZ[safeNext] = pos.z;
+    safeH[safeNext] = currentHeading();
+    safeAt[safeNext] = clock;
+    safeNext = (safeNext + 1) % T.safe.slots;
+  }
+
+  /**
+   * Belly down on the edge of a deck: part of the rover is over the void and the chassis has
+   * sunk onto the deck beside it, so the wheels that still touch are not carrying it. (Looked
+   * at only while the rover is going nowhere with a wheel off the ground, on a world of decks.)
+   */
+  function onEdge(): boolean {
+    const terrain = ctx.terrain;
+    const here = terrain.heightAt(pos.x, pos.z);
+    let over = here <= VOID_BELOW;
+    let deck = over ? -Infinity : here;
+    for (let i = 0; i < SAFE_RING.length; i += 2) {
+      const near = terrain.heightAt(pos.x + SAFE_RING[i] * T.limits.edgeReach, pos.z + SAFE_RING[i + 1] * T.limits.edgeReach);
+      if (near <= VOID_BELOW) over = true;
+      else if (near > deck) deck = near;
+    }
+    // (With no deck in reach it hangs on something a place built: only the first rule applies.)
+    return over && pos.y - T.rideHeight < deck - T.limits.sunk;
+  }
+
+  /** Part of the rover is over the void: no ground under its centre, or none somewhere within `edgeReach` of it. */
+  function besideVoid(): boolean {
+    const terrain = ctx.terrain;
+    if (terrain.heightAt(pos.x, pos.z) <= VOID_BELOW) return true;
+    for (let i = 0; i < SAFE_RING.length; i += 2) {
+      if (terrain.heightAt(pos.x + SAFE_RING[i] * T.limits.edgeReach, pos.z + SAFE_RING[i + 1] * T.limits.edgeReach) <= VOID_BELOW) return true;
+    }
+    return false;
+  }
+
+  /** Nothing solid stands over the spot now (a prop that rolled there, something a place has since moved in). */
+  function clearAbove(x: number, y: number, z: number, h: number): boolean {
+    const sin = Math.sin(h);
+    const cos = Math.cos(h);
+    const { halfTrack, halfBase } = T.wheel;
+    const reach = T.safe.headroom - T.safe.onGround;
+    for (let i = 0; i < 5; i++) {
+      // The centre, then the four wheels.
+      const side = i === 0 ? 0 : i % 2 === 0 ? halfTrack : -halfTrack;
+      const back = i === 0 ? 0 : i > 2 ? halfBase : -halfBase;
+      v3.set(x + cos * side + sin * back, y + T.safe.headroom, z - sin * side + cos * back);
+      if (physics.castRay(v3, DOWN, reach, body)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The rover fell off its world. Where the world says so it is put back where it last stood
+   * safely, facing as it faced: on the newest spot that is old enough to leave room for
+   * another try, and still good (the ground has not gone, nothing stands on it, no wind would
+   * carry the rover straight off it). Otherwise, and when no such spot is left, at the nearest
+   * place.
+   */
+  function recall(cause: RespawnCause): void {
+    if (stowed) return;
+    if (recallSafe) {
+      const here = ctx.worlds.current;
+      const limit = groundedAt - T.safe.back;
+      safeTried.fill(0);
+      for (let n = 0; n < T.safe.slots; n++) {
+        let pick = -1;
+        let best = -Infinity;
+        for (let i = 0; i < T.safe.slots; i++) {
+          if (safeTried[i] === 1 || safeAt[i] === -Infinity) continue;
+          // Old enough: the newest of those. Failing them, the oldest of the rest.
+          const score = safeAt[i] <= limit ? 1e9 + safeAt[i] : -safeAt[i];
+          if (score > best) {
+            best = score;
+            pick = i;
+          }
+        }
+        if (pick < 0) break;
+        safeTried[pick] = 1;
+        const x = safeX[pick];
+        const y = safeY[pick];
+        const z = safeZ[pick];
+        const h = safeH[pick];
+        if (Math.hypot(x - here.center[0], z - here.center[1]) > here.radius) continue;
+        if (!standable(x, z, y) || !clearAbove(x, y, z, h)) continue;
+        if (pushAt(v3.set(x, y + T.rideHeight, z)) > T.drive.park * weight) continue;
+        place(x, z, h);
+        // The spot it stands on is the one to come back to, should it go straight over again.
+        safeX[0] = x;
+        safeY[0] = y;
+        safeZ[0] = z;
+        safeH[0] = h;
+        safeAt[0] = clock - T.safe.back;
+        safeNext = 1;
+        thrust = 1;
+        kickDust(14, 2.4, 0.13);
+        events.emit('rover:respawn', { cause });
+        return;
+      }
+    }
+    respawn(cause);
   }
 
   /** Stand the rover back on its wheels where it is, a little above the surface it lies on. */
@@ -488,8 +840,10 @@ export function createRover(ctx: GameContext): RoverSystem {
     tiltedTime = 0;
     v1.set(pos.x, pos.y + 0.2, pos.z);
     const hit = physics.castRay(v1, DOWN, 8, body);
-    const surface = hit ? hit.point.y : ctx.terrain.heightAt(pos.x, pos.z);
-    const afloat = waterLevel(pos.x, pos.z) + S.floatHeight;
+    const floor = ctx.terrain.heightAt(pos.x, pos.z);
+    // (Over a void with nothing under it there is nothing to stand on: righted where it is.)
+    const surface = hit ? hit.point.y : floor > VOID_BELOW ? floor : pos.y - T.rideHeight;
+    const afloat = surfaceLevel(pos.x, pos.z) + S.floatHeight;
     recoverToP.set(pos.x, Math.max(surface + T.rideHeight, afloat) + T.recover.lift, pos.z);
     setYaw(recoverToQ, currentHeading());
     setBoost(false);
@@ -529,28 +883,147 @@ export function createRover(ctx: GameContext): RoverSystem {
     }
   }
 
+  /** In the air with no ground to come down on: past the edge of a world of decks, over a gap. */
+  function falling(): boolean {
+    return contacts === 0 && !swimming && ctx.terrain.heightAt(pos.x, pos.z) <= VOID_BELOW;
+  }
+
   /**
-   * Signal strength past the drivable radius: it fades with distance and with time spent out
-   * there, and the rover is recalled when either runs out. Returns true if the rover was moved.
+   * Round the world (src/contract/edge.ts). `EDGE.reach` past the radius of a world that ends
+   * in its own curve the chassis is moved to the mirror point on the far side, and that is all
+   * that happens to it: its height, its attitude, its speed and its spin are the ones it had,
+   * on its wheels or in the air. No speed is asked for: the image of a point past the reach
+   * lies short of it, so a rover creeping along the reach is carried once and not back (see
+   * CARRY_HAIR). Round a ring (src/contract/ring.ts) the image is one length back along it.
+   *
+   * It is the last thing a fixed step does, and the step is a whole one: the wheels, the
+   * pushes and everything else were worked out where the chassis stood, and the physics then
+   * steps it from the far side, over ground that is the same level ground. (Moved first and
+   * solved there, the wheels would lean on the engine having the moved body's centre of mass
+   * and the ground under it ready within the step; moved without being solved at all, the
+   * suspension would miss a step and dip.)
+   *
+   * What is drawn moves by the same vector and is not snapped to the body: the part of a step
+   * not yet shown stays as it was. Whatever follows the rover hears the vector ('rover:shift')
+   * and adds it there and then. Of what the rover itself keeps, only two things are places
+   * that go with it: what it has laid and thrown (`effects.shift`), and where a count of being
+   * wedged began. The rest is directions, speeds and times, or is read again from the body.
+   * Where it last stood safely are places in the world and stay where they are.
+   */
+  function carry(here: WorldDef): void {
+    if (!(ringLength(here) > 0 ? ringImage(here, pos.x, pos.z, image) : edgeImage(here, pos.x, pos.z, image))) return;
+    const fromX = pos.x;
+    const fromZ = pos.z;
+    rv.x = image.x;
+    rv.y = pos.y;
+    rv.z = image.z;
+    body.setTranslation(rv, true);
+    readBody();
+    // The vector is the move the body made of it (it keeps fewer digits than the sum does),
+    // so that everything else is moved by exactly as much as the chassis.
+    const dx = pos.x - fromX;
+    const dz = pos.z - fromZ;
+    group.position.x += dx;
+    group.position.z += dz;
+    handle.shift(dx, dz);
+    wedgedX += dx;
+    wedgedZ += dz;
+    effects.shift(dx, dz);
+    shift.dx = dx;
+    shift.dz = dz;
+    shift.dy = 0;
+    shift.by = ringLength(here) > 0 ? 'ring' : 'edge';
+    events.emit('rover:shift', shift);
+  }
+
+  /** See RoverApi.shift: the edge's carry, by any vector, for whoever carries the rover. */
+  function shiftBy(dx: number, dy: number, dz: number): void {
+    if (stowed || !Number.isFinite(dx + dy + dz) || (dx === 0 && dy === 0 && dz === 0)) return;
+    const fromX = pos.x;
+    const fromY = pos.y;
+    const fromZ = pos.z;
+    rv.x = pos.x + dx;
+    rv.y = pos.y + dy;
+    rv.z = pos.z + dz;
+    body.setTranslation(rv, true);
+    readBody();
+    const mx = pos.x - fromX;
+    const my = pos.y - fromY;
+    const mz = pos.z - fromZ;
+    group.position.x += mx;
+    group.position.y += my;
+    group.position.z += mz;
+    handle.shift(mx, mz, my);
+    wedgedX += mx;
+    wedgedZ += mz;
+    // (A lift's platform carries it straight up sixty times a second: what it has laid is rewritten only for a move along the ground.)
+    if (mx !== 0 || mz !== 0) effects.shift(mx, mz);
+    // A righting in progress is an arc between two places: both go with the rover, or the arc would pull it back to where it began.
+    if (recovering) {
+      recoverFromP.x += mx;
+      recoverFromP.y += my;
+      recoverFromP.z += mz;
+      recoverToP.x += mx;
+      recoverToP.y += my;
+      recoverToP.z += mz;
+    }
+    forgetSafe();
+    shift.dx = mx;
+    shift.dz = mz;
+    shift.dy = my;
+    shift.by = 'carry';
+    events.emit('rover:shift', shift);
+  }
+
+  /**
+   * The edge of the world. Past the drivable radius the signal fades, with distance and with
+   * time spent out there, and the rover is recalled when either runs out. A world that ends in
+   * its own curve has no such edge: nothing fades, and `EDGE.reach` past the radius its rover
+   * is carried round (`carry`). A ring has no edge along itself either: RING.hold past an end
+   * the rover is carried one length round, and one found RING.slack further out than that was
+   * put there and is recalled. On every world a rover under the ground or below the world is
+   * put back. Returns true if the rover was put back: its step ends there. A carry is not
+   * that: it is only noted here (`carryDue`), the step goes on, and ends with it.
    */
   function checkLimits(dt: number): boolean {
+    carryDue = false;
     const here = ctx.worlds.current;
-    const distance = Math.hypot(pos.x - here.center[0], pos.z - here.center[1]);
+    const dx = pos.x - here.center[0];
+    const dz = pos.z - here.center[1];
+    const distance = Math.hypot(dx, dz);
     const beyond = distance > here.radius;
-    outsideTime = beyond ? outsideTime + dt : 0;
+    const round = edgeFall(here) !== null;
+    // A ring (src/contract/ring.ts) has no edge along itself either: its range is half its length each way, and its walls hold the rest.
+    const ring = ringLength(here);
+    const along = Math.abs(dz);
+    outsideTime = beyond && !round && ring === 0 ? outsideTime + dt : 0;
     // The ground is a surface, not a solid: squeezed through it (or put inside something that
     // pushed it through), the rover would sit under the world with nothing to drive on.
-    buriedTime = pos.y < ctx.terrain.heightAt(pos.x, pos.z) - T.limits.buried ? buriedTime + dt : 0;
-    if (
-      distance > here.recallRadius ||
-      outsideTime >= T.limits.dwell ||
-      buriedTime >= T.limits.buriedDwell ||
-      pos.y < T.fallY
-    ) {
-      respawn();
+    // (Under a deck is not in it: a rover well below a slab is falling past it, and that fall
+    // ends at `fallY`, or wherever its world's pack ends it: Saturn's pulls it in to the planet.)
+    const floor = ctx.terrain.heightAt(pos.x, pos.z);
+    const below = decks && pos.y < floor - deckDepth - T.limits.buriedBelow;
+    buriedTime = pos.y < floor - T.limits.buried && !below ? buriedTime + dt : 0;
+    // Out of range, under the ground or off the world: back to the nearest place, or to where
+    // it last stood. A fast fall off an outer edge crosses the recall radius long before it
+    // is below `fallY`: it is the same fall, ends the same way, and is told as one.
+    // (Under the ground or below the world is the net on every world, the round ones too.)
+    const fell = buriedTime >= T.limits.buriedDwell || pos.y < fallY;
+    // Round a world that ends in its own curve the reach is all the range there is, and it is
+    // never run out of: a step past it the rover is on the far side. One found further out
+    // than a step or a throw could take it (`EDGE.slack`) did not drive there, it was put
+    // there: that one is out of range, as on any other world. (Its recall radius is not
+    // asked: it lies short of the reach.) The same along a ring, with RING.hold for the reach
+    // and RING.slack for the slack. A rover put away is not looked at: its step ends before
+    // this.
+    const past = distance - here.radius;
+    const lost = ring > 0 ? along > ring / 2 + RING.hold + RING.slack : round ? past > EDGE.reach + EDGE.slack : distance > here.recallRadius || outsideTime >= T.limits.dwell;
+    if (fell || lost) {
+      recall(fell || falling() ? 'fall' : 'range');
       return true;
     }
-    if (beyond) {
+    carryDue = (round && past > EDGE.reach + CARRY_HAIR) || (ring > 0 && along > ring / 2 + RING.hold);
+    if (beyond && !round && ring === 0) {
       const depth = (distance - here.radius) / (here.recallRadius - here.radius);
       const amount = clamp01(Math.max(depth, outsideTime / T.limits.dwell));
       signalClock += dt;
@@ -581,7 +1054,7 @@ export function createRover(ctx: GameContext): RoverSystem {
       return;
     }
     if (boostWait > 0) boostWait -= dt;
-    else boostEnergy = Math.min(1, boostEnergy + dt / T.boost.regen);
+    else boostEnergy = Math.min(1, boostEnergy + (dt / T.boost.regen) * boostRefill);
     // An emptied reserve only re-arms once the button has been let go.
     if (!held) boostSpent = false;
     if (wanted && !boostSpent && boostEnergy >= T.boost.minStart) setBoost(true);
@@ -698,8 +1171,11 @@ export function createRover(ctx: GameContext): RoverSystem {
 
     // Deck up: lie on the swell as it passes, lift the bow a little at speed, and never stay capsized.
     const rock = S.rock * 0.5;
-    const pitch = (swellAt(pos.x + fx, pos.z + fz) - swellAt(pos.x - fx, pos.z - fz)) * rock + along * S.trim * hullWet;
-    const roll = (swellAt(pos.x - fz, pos.z + fx) - swellAt(pos.x + fz, pos.z - fx)) * rock;
+    // And it lies on whatever lifts the water (a wave) by that surface's true slope, which the ripple's rocking is not.
+    const tipAlong = clamp((liftAt(pos.x + fx, pos.z + fz) - liftAt(pos.x - fx, pos.z - fz)) * 0.5, -1.2, 1.2);
+    const tipAcross = clamp((liftAt(pos.x - fz, pos.z + fx) - liftAt(pos.x + fz, pos.z - fx)) * 0.5, -1.2, 1.2);
+    const pitch = (swellAt(pos.x + fx, pos.z + fz) - swellAt(pos.x - fx, pos.z - fz)) * rock + tipAlong + along * S.trim * hullWet;
+    const roll = (swellAt(pos.x - fz, pos.z + fx) - swellAt(pos.x + fz, pos.z - fx)) * rock + tipAcross;
     v2.set(-fx * pitch + fz * roll, 1, -fz * pitch - fx * roll).normalize();
     v1.crossVectors(up, v2);
     const sine = v1.length();
@@ -757,14 +1233,344 @@ export function createRover(ctx: GameContext): RoverSystem {
     events.emit('rover:land', { speed: impact });
   }
 
+  /**
+   * Sum what pushes the rover this step and apply it, before the vehicle is solved. On its
+   * wheels the rover feels each push's `grounded` share. A push with a lever acts ahead of the
+   * centre of mass, so the nose is drawn the way the push goes: downwind, or towards a pull.
+   * What the pushes ask of the front wheels and of the whip is only noted here (`veerX`,
+   * `veerZ`, `whipGain`): the next step's steering and the next frame's antenna read it.
+   */
+  function applyPushes(dt: number): void {
+    push.set(0, 0, 0);
+    pushAlong = 0;
+    veerX = veerZ = 0;
+    whipGain = 0;
+    // The shelter is a one-step latch (RoverApi.setSheltered): read here, and forgotten.
+    const shelter = sheltered;
+    sheltered = false;
+    laden = 1;
+    if (held || pushes.length === 0) return;
+    const here = ctx.worlds.current.id;
+    const onWheels = contacts >= 2;
+    let fx = 0;
+    let fy = 0;
+    let fz = 0;
+    let lx = 0;
+    let lz = 0;
+    let pressed = 0;
+    for (let i = pushes.length - 1; i >= 0; i--) {
+      const one = pushes[i];
+      if (one.world !== undefined && (shelter || one.world !== here)) continue;
+      pushOut.x = pushOut.y = pushOut.z = 0;
+      try {
+        one.sample(pos, linvel, pushOut);
+      } catch (err) {
+        // One broken wind must not stop the rover's step (and with it the frame) for good.
+        console.error('[zemanister] a rover push failed and was removed', err);
+        pushes.splice(i, 1);
+        continue;
+      }
+      if (!Number.isFinite(pushOut.x + pushOut.y + pushOut.z)) continue;
+      if (one.laden === true && pushOut.y < 0) pressed -= pushOut.y;
+      // What it asks of the front wheels and of the whip (a number that is none asks nothing).
+      const steer = one.steer ?? 0;
+      if (steer !== 0 && Number.isFinite(steer)) {
+        veerX += pushOut.x * steer;
+        veerZ += pushOut.z * steer;
+      }
+      const whip = one.whip ?? 0;
+      if (whip > whipGain && Number.isFinite(whip)) whipGain = whip;
+      push.x += pushOut.x;
+      push.y += pushOut.y;
+      push.z += pushOut.z;
+      const share = onWheels ? clamp01(one.grounded ?? 1) : 1;
+      fx += pushOut.x * share;
+      fy += pushOut.y * share;
+      fz += pushOut.z * share;
+      const lever = one.lever ?? 0;
+      lx += pushOut.x * share * lever;
+      lz += pushOut.z * share * lever;
+    }
+    if (pressed > 0) laden = gravity / (gravity + pressed);
+    const blown = push.length();
+    if (blown > T.push.max) push.multiplyScalar(T.push.max / blown);
+    const felt = Math.hypot(fx, fy, fz);
+    if (felt === 0) return;
+    if (felt > T.push.max) {
+      const cap = T.push.max / felt;
+      fx *= cap;
+      fy *= cap;
+      fz *= cap;
+      lx *= cap;
+      lz *= cap;
+    }
+    if (onWheels) {
+      const n = groundNormal;
+      const lift = fx * n.x + fy * n.y + fz * n.z;
+      pushAlong = Math.hypot(fx - lift * n.x, fy - lift * n.y, fz - lift * n.z);
+    }
+    rv.x = fx * T.mass * dt;
+    rv.y = fy * T.mass * dt;
+    rv.z = fz * T.mass * dt;
+    body.applyImpulse(rv, true);
+    // A rover whose yaw is a kept spin (WeightlessSpec.spin) is on no vane: a lever would turn it towards the pull and damp the rate it is meant to keep.
+    if ((lx !== 0 || lz !== 0) && !(weightless && drift.spin > 0)) {
+      let torque = (fwd.z * lx - fwd.x * lz) * T.mass;
+      // On the ground the tyres steady the swing. In the air nothing does: damp it there.
+      if (contacts === 0) {
+        const stiffness = (Math.hypot(lx, lz) * T.mass) / T.inertia.y;
+        torque -= 2 * T.push.vaneDamping * Math.sqrt(stiffness) * angvel.y * T.inertia.y;
+      }
+      body.applyTorqueImpulse(v1.set(0, torque * dt, 0), true);
+    }
+  }
+
+  /**
+   * The lock the pushes that steer (`RoverPush.steer`) ask of the front wheels at `vFwd` m/s
+   * along the nose, radians: the one on which the rover's path turns as fast as that of a body
+   * rolling free under the sideways part of those pushes (yaw rate = pull across / speed).
+   * A positive lock turns left, as the yaw assist reads it, so a pull to the rover's right
+   * turns the wheels right, forwards and backwards alike: backing up, that swings the tail
+   * towards the pull. The turn is reckoned as at no less than `steerFloor`, or a slow rover
+   * would be asked for all the lock there is, and it fades out towards rest, where the parking
+   * brake holds and the wheels stand straight. 0, exactly, when no push asks.
+   */
+  function veer(vFwd: number): number {
+    if (veerX === 0 && veerZ === 0) return 0;
+    const across = veerX * right.x + veerZ * right.z;
+    const angle = -Math.atan((across * WHEELBASE) / Math.max(vFwd * vFwd, T.push.steerFloor ** 2));
+    return clamp(angle, -T.push.steerMax, T.push.steerMax) * smoothstep(T.push.steerFrom, T.push.steerFull, Math.abs(vFwd));
+  }
+
+  /** What thick air and the steering thrusters do to a rover with no wheel on the ground. */
+  function stepAir(dt: number, steer: number): void {
+    if (sink > 0 && linvel.y < 0) {
+      // Drag that grows with the square of the fall speed, so a fall settles on `sink`
+      // exactly; whatever arrives faster is slowed to it and never past it.
+      const fall = -linvel.y;
+      const ratio = fall / sink;
+      rv.x = 0;
+      rv.y = Math.min(gravity * dt * ratio * ratio, Math.max(0, fall - sink) + gravity * dt) * T.mass;
+      rv.z = 0;
+      body.applyImpulse(rv, true);
+    }
+    if (airSteer > 0) {
+      // The nose answers the wheel, and the path comes round to where the nose points.
+      const want = held ? 0 : steer * airSteer * T.air.yawRate;
+      v1.set(0, (want - angvel.y) * T.air.yawResponse * airSteer * T.inertia.y * dt, 0);
+      body.applyTorqueImpulse(v1, true);
+      const h = currentHeading();
+      const fx = -Math.sin(h);
+      const fz = -Math.cos(h);
+      const side = linvel.x * -fz + linvel.z * fx;
+      const shed = -side * Math.min(1, T.air.keel * airSteer * dt) * T.mass;
+      rv.x = -fz * shed;
+      rv.y = 0;
+      rv.z = fx * shed;
+      body.applyImpulse(rv, true);
+    }
+  }
+
+  /* ------------------------------------------------------------------- weightless */
+
+  /** No wheel touches anything: what the wheels report while nothing solves them. */
+  function liftWheels(): void {
+    contacts = 0;
+    footed = 0;
+    grounded = false;
+    wheelContact.fill(0);
+    wheelLength.fill(T.suspension.restLength);
+    groundNormal.set(0, 1, 0);
+  }
+
+  /** One number of a `WeightlessSpec`: what was asked if that is a speed or a rate at all, the default otherwise. */
+  const driftNumber = (asked: number | undefined, fallback: number): number =>
+    asked !== undefined && Number.isFinite(asked) && asked >= 0 ? asked : fallback;
+
+  /** See RoverApi.setWeightless. */
+  function setWeightless(spec: WeightlessSpec | null): void {
+    if (!spec) {
+      endWeightless();
+      return;
+    }
+    const W = T.weightless;
+    drift.speed = driftNumber(spec.speed, W.speed);
+    drift.reverse = driftNumber(spec.reverse, W.reverse);
+    drift.climb = driftNumber(spec.climb, W.climb);
+    drift.turn = driftNumber(spec.turn, W.turn);
+    drift.response = driftNumber(spec.response, W.response);
+    drift.spin = driftNumber(spec.spin, W.spin);
+    if (weightless) return;
+    weightless = true;
+    // Nothing that reckons with ground or water goes on: not a righting move, not the boost,
+    // not a swim, and none of the counts that end in a recall.
+    recovering = false;
+    setBoost(false);
+    setSwimming(false);
+    draught = 0;
+    lift = 0;
+    hullWet = 0;
+    wading = false;
+    leapTime = 0;
+    hopBuffer = 0;
+    airTime = 0;
+    tiltedTime = 0;
+    outsideTime = 0;
+    buriedTime = 0;
+    strandedTime = 0;
+    wedgedAhead = wedgedBack = 0;
+    carryDue = false;
+    if (outside) {
+      // Past the drivable radius when it was set: the fading signal is not left on the screen.
+      outside = false;
+      signalSent = -1;
+      signal.amount = 0;
+      events.emit('rover:signal', signal);
+    }
+    liftWheels();
+    body.setGravityScale(0, true);
+    body.setLinearDamping(0);
+    body.setAngularDamping(0);
+    // Level, facing as it faces, and locked so: from here on it only yaws, whatever it hits.
+    // (All of this is legal on a body that is put away, and is there when it comes back.)
+    readBody();
+    body.setRotation(setYaw(q1, currentHeading()), true);
+    rv.x = 0;
+    rv.y = angvel.y;
+    rv.z = 0;
+    body.setAngvel(rv, true);
+    body.setEnabledRotations(false, true, false, true);
+    readBody();
+    events.emit('rover:weightless', { active: true });
+  }
+
+  /** The world's weight is back on the chassis, and with it every rule of a rover that has ground under it. */
+  function endWeightless(): void {
+    if (!weightless) return;
+    weightless = false;
+    body.setEnabledRotations(true, true, true, true);
+    body.setLinearDamping(LINEAR_DAMPING);
+    body.setAngularDamping(ANGULAR_DAMPING);
+    body.setGravityScale(gravityScale, true);
+    // It was never in the air and never out of range: no landing, no late hop and no recall
+    // is owed for the time it drifted.
+    airTime = 0;
+    sinceGround = 0;
+    hopBuffer = 0;
+    tiltedTime = 0;
+    outsideTime = 0;
+    buriedTime = 0;
+    strandedTime = 0;
+    wedgedAhead = wedgedBack = 0;
+    events.emit('rover:weightless', { active: false });
+  }
+
+  /**
+   * A fixed step of a weightless rover. The thrusters bring its velocity to what the controls
+   * ask (along the nose, and straight up or down) and its yaw rate to what the steering asks,
+   * each a share of the way per step, so letting go is a drift to rest and not a stop. (Where a
+   * `spin` is set, `WeightlessSpec.spin`, the steering changes the yaw rate instead and the rate
+   * is kept: only the brake or a hold takes it off.) Nothing else acts on the chassis but what
+   * pushes it and what it runs into: no wheel is solved, no limit is looked at, nothing rights
+   * or recalls it (whoever set the mode owns the bounds). The one thing it looks at is what lies
+   * straight under it: it comes down onto a floor as far as its tyres and no further.
+   */
+  function stepWeightless(dt: number): void {
+    const input = held ? HELD_INPUT : ctx.input.state;
+    const throttle = clamp(input.throttle, -1, 1);
+    const steer = clamp(input.steer, -1, 1);
+    handbrake = input.brake;
+    const stopping = handbrake || held;
+    braking = stopping || throttle < -0.02;
+
+    // Chassis-frame acceleration, for the body lean and the antenna, as on wheels.
+    v1.subVectors(linvel, prevLinvel).divideScalar(dt);
+    prevLinvel.copy(linvel);
+    accel.x += (clamp(v1.dot(right), -25, 25) - accel.x) * 0.2;
+    accel.z += (clamp(-v1.dot(fwd), -25, 25) - accel.z) * 0.2;
+
+    // The front wheels follow the stick, though they steer nothing here: it is the nose that turns.
+    const steerStep = T.steer.rate * dt;
+    steerAngle += clamp(steer * T.steer.max * 0.5 - steerAngle, -steerStep, steerStep);
+
+    applyPushes(dt);
+
+    // The chassis is level, so the nose's direction is a direction on the plane already.
+    const W = T.weightless;
+    const along = stopping ? 0 : throttle >= 0 ? throttle * drift.speed : throttle * drift.reverse;
+    const rise = stopping ? 0 : (input.hop ? 1 : 0) - (input.boost ? 1 : 0);
+    const share = T.mass * approach(drift.response * (stopping ? W.stop : 1), dt);
+    // Down ends on its wheels, not on its belly: over anything solid the sink rate is held to
+    // what brings it to rest a hair above its ride height (see `clear` in the tuning), and a
+    // rover that is lower than that is lifted to it.
+    let climb = rise * drift.climb;
+    let climbShare = share;
+    floorRay.origin.x = pos.x;
+    floorRay.origin.y = pos.y;
+    floorRay.origin.z = pos.z;
+    const settled = T.rideHeight + W.clear;
+    const under = world.castRay(floorRay, settled + W.settleFrom, true, rayFilter, undefined, undefined, body);
+    if (under) {
+      const least = (settled - under.timeOfImpact) * W.settleRate;
+      if (climb < least) {
+        climb = least;
+        climbShare = T.mass * approach(W.settleResponse, dt);
+      }
+    }
+    rv.x = (fwd.x * along - linvel.x) * share;
+    rv.y = (climb - linvel.y) * climbShare;
+    rv.z = (fwd.z * along - linvel.z) * share;
+    body.applyImpulse(rv, true);
+    if (drift.spin > 0) {
+      // A torque (WeightlessSpec.spin): the rate is kept. The steering never takes it past `turn`, and never reins in a rate it did not make.
+      const asked = held ? 0 : steer * drift.spin * dt;
+      const next = stopping
+        ? angvel.y * (1 - approach(drift.response * W.stop, dt))
+        : asked > 0
+          ? Math.max(angvel.y, Math.min(drift.turn, angvel.y + asked))
+          : asked < 0
+            ? Math.min(angvel.y, Math.max(-drift.turn, angvel.y + asked))
+            : angvel.y;
+      v1.set(0, (next - angvel.y) * T.inertia.y, 0);
+    } else {
+      v1.set(0, ((held ? 0 : steer) * drift.turn - angvel.y) * W.yawResponse * T.inertia.y * dt, 0);
+    }
+    body.applyTorqueImpulse(v1, true);
+
+    liftWheels();
+    for (let i = 0; i < WHEEL_COUNT; i++) {
+      wheelSlip[i] *= 0.8;
+      wheelBite[i] = 1;
+    }
+    airTime = 0;
+    hopBuffer = 0;
+    if (hopCooldown > 0) hopCooldown -= dt;
+    // The reserve refills and never fires: the boost control is the way down here.
+    updateBoost(dt, false, false);
+    // A small flame for as long as it thrusts.
+    thrust = Math.max(thrust, 0.45 * Math.max(stopping ? 0 : Math.abs(throttle), Math.abs(rise)));
+  }
+
   /* ------------------------------------------------------------------- fixed step */
 
   function fixedUpdate(dt: number): void {
     // Put away: the body is out of the simulation, and nothing may move, recall or right it.
     if (stowed) return;
+    clock += dt;
     readBody();
     if (recovering) {
+      // Carried by hand: nothing blows on it meanwhile. (A shelter set for this step is used up by it all the same, and nothing weighs on the drive.)
+      push.set(0, 0, 0);
+      pushAlong = 0;
+      veerX = veerZ = 0;
+      whipGain = 0;
+      sheltered = false;
+      laden = 1;
       stepRecovery(dt);
+      return;
+    }
+    if (weightless) {
+      stepWeightless(dt);
       return;
     }
     if (checkLimits(dt)) return;
@@ -774,7 +1580,7 @@ export function createRover(ctx: GameContext): RoverSystem {
     const vFwd = linvel.dot(fwd);
     handbrake = input.brake;
 
-    const level = waterLevel(pos.x, pos.z);
+    const level = surfaceLevel(pos.x, pos.z);
     draught = level === -Infinity ? 0 : level + swellAt(pos.x, pos.z) - (pos.y - T.rideHeight);
     if (draught > 0) {
       stepWater(dt, throttle, clamp(input.steer, -1, 1), handbrake);
@@ -793,7 +1599,12 @@ export function createRover(ctx: GameContext): RoverSystem {
     // Steering: the lock shrinks with speed so the request never exceeds what the tyres can hold.
     const budget = feel.lateralAccel * (handbrake ? T.steer.handbrakeBoost : 1);
     const lock = Math.min(T.steer.max, Math.atan((budget * WHEELBASE) / Math.max(vFwd * vFwd, 1)));
-    const steerTarget = clamp(input.steer, -1, 1) * lock;
+    // A push that steers (RoverPush.steer) turns the wheels of a coasting rover the way its
+    // path would bend under it. (Last step's pushes: this step's are summed below. And only
+    // on its wheels: in the air the tyres bend no path, and would only be seen to turn.)
+    const veering = held || handbrake || !grounded || Math.abs(throttle) > 0.02 ? 0 : veer(vFwd);
+    const steerTarget =
+      veering === 0 ? clamp(input.steer, -1, 1) * lock : clamp(clamp(input.steer, -1, 1) * lock + veering, -lock, lock);
     const centring = Math.abs(steerTarget) < Math.abs(steerAngle) || steerTarget * steerAngle < 0;
     const steerStep = (centring ? T.steer.returnRate : T.steer.rate) * dt;
     steerAngle += clamp(steerTarget - steerAngle, -steerStep, steerStep);
@@ -804,19 +1615,28 @@ export function createRover(ctx: GameContext): RoverSystem {
     let drive = 0;
     let brake = 0;
     const coasting = Math.abs(throttle) <= 0.02;
-    const top = boostActive ? T.drive.boostSpeed : T.drive.topSpeed;
+    const top = boostActive ? boostSpeed : topSpeed;
+    // On a heavy world the engine carries a share of the slope's pull on a climb, so the flat
+    // still drives like the moon's rover while the ramps stay climbable.
+    const climb = contacts >= 2 ? hillAssist * gravity : 0;
     if (coasting) {
       // Rolling resistance and the parking brake grow with the rover's weight, so the slopes
       // that hold it on the moon hold it on a heavier world too.
-      brake = Math.abs(vFwd) < 0.6 ? T.drive.park * weight : held ? T.drive.brake : T.drive.coast * weight;
+      brake = Math.abs(vFwd) < 0.6 ? T.drive.park * weight : held ? brakeRate : T.drive.coast * weight;
     } else if (throttle > 0) {
-      if (vFwd < -0.8) brake = T.drive.brake * throttle;
+      if (vFwd < -0.8) brake = brakeRate * throttle;
       else if (vFwd > top) drive = -Math.min(T.drive.coast * 2, (vFwd - top) * T.drive.overspeed);
-      else drive = (boostActive ? feel.boostAccel : feel.accel) * throttle * clamp01((top - vFwd) / T.drive.fade);
+      else {
+        drive =
+          (boostActive ? feel.boostAccel : feel.accel) * throttle * clamp01((top - vFwd) / T.drive.fade) +
+          climb * throttle * clamp(fwd.y, 0, T.drive.assistPitch);
+      }
     } else if (vFwd > 0.8) {
-      brake = T.drive.brake * -throttle;
+      brake = brakeRate * -throttle;
     } else {
-      drive = T.drive.reverseAccel * throttle * clamp01((T.drive.reverseSpeed + vFwd) / (T.drive.fade * 0.5));
+      drive =
+        T.drive.reverseAccel * throttle * clamp01((T.drive.reverseSpeed + vFwd) / (T.drive.fade * 0.5)) +
+        climb * throttle * clamp(-fwd.y, 0, T.drive.assistPitch);
     }
     // Tail lights: braking against the motion, backing up, or the handbrake. Not merely parked.
     braking = handbrake || held || throttle < -0.02 || (!coasting && brake > 0);
@@ -827,7 +1647,8 @@ export function createRover(ctx: GameContext): RoverSystem {
     const leadBite =
       drive >= 0 ? Math.min(wheelBite[0], wheelBite[1]) : Math.min(wheelBite[2], wheelBite[3]);
     const mass = T.mass;
-    const engineForce = ((drive * mass) / WHEEL_COUNT) * leadBite;
+    // Under a push that is weight (RoverPush.laden) the engine labours: last step's, like every push the wheels read.
+    const engineForce = ((drive * laden * mass) / WHEEL_COUNT) * leadBite;
     const brakeImpulse = (brake * mass * dt) / WHEEL_COUNT;
     for (let i = 0; i < WHEEL_COUNT; i++) {
       const front = WHEELS[i].front;
@@ -836,20 +1657,22 @@ export function createRover(ctx: GameContext): RoverSystem {
         // Locked rear wheels with little grip: the tail swings out, the fronts keep pulling.
         vehicle.setWheelEngineForce(i, 0);
         vehicle.setWheelBrake(i, ((T.drive.handbrake * mass * dt) / 2) * bite);
-        vehicle.setWheelFrictionSlip(i, feel.handbrakeSlip);
+        vehicle.setWheelFrictionSlip(i, feel.handbrakeSlip * gripScale);
         vehicle.setWheelSideFrictionStiffness(i, T.grip.handbrakeSide);
       } else {
         vehicle.setWheelEngineForce(i, handbrake ? engineForce * 1.4 : engineForce);
         vehicle.setWheelBrake(i, brakeImpulse * bite);
-        vehicle.setWheelFrictionSlip(i, feel.slip);
+        vehicle.setWheelFrictionSlip(i, feel.slip * gripScale);
         vehicle.setWheelSideFrictionStiffness(i, T.grip.side);
       }
       if (front) vehicle.setWheelSteering(i, steerAngle);
     }
+    applyPushes(dt);
     vehicle.updateVehicle(dt, rayFilter);
 
     // What the wheels found.
     contacts = 0;
+    footed = 0;
     v3.set(0, 0, 0);
     const cosSteer = Math.cos(steerAngle);
     const sinSteer = Math.sin(steerAngle);
@@ -869,6 +1692,7 @@ export function createRover(ctx: GameContext): RoverSystem {
         v3.set(v3.x + normal.x, v3.y + normal.y, v3.z + normal.z);
         wheelBite[i] = smoothstep(T.drive.slopeNone, T.drive.slopeFull, normal.y);
       }
+      if (wheelBite[i] > 0) footed++;
 
       // Ground speed of this wheel, split along and across its rolling direction.
       v1.set(wheel.x, WHEEL_REST_Y, wheel.z).applyQuaternion(quat);
@@ -887,12 +1711,70 @@ export function createRover(ctx: GameContext): RoverSystem {
     else groundNormal.set(0, 1, 0);
     grounded = contacts >= 2;
     sinceGround = grounded ? 0 : sinceGround + dt;
+    if (grounded) groundedAt = clock;
+    if (contacts === 0 && hullWet <= 0 && (sink > 0 || airSteer > 0)) stepAir(dt, clamp(input.steer, -1, 1));
+    if (recallSafe) noteSafe(dt);
+    // Hung up on the edge of a deck, belly down and wheels over the drop: that is a fall
+    // that cannot finish, and nothing the visitor does would move it. Either no wheel
+    // touches anything, or not all four stand on ground and the belly is on the edge.
+    // (Belly on an edge, the tip assist keeps it trembling: that one is given more room.)
+    // The first holds on every world: a rover lying on a post or a roof with its wheels in
+    // the air is as lost on open ground. There it must be lying on something, though: not
+    // afloat, not kept still by an activity, and not riding a push that carries its weight
+    // (a plume in low gravity holds a rover almost still for seconds).
+    const pace = Math.max(linvel.lengthSq(), angvel.lengthSq());
+    const hung =
+      hullWet <= 0 &&
+      up.y > T.recover.tiltedUp &&
+      ((contacts === 0 &&
+        pace < T.limits.strandedSpeed ** 2 &&
+        (recallSafe || (!held && draught <= 0 && gravity - push.y > T.limits.strandedDrop))) ||
+        (recallSafe && footed < WHEEL_COUNT && pace < T.limits.hungSpeed ** 2 && onEdge()));
+    strandedTime = hung ? strandedTime + dt : 0;
+    // Wedged at a deck's edge on something loose (a fallen kerb under the belly): at its ride
+    // height or above it, a wheel or two still touching, so neither rule above sees it. What
+    // tells it from a rover parked with a wheel over the edge is that it is asked to go, both
+    // ways, and goes neither: only the time it is asked and stands still counts, and a metre
+    // made in any direction clears it (by distance, not speed: a wedged rover lurches).
+    if (recallSafe && !held) {
+      const dx = pos.x - wedgedX;
+      const dz = pos.z - wedgedZ;
+      if (dx * dx + dz * dz > T.limits.wedgedRoom ** 2) {
+        wedgedX = pos.x;
+        wedgedZ = pos.z;
+        wedgedAhead = wedgedBack = 0;
+      } else if (
+        footed < WHEEL_COUNT &&
+        Math.abs(throttle) > T.limits.wedgedAsk &&
+        linvel.lengthSq() < T.limits.strandedSpeed ** 2 &&
+        hullWet <= 0 &&
+        up.y > T.recover.tiltedUp &&
+        besideVoid()
+      ) {
+        if (throttle > 0) wedgedAhead += dt;
+        else wedgedBack += dt;
+      }
+    }
+    if (
+      strandedTime >= T.limits.stranded ||
+      (wedgedAhead + wedgedBack >= T.limits.stranded && Math.min(wedgedAhead, wedgedBack) >= T.limits.wedgedEach)
+    ) {
+      recall('stranded');
+      return;
+    }
 
     // Parked on a slope: the wheel forces act before gravity is integrated, and never quite cancel
     // it, so the rover would creep downhill a few centimetres a second. Hold it like static
     // friction would: start the step with just enough uphill velocity that gravity, fed in over
     // the solver's sub-steps, moves it nowhere.
-    if (coasting && contacts >= 3 && groundNormal.y > T.drive.slopeFull && linvel.lengthSq() < 0.25) {
+    // (A wind or a pull stronger than the parking brake is not held: the rover lets go.)
+    if (
+      coasting &&
+      contacts >= 3 &&
+      groundNormal.y > T.drive.slopeFull &&
+      linvel.lengthSq() < 0.25 &&
+      pushAlong <= T.drive.park * weight
+    ) {
       const n = groundNormal;
       const now = body.linvel(rv);
       // What the springs (and, wading, the water) have just given it along the normal is kept.
@@ -968,6 +1850,11 @@ export function createRover(ctx: GameContext): RoverSystem {
     } else {
       tiltedTime = 0;
     }
+
+    // Round the world: last, with everything this step asks of the chassis worked out where
+    // it stands. (Not while it is being stood back up: that is a move between two places
+    // here, and the step after it carries the rover.)
+    if (carryDue && !recovering) carry(ctx.worlds.current);
   }
 
   /* ---------------------------------------------------------------------- visuals */
@@ -1012,6 +1899,8 @@ export function createRover(ctx: GameContext): RoverSystem {
     leanX += leanXVel * step;
     leanZ += leanZVel * step;
     rig.body.rotation.set(leanX, 0, leanZ);
+    sway.pitch = leanX;
+    sway.roll = leanZ;
 
     // Head: look at whatever is in focus, otherwise into the turn; scan around when parked.
     const focus = ctx.interactions.focused;
@@ -1031,9 +1920,11 @@ export function createRover(ctx: GameContext): RoverSystem {
       yaw = Math.sin(t * 0.55) * 0.75 * smoothstep(0, 1.5, t);
       pitch = Math.sin(t * 0.9 + 1) * 0.07;
     }
-    const turn = approach(focus ? 5 : 7, dt);
-    headYaw += (yaw - headYaw) * turn;
-    headPitch += (pitch - headPitch) * turn;
+    if (!gazeHeld) {
+      const turn = approach(focus ? 5 : 7, dt);
+      headYaw += (yaw - headYaw) * turn;
+      headPitch += (pitch - headPitch) * turn;
+    }
     rig.head.rotation.y = headYaw;
     rig.head.rotation.x = headPitch;
 
@@ -1046,20 +1937,30 @@ export function createRover(ctx: GameContext): RoverSystem {
     // Squeeze shut and reopen over the 0.16 s of a blink.
     rig.eyes.scale.y = blink > 0 ? 0.12 + 0.88 * Math.abs(blink / 0.08 - 1) : 1;
 
-    // Whip antenna: a damped spring dragged about by the chassis.
+    // Whip antenna: a damped spring dragged about by the chassis. Where a push asks
+    // (RoverPush.whip) the spring's rest is not upright: the whip hangs towards the sum of the
+    // pushes, for as long as the rover stands on its wheels or floats. (In the air it falls
+    // with whatever pushes it and hangs to nothing; weightless it is left as it was.) A turn
+    // about x tips the top astern and one about z tips it to the left: the top goes the way
+    // the push goes.
     const wobble = calm ? 0.4 : 1;
-    whipXVel += (-accel.z * 0.42 * wobble - whipX * 130 - whipXVel * 3.2) * step;
-    whipZVel += (accel.x * 0.42 * wobble - whipZ * 130 - whipZVel * 3.2) * step;
+    const hang = grounded || swimming ? whipGain : 0;
+    const restX = hang === 0 ? 0 : clamp(-hang * (push.x * fwd.x + push.z * fwd.z), -T.push.whipMax, T.push.whipMax);
+    const restZ = hang === 0 ? 0 : clamp(-hang * (push.x * right.x + push.z * right.z), -T.push.whipMax, T.push.whipMax);
+    whipXVel += (-accel.z * 0.42 * wobble - (whipX - restX) * 130 - whipXVel * 3.2) * step;
+    whipZVel += (accel.x * 0.42 * wobble - (whipZ - restZ) * 130 - whipZVel * 3.2) * step;
     whipX = clamp(whipX + whipXVel * step, -1, 1);
     whipZ = clamp(whipZ + whipZVel * step, -1, 1);
     for (let i = 0; i < rig.antenna.length; i++) {
       rig.antenna[i].rotation.x = whipX * WHIP_SHARE[i];
       rig.antenna[i].rotation.z = whipZ * WHIP_SHARE[i];
     }
+    // What the stamps earned (vehicle/outfit.ts): the pennant streams from the whip's top joint, the lights circle its beacon.
+    rig.outfit.update(step, velocity, push, quaternion, weightless, calm);
 
     // Lights and flames.
     tailLevel += ((braking ? 2.8 : 0.55) - tailLevel) * approach(18, dt);
-    rig.tailLight.color.copy(tailColor).multiplyScalar(tailLevel);
+    rig.tailLight.color.copy(tailColor).multiplyScalar(tailLevel * rig.outfit.tailGain);
 
     // No flame burns under water: afloat the nozzles are awash, and the boost throws a jet of
     // water instead (see emitEffects).
@@ -1087,12 +1988,12 @@ export function createRover(ctx: GameContext): RoverSystem {
         .applyQuaternion(quaternion)
         .add(position);
       const floor = terrain.heightAt(v1.x, v1.z);
-      const surface = terrain.surfaceAt(v1.x, v1.z);
+      const footing = footingAt(v1.x, v1.z);
       const slip = wheelSlip[i];
-      // Loose regolith takes deep prints and throws dust; packed roads and the cleared zone pads
-      // progressively less, though a sliding tyre marks any of them. Ramps, roofs and anything
-      // else that is not terrain stay clean.
-      const surfaceY = waterLevel(v1.x, v1.z);
+      // What the ground gives depends on its kind (see FOOTING), though a sliding tyre marks
+      // whatever takes a print at all. Ramps, roofs and anything else that is not terrain stay
+      // clean, and so does a wheel over a void.
+      const surfaceY = surfaceLevel(v1.x, v1.z);
       if (surfaceY > v1.y) {
         // A wheel in the water lays no track and raises no dust; turning in the surface, it throws spray.
         effects.liftTrack(i);
@@ -1108,26 +2009,35 @@ export function createRover(ctx: GameContext): RoverSystem {
         dustDebt[i] = 0;
         continue;
       }
-      const loose = surface === 'pad' ? 0.3 : surface === 'road' ? 0.55 : 1;
-      // Wet tyres print darker for the first few metres out of the water.
-      const print = Math.min(1.25, loose * 0.72 + slip * 0.7 + Math.max(0, dripTime) * 0.2);
+      if (footing.print > 0) {
+        const loose = footing.print;
+        // Wet tyres print darker for the first few metres out of the water.
+        const print = Math.min(1.25, loose * 0.72 + slip * 0.7 + Math.max(0, dripTime) * 0.2);
 
-      v2.set(wheel.front ? Math.cos(steerAngle) : 1, 0, wheel.front ? -Math.sin(steerAngle) : 0).applyQuaternion(quaternion);
-      v3.set(0, 1, 0).applyQuaternion(quaternion).multiplyScalar(TRACK_LIFT);
-      effects.track(
-        i,
-        v1.x - v2.x * TREAD_HALF + v3.x,
-        v1.y - v2.y * TREAD_HALF + v3.y,
-        v1.z - v2.z * TREAD_HALF + v3.z,
-        v1.x + v2.x * TREAD_HALF + v3.x,
-        v1.y + v2.y * TREAD_HALF + v3.y,
-        v1.z + v2.z * TREAD_HALF + v3.z,
-        print,
-        spacing,
-      );
+        v2.set(wheel.front ? Math.cos(steerAngle) : 1, 0, wheel.front ? -Math.sin(steerAngle) : 0).applyQuaternion(quaternion);
+        v3.set(0, 1, 0).applyQuaternion(quaternion).multiplyScalar(TRACK_LIFT);
+        effects.track(
+          i,
+          v1.x - v2.x * TREAD_HALF + v3.x,
+          v1.y - v2.y * TREAD_HALF + v3.y,
+          v1.z - v2.z * TREAD_HALF + v3.z,
+          v1.x + v2.x * TREAD_HALF + v3.x,
+          v1.y + v2.y * TREAD_HALF + v3.y,
+          v1.z + v2.z * TREAD_HALF + v3.z,
+          print,
+          spacing,
+        );
+      } else {
+        effects.liftTrack(i);
+      }
 
       // Dust. Rolling dust comes off the rear wheels only (the fronts' would be hidden behind it)
       // and is laid by distance, so the plume stays unbroken at any speed; sliding wheels all smoke.
+      if (footing.dust <= 0) {
+        dustDebt[i] = 0;
+        continue;
+      }
+      const loose = footing.dust;
       const rolling = wheel.front ? 0 : clamp01((pace - 2) / 5) * pace * (boostActive ? 1.9 : 1.25);
       const rate = detail * (loose * rolling + (0.4 + 0.6 * loose) * slip * 22);
       dustDebt[i] = Math.min(4, dustDebt[i] + rate * dt);
@@ -1142,7 +2052,7 @@ export function createRover(ctx: GameContext): RoverSystem {
           velocity.x * carry + (Math.random() - 0.5) * spread,
           0.35 + Math.random() * 0.9 + slip * 0.5,
           velocity.z * carry + (Math.random() - 0.5) * spread,
-          0.11 + Math.random() * 0.09 + slip * 0.07 + (boostActive ? 0.04 : 0),
+          (0.11 + Math.random() * 0.09 + slip * 0.07 + (boostActive ? 0.04 : 0)) * footing.size,
           1.3 + Math.random() * 1.2,
           floor,
         );
@@ -1163,7 +2073,7 @@ export function createRover(ctx: GameContext): RoverSystem {
     }
 
     const ground = terrain.heightAt(position.x, position.z);
-    const surfaceY = waterLevel(position.x, position.z);
+    const surfaceY = surfaceLevel(position.x, position.z);
     if (surfaceY > ground) {
       // Over water the soft shadow lies on the surface, and the hull trails a wake.
       effects.contactShadow(position.x, surfaceY, position.z, heading, WORLD_UP, position.y - S.floatHeight - surfaceY);
@@ -1209,11 +2119,30 @@ export function createRover(ctx: GameContext): RoverSystem {
    * the chassis carries a gravity scale instead, and everything here that reckons with gravity
    * (the springs, so the ride height stays; the hop; the slope hold; buoyancy; the dust) follows.
    */
-  function applyWorld(def: WorldDef): void {
+  function applyWorld(def: WorldDef, carried = false): void {
+    // No world is entered weightless: whoever wants it on the new one sets it again. But a
+    // rover that was carried there in a ship, or flew there, keeps its float: it was not placed.
+    if (!carried) endWeightless();
     gravity = Math.abs(def.gravity);
     weight = gravity / GRAVITY;
-    feel = WORLD_FEEL[def.id];
-    body.setGravityScale(def.gravity / CONFIG.physics.gravity, true);
+    feel = def.feel;
+    topSpeed = feel.topSpeed ?? T.drive.topSpeed;
+    boostSpeed = feel.boostSpeed ?? T.drive.boostSpeed;
+    brakeRate = feel.brake ?? T.drive.brake;
+    hillAssist = clamp01(feel.hillAssist ?? 0);
+    sink = Math.max(0, feel.sink ?? 0);
+    airSteer = clamp01(feel.airSteer ?? 0);
+    boostRefill = Math.max(0, feel.boostRefill ?? 1);
+    fallY = def.fallY;
+    recallSafe = def.recall === 'last-safe';
+    decks = def.surface === 'platforms';
+    deckDepth = def.surface === 'platforms' ? def.thickness : 0;
+    // The grip a world's own code asked for stays on that world.
+    gripScale = 1;
+    forgetSafe();
+    gravityScale = def.gravity / CONFIG.physics.gravity;
+    // (Still afloat, it carries none: the new world's scale is what `endWeightless` gives back.)
+    if (!weightless) body.setGravityScale(gravityScale, true);
     const rates = suspensionFor(gravity);
     for (let i = 0; i < WHEEL_COUNT; i++) {
       vehicle.setWheelSuspensionStiffness(i, rates.stiffness);
@@ -1241,6 +2170,10 @@ export function createRover(ctx: GameContext): RoverSystem {
         signal.amount = 0;
         events.emit('rover:signal', signal);
       }
+      push.set(0, 0, 0);
+      pushAlong = 0;
+      veerX = veerZ = 0;
+      whipGain = 0;
       // At rest, so the engine note and anything else that reads the speed falls silent.
       body.setLinvel(ZERO, false);
       body.setAngvel(ZERO, false);
@@ -1268,14 +2201,16 @@ export function createRover(ctx: GameContext): RoverSystem {
 
   const unsubscribe = [
     events.on('action:hop', () => {
-      if (!held && !stowed) hopBuffer = T.hop.buffer;
+      // (Weightless there is nothing to hop from: the control is held to rise instead.)
+      if (!held && !stowed && !weightless) hopBuffer = T.hop.buffer;
     }),
     events.on('action:reset', () => {
       if (recovering || stowed) return;
-      if (up.y < T.recover.uprightUp) rightInPlace();
-      else respawn();
+      // (A weightless rover is level and has nothing to be stood on: it goes home.)
+      if (!weightless && up.y < T.recover.uprightUp) rightInPlace();
+      else respawn('reset');
     }),
-    events.on('world:change', ({ to }) => applyWorld(worldById(to))),
+    events.on('world:change', ({ to, carried }) => applyWorld(worldById(to), carried === true)),
   ];
 
   applyWorld(ctx.worlds.current);
@@ -1304,12 +2239,36 @@ export function createRover(ctx: GameContext): RoverSystem {
       return swimming;
     },
     teleport(x, z, h = 0, surfaceY) {
-      place(x, z, h, surfaceY);
+      // Refused before anything moves: a world that is not loaded has no ground to stand on.
+      // (A core that cannot tell yet is taken to have every world built, as it used to.)
+      const there = ctx.worlds.at(x, z);
+      const worlds = ctx.worlds as Partial<Pick<typeof ctx.worlds, 'loaded'>>;
+      if (typeof worlds.loaded === 'function' && !worlds.loaded(there.id)) {
+        console.error(`[zemanister] rover.teleport refused: ${there.name} is not loaded (await ctx.worlds.load('${there.id}') first)`);
+        return;
+      }
+      if ((surfaceY === undefined || !Number.isFinite(surfaceY)) && ctx.terrain.heightAt(x, z) <= VOID_BELOW) {
+        // A void, a ring's gap: onto whatever solid thing lies under the point, and failing
+        // that to that world's home.
+        v1.set(x, SEARCH_FROM, z);
+        const hit = physics.castRay(v1, DOWN, SEARCH_FROM - there.fallY, body);
+        if (hit) {
+          place(x, z, h, hit.point.y);
+        } else {
+          const home = zoneById(there.home).spawn;
+          place(home.x, home.z, home.heading);
+        }
+      } else {
+        place(x, z, h, surfaceY);
+      }
       events.emit('rover:teleport');
     },
-    respawn,
+    respawn: () => respawn(),
+    recall: () => recall('fall'),
     refillBoost(amount = 1) {
       boostEnergy = Math.min(1, boostEnergy + Math.max(0, amount));
+      // A refill re-arms a reserve that ran dry, so boost still held at a refill gate comes back.
+      boostSpent = false;
     },
     setHeld(value) {
       held = value;
@@ -1324,15 +2283,63 @@ export function createRover(ctx: GameContext): RoverSystem {
       return stowed;
     },
     footprint: FOOTPRINT,
+    addPush(one) {
+      if (!pushes.includes(one)) pushes.push(one);
+      return {
+        remove() {
+          const at = pushes.indexOf(one);
+          if (at >= 0) pushes.splice(at, 1);
+        },
+      };
+    },
+    push,
+    setGrip(scale) {
+      gripScale = Number.isFinite(scale) ? clamp(scale, T.grip.scaleMin, T.grip.scaleMax) : 1;
+    },
+    setWeightless,
+    get weightless() {
+      return weightless;
+    },
+    shift: shiftBy,
+    setSheltered(on) {
+      sheltered = on === true;
+    },
+    get sheltered() {
+      return sheltered;
+    },
+    clearTracks() {
+      // (Put away, it is hidden and has nothing laid already.)
+      if (stowed) return;
+      // Hiding forgets everything laid and thrown (ending the runs alone would leave it to fade where it hangs); shown again at once, it starts clean.
+      effects.setHidden(true);
+      effects.setHidden(false);
+    },
+    setGaze(gaze) {
+      gazeHeld = gaze !== null;
+      if (!gaze || !Number.isFinite(gaze.yaw + gaze.pitch)) return;
+      // At once, not on the next `animateBody`: photo mode stops that, and the head is in its picture.
+      headYaw = wrapAngle(gaze.yaw);
+      headPitch = clamp(gaze.pitch, -1.2, 1.4);
+      rig.head.rotation.y = headYaw;
+      rig.head.rotation.x = headPitch;
+    },
+    sway,
     makeGhost(color = PALETTE.glass) {
       // Every ghost draws the same merged copy of the rig; it is built when the first one is asked for.
       ghostGeometry ??= buildGhostGeometry();
       return createGhost(ghostGeometry, color);
     },
+    wear(next, opts) {
+      rig.outfit.wear(next, opts?.cut === true || ctx.reducedMotion || ctx.state.paused || stowed);
+    },
+    get outfit() {
+      return rig.outfit.state;
+    },
     fixedUpdate,
     update,
     dispose() {
       for (const off of unsubscribe) off();
+      pushes.length = 0;
       world.removeVehicleController(vehicle);
       physics.remove(handle);
       effects.dispose();

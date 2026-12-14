@@ -51,6 +51,22 @@ export function rand(min: number, max: number): number {
   return min + Math.random() * (max - min);
 }
 
+/**
+ * The tuning tones ('dial' and 'carrier' in loops.ts) are given their pitch as a number from
+ * 0 to 1: two octaves up from A3, even by pitch. Whoever steers them turns a frequency into
+ * that number here, so both ends agree on the range.
+ */
+const TUNER_LOW_HZ = 220;
+const TUNER_OCTAVES = 2;
+
+export function tunerHz(tone: number): number {
+  return TUNER_LOW_HZ * 2 ** (TUNER_OCTAVES * clamp(tone, 0, 1));
+}
+
+export function tunerTone(hz: number): number {
+  return clamp(Math.log2(Math.max(hz, 1) / TUNER_LOW_HZ) / TUNER_OCTAVES, 0, 1);
+}
+
 /** Frame-rate independent one-pole smoothing factor for a time constant in seconds. */
 export function approach(dt: number, timeConstant: number): number {
   return 1 - Math.exp(-dt / timeConstant);
@@ -70,35 +86,103 @@ export function createNoiseBuffer(ctx: BaseAudioContext, seconds = 2): AudioBuff
  * a low-pass would have thrown nearly all of white noise away. The stream runs on past the end
  * and that run-on is folded into the start, so the loop has no step in it; in a signal this
  * slow a step would tick once every turn.
+ *
+ * Made in slices (`step`), so a world that rumbles can have it ready without one long frame;
+ * `createRumbleBuffer` runs the same steps in one go.
  */
-export function createRumbleBuffer(ctx: BaseAudioContext, seconds = 4): AudioBuffer {
-  const rate = ctx.sampleRate;
-  const length = Math.floor(rate * seconds);
-  const overlap = Math.floor(rate * 0.25);
-  const buffer = ctx.createBuffer(1, length, rate);
-  const data = buffer.getChannelData(0);
-  const runOn = new Float32Array(overlap);
-  // The leak stops the wander below about 24 Hz: it would use up headroom and never be heard.
-  const leak = 1 - (2 * Math.PI * 24) / rate;
-  let value = 0;
-  for (let i = 0; i < length + overlap; i++) {
-    value = value * leak + (Math.random() * 2 - 1);
-    if (i < length) data[i] = value;
-    else runOn[i - length] = value;
+export class RumbleBuilder {
+  private readonly length: number;
+  private readonly overlap: number;
+  private readonly data: Float32Array<ArrayBuffer>;
+  private readonly runOn: Float32Array;
+  private readonly leak: number;
+  private value = 0;
+  private peak = 0;
+  private pass = 0;
+  private at = 0;
+  private result: AudioBuffer | null = null;
+
+  constructor(
+    private readonly ctx: BaseAudioContext,
+    seconds = 4,
+  ) {
+    const rate = ctx.sampleRate;
+    this.length = Math.floor(rate * seconds);
+    this.overlap = Math.floor(rate * 0.25);
+    this.data = new Float32Array(this.length);
+    this.runOn = new Float32Array(this.overlap);
+    // The leak stops the wander below about 24 Hz: it would use up headroom and never be heard.
+    this.leak = 1 - (2 * Math.PI * 24) / rate;
   }
-  let peak = 0;
-  for (let i = 0; i < length; i++) {
-    if (i < overlap) {
-      // Equal power: the two stretches are unrelated noise.
-      const t = i / overlap;
-      data[i] = data[i] * Math.sqrt(t) + runOn[i] * Math.sqrt(1 - t);
+
+  /**
+   * Do the next slice (well under a millisecond). True when the buffer is ready. Three passes
+   * over the samples, each cut the same way: make the noise, fold the run-on into the start
+   * and find the peak, then scale to full level.
+   */
+  step(samples = 32768): boolean {
+    if (this.result) return true;
+    const { data, runOn, length, overlap } = this;
+    const from = this.at;
+    if (this.pass === 0) {
+      const total = length + overlap;
+      const end = Math.min(total, from + samples);
+      const leak = this.leak;
+      let value = this.value;
+      for (let i = from; i < end; i++) {
+        value = value * leak + (Math.random() * 2 - 1);
+        if (i < length) data[i] = value;
+        else runOn[i - length] = value;
+      }
+      this.value = value;
+      this.advance(end, total);
+    } else if (this.pass === 1) {
+      const end = Math.min(length, from + samples);
+      let peak = this.peak;
+      for (let i = from; i < end; i++) {
+        if (i < overlap) {
+          // Equal power: the two stretches are unrelated noise.
+          const t = i / overlap;
+          data[i] = data[i] * Math.sqrt(t) + runOn[i] * Math.sqrt(1 - t);
+        }
+        const magnitude = Math.abs(data[i]);
+        if (magnitude > peak) peak = magnitude;
+      }
+      this.peak = peak;
+      this.advance(end, length);
+    } else {
+      const end = Math.min(length, from + samples);
+      const scale = this.peak > 0 ? 1 / this.peak : 1;
+      for (let i = from; i < end; i++) data[i] *= scale;
+      this.advance(end, length);
+      if (this.pass > 2) {
+        const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+        buffer.copyToChannel(data, 0);
+        this.result = buffer;
+        return true;
+      }
     }
-    const magnitude = Math.abs(data[i]);
-    if (magnitude > peak) peak = magnitude;
+    return false;
   }
-  const scale = peak > 0 ? 1 / peak : 1;
-  for (let i = 0; i < length; i++) data[i] *= scale;
-  return buffer;
+
+  private advance(end: number, total: number): void {
+    if (end < total) {
+      this.at = end;
+    } else {
+      this.at = 0;
+      this.pass++;
+    }
+  }
+
+  /** The finished buffer: whatever is left to do is done now. */
+  get buffer(): AudioBuffer {
+    while (!this.result) this.step(1 << 30);
+    return this.result;
+  }
+}
+
+export function createRumbleBuffer(ctx: BaseAudioContext, seconds = 4): AudioBuffer {
+  return new RumbleBuilder(ctx, seconds).buffer;
 }
 
 /**
