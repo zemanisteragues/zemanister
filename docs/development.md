@@ -206,6 +206,7 @@ back, so the next visit without the parameter is as it was.
 | `zone` | a zone id (`ZONE_IDS`) | The visit starts at that zone's spawn. If the zone is on another world, that world is loaded behind the loading card, the place is built and the ground round it is warmed first. An unknown id is ignored with a console warning. Beside the college link, `zone` has the last word | `startAt` in `src/main.ts` |
 | `cam` | `yaw,pitch,distance` (degrees, degrees, metres) | Pins the orbit camera: `ctx.cameraRig.setDebugView` | `src/main.ts` |
 | `view` | `page` | Opens the written page view at load. The UI also writes and removes this parameter itself as the page view is opened and closed | `src/ui/index.ts` |
+| `for` | `recruiter` | Starts the 90-second Moon portfolio tour when driving begins. Each of the five stops gets 18 seconds of driving time. Menus, demos and travel curtains hold the clock | `src/ui/route.ts` |
 | `for` | `college` | The college visit: it starts on Ceres at `COLLEGE_ZONE`, a ship stands on the pad there, and the UI greets with a welcome of its own. `adoptCollegeLink` also sets `rocket` to the full count unless the address gives one, because only a complete lander lets a ship stand on another world. Ceres's pack then also installs the reader's checklist (`ceres:checklist`) | `src/core/college.ts`, `src/main.ts`, `src/core/game.ts`, `src/ui/index.ts`, `src/ui/checklist.ts`, `src/worlds/ceres/pack.ts` |
 | `#college` | the URL fragment | The same as `?for=college`. `adoptCollegeLink` turns it into `for=college` in `ctx.params`, so everything afterwards asks `isCollegeVisit(ctx.params)` | `isCollegeLink` in `src/core/college.ts` |
 | `rocket` | a number from 0 to `ROCKET.stages.length` | How many sections of the Moon lander stand at the start of this visit, whatever was kept from the last one. With the full count both ships fly. It is never written back to storage | `src/world/flight/index.ts` |
@@ -423,6 +424,13 @@ interface), and most headers repeat it under `DEBUG`.
 | `audio` | `src/audio/audio.ts` | `score` (`ScoreDebug`: what the generated score is doing and why, with `set(level)`, `pin(energy)`, `seed(value)`, `preview(world)`, `stall(on)`, `only(stem)`, `sound(stem, on)`, `levelTable()`, `tune(key, value)`, `describe(world)`, `plan(world, energy, bars, seed)`, `render(...)`), `levels()`, `info()`, `trims()`, `gains()`, `trim(key, value)`, `renderPad(world)` |
 | `ghosts` | `src/core/ghosts.ts` | `ids`, `shown`, `show(on)`, `storage`, `reads`, `built`, `object`, `kept(id)`, `chars`, `recording`, `replay`, `poseAt(id, t)`, `plant(id, points, seconds, value?)`, `clear(id?)`, `flush()`, `failWrites(count)`, `counts`, `start(id)` |
 | `companion` | `src/world/companion.ts` | `idle(seconds)`, `emote(kind)` |
+| `route` | `src/ui/route.ts` | Portfolio tour activity, stop index, elapsed seconds at this stop and completion count |
+| `demos` | `src/ui/projectDemos.ts` | Current project id (`active`) and number of demos opened |
+| `album` | `src/ui/album.ts` | Mission start, completed worlds, photos, temporary storage and counts of postcards and journals |
+| `garage` | `src/ui/garage.ts` | `open`, current `setup`, `stored` and fitted `springRate` |
+| `studio` | `src/ui/studio.ts` | Notes, plays, scratches, playback state, cursor and tempo |
+| `weather` | `src/world/weather.ts` | Mode per world, current climate, time, strength, wind and thunder count |
+| `hunt` | `src/ui/hunt.ts` | Number of recovered letters (`found`) and whether the visitor is waiting for the developer room |
 | `mark` | `src/world/mark.ts` | The planting (`MarkDebug`): `state`, `list(world?)`, `soil(x, z)`, `find(x, z, radius?, species?)`, `plant(at?)`, `dig(id)`, `age(id, days)`, `clock(days)`, `welcome(daysAway?)`, `audit()`, `clear()` |
 | `outfit` | `src/core/outfit.ts` | The liveries (`OutfitDebug`): `state()`, `choose(partial)`, `wear(partial)`, `reset()`, `rover`, `colors()`, `ranges()`, `measure()`, `liveries()`, `say()` |
 | `tour` | `src/core/tour.ts` | The Grand Tour (`TourDebug`): `state()`, `marks()`, `arm()`, `disarm()`, `end(reason?)`, `touch()`, `set(to)`, `plant(order, splits)`, `forget()`, `suggest(here?, done?)`, `route(here?, done?, passages?)`, `ghost`, `plantLeg(world, t0, points)`, `plantFlight(t0, points)`, `counts`, `draws` |
@@ -438,6 +446,7 @@ must be built first.
 | `zone:launch` | `src/world/zones/launch.ts` | `ops`, `berths`, `furniture`, `mode`, `next`, `onPlate`, `arm`, `board`, `watching`, `view`, `standing` | boot |
 | `zone:playground`, `zone:contact` | `src/world/zones/playground.ts`, `src/world/zones/contact.ts` | `draws`; the playground also `toys` | boot |
 | `moon:bughunt` | `src/world/zones/bughunt/index.ts` | `bugs`, `board`, `file(id)`, `reset()` | boot |
+| `moon:lab` | `src/worlds/moon/pack/lab.ts` | The developer room's `active` state, `gravity`, `exploded`, `chimes` and `pads` | Moon pack |
 | `moon:meteors`, `mercury:meteors` | `src/world/meteors/index.ts` | The meteor shower of that world (`MeteorDebug`): `phase`, `wait`, `clock`, `free`, `why`, `showers`, `landed`, `dug`, `fresh`, `storage`, `ahead`, `rocks`, `last`, `sites`, `stones`, `look`, `kick(distance, big)`, `test(x, z, radius?)`, `find(x, z, search?)`, `start(opts?)`, `strike(x, z, opts?)`, `quiet(on)`, `settle()`, `forget()` | boot; world |
 | `mars:mesa` | `src/world/mars/mesa.ts` | `medals`, `lip`, `start`, `pads`, `phase`, `again`, `breaks`, `breakables`, `center` | world |
 | `mars:dunes` | `src/world/mars/dunes.ts` | `samples`, `plate`, `medals`, `poles`, `mode`, `again`, `remaining()`, `start()` | world |
@@ -586,10 +595,10 @@ with `rocket=<count>` (section 2) for that.
 
 ## 4. The scripts in `scripts/`
 
-Twenty-four Node scripts drive the game from outside. Three of them are general tools,
+Twenty-eight Node scripts drive the game from outside. Three of them are general tools,
 `scripts/shot.mjs` (screenshots and scripted drives), `scripts/perf.mjs` (the performance lap)
-and `scripts/seam.mjs` (the carry round a world's edge). The other twenty-one each check one
-feature against what its code says it does. Every one of them launches a REAL browser
+and `scripts/seam.mjs` (the carry round a world's edge). The other twenty-five check one or
+more features against what their code says they do. Every one of them launches a REAL browser
 (headless Google Chrome through `playwright-core`), opens a page of a running server, waits
 for `window.__zemanister.ready` and then works through `window.__zemanister`. None of them
 starts a server: start one first.
@@ -783,9 +792,9 @@ Exit code: 0 passed; 1 a check failed or a run was not driven; 2 the script itse
 Limits: as for the perf lap, no real GPU and noisy timings. A stepped game is paused, so the
 stream builds at the curtain's allowance, not the drive's.
 
-### The twenty-one feature checks
+### The twenty-five feature checks
 
-Each of these checks one feature in a running game and FAILS when an expectation is not met.
+Each checks a running game and FAILS when an expectation is not met.
 They share one shape, which the header of each states in full:
 
 - **What is built and why** is not in the script: the header names the source files that say
@@ -838,6 +847,10 @@ They share one shape, which the header of each states in full:
 | `scripts/checklist.mjs` | The reader's checklist on the college link, and that an ordinary visitor sees nothing of it | `systems['ceres:checklist'].debug`, `systems['ceres:checklist-board'].debug` | `--only`: `plain`, `first`, `read`, `pointer`, `whole`, `away`, `calm`, `page`, `budget`, `layouts`, `words` | sets `for=college`, `checklist=drafts`, `motion=reduced`, `view=page` where a group needs them |
 | `scripts/mark.mjs` | The planting: the offer, what is kept and how it grows, when a planted thing gives way, digging up, what it costs | `systems.mark.debug` | `--only`: `offer`, `law`, `firm`, `tender`, `many`, `no`, `dig`, `worlds`, `budget`, `wild`, `carry`, `back`, `store`, `moved`, `calm`, `ui`, `off`, `view`, `ship`, `places`, `spurt`, `others` | sets `companion`; the Moon's bound on draw calls is the tier's |
 | `scripts/exhibits.mjs` | Chapter exhibits, physical contact, HUD and spoken text, sound, page focus and removal | `systems['<world>:exhibit'].debug`, `drive`, `step`, `unload` | `--only mars,earth` selects worlds | `--reduced` requests reduced motion and `--out` saves each HUD view |
+| `scripts/demos.mjs` | Six Hangar Row demos, project links and menu access | `teleport`, project pads, tool controls | All bays | `--mobile`, `--reduced`, `--out` for screenshots |
+| `scripts/travel.mjs` | Mercury's photo missions, saved photos, postcards and travel journal | `systems.album.debug`, photo mode | All | `--out` for pictures and downloads |
+| `scripts/garage.mjs` | Rover customisation, suspension and saved setup | `systems.garage.debug`, fitted meshes and springs | Garage | `--quality`, `--reduced`, `--out` |
+| `scripts/tools.mjs` | Sound studio, portfolio tour, passing weather, signal hunt and developer room | The `studio`, `route`, `weather`, `hunt` and `moon:lab` systems | Rover tools | See script header |
 | `scripts/workshop.mjs` | The workshop on Ceres: the yard and its pads, the warm-up, the six levers, the breaker, the seed dial, what it costs | `systems['ceres:workshop'].debug` | `--only`: `built`, `budget`, `warm`, `wire`, `leave`, `shapes`, `meters`, `bend`, `cells`, `glow`, `low`, `seed`, `away`, `tier`, `calm`, `mobile`, `unload`, `ships`, `college`, `moon`, `hop`, `serial` | `--quality` also takes `all`; `--base <file>` (earlier measurements, printed beside, not judged) |
 
 The diagram groups the scripts by subject and shows which feature checks hand a lap or a
@@ -870,6 +883,10 @@ flowchart LR
     outfit["scripts/outfit.mjs"]
     ghost["scripts/ghost.mjs"]
     music["scripts/music.mjs"]
+    garage["scripts/garage.mjs"]
+    photos["scripts/travel.mjs"]
+    demos["scripts/demos.mjs"]
+    rovertools["scripts/tools.mjs"]
   end
   subgraph ground["On the ground of a world"]
     wave["scripts/wave.mjs"]
@@ -1227,6 +1244,29 @@ A row or an arc of boards (model: `src/worlds/saturn/pack/notes.ts`,
 For a world's chapter about the owner use `makeChapterBoards(ctx, world, port.spots.boards)`
 inside the port's site, as `src/worlds/ceres/pack.ts` does. It takes its words from the
 content and marks a placeholder by itself.
+
+#### Rover tools and the second action on a pad
+
+Press **T** while driving or choose **Pause → Tools**. The modal in `src/ui/tools.ts`
+shares the other dialogs' input lock, keyboard focus, gamepad navigation and pause
+behaviour. **All tools** returns to the menu. Escape backs out one level. Each tool
+registers with `registerTool(ctx, tool)` after UI creation. Its `mount` builds the controls
+and can return a function to release listeners and timers on close or when switching
+tools. Call the removal function returned by `registerTool` when disposing the system.
+
+A pad can keep its primary interaction and offer a second action with
+`secondary: { label, activate }`. To open a particular tool, emit `ui:tool` with
+`{ id, detail }`. The following are the tool ids.
+
+| Tool | What to try |
+| --- | --- |
+| `demos` | Drive to a Moon project pad or pick a bay in the dialog. The project id in `detail` selects the demo. Property and message data are illustrative, the task list lives only for this visit, and the editor works on sample text. The site's bay still offers the Workshop trip to Ceres and now also compares ideal rover hops using the worlds' gravity and hop heights. |
+| `route` | Follow two project stops, skills, experience and contact on the Moon. The clock runs only during play. Try a demo, move ahead or end early. |
+| `album` | Start photo missions at Mercury's tripod. Frame each subject and keep the shot. The journal keeps one chosen image per world and exports journal pages and postcards as PNGs. |
+| `garage` | Try wheels, spring settings, boost trails, headlight colours and cockpit trims. Earned paints and accessories still belong to the passport. |
+| `music` | Play the guitar and scratch the record. The 16-step loop stores visitor-entered notes and strokes locally. The system id is `studio`. |
+| `weather` | Choose how often to encounter thunderstorms on Earth, sandstorms on Mars and snow on Pluto. The same gust drives the particles and pushes the rover. |
+| `hunt` | Inspect the five objects in clue order to unlock a trip to the hidden developer room on the Moon (`moon:lab`). |
 
 #### Objects beside the chapter boards
 

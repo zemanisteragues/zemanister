@@ -22,6 +22,10 @@ medals, records and ghosts of the best run, a passport of stamps that repaints t
 grand tour of all the worlds, a photo mode, a view from the rover's seat, a generated score
 for each world and a companion creature.
 
+Press **T** while driving or choose **Tools** in the pause menu. The rover tools cover
+project demos, a 90-second portfolio tour, the travel journal and photo missions, the
+garage, guitar and vinyl, weather and the signal hunt that leads to the developer room.
+
 Vite, TypeScript, three.js and Rapier. No server, no database, no asset files: every model,
 texture and sound is generated in code. About 240,000 lines.
 
@@ -138,13 +142,15 @@ node scripts/ships.mjs --url "http://localhost:5191/" --only played --out /tmp/s
   system. The full reference is in [development.md](development.md).
 - The scripts, one per feature: `lens`, `wormhole`, `wave`, `dock`, `ghost`, `outfit`,
   `finale`, `ships`, `solo`, `ring`, `cockpit`, `music`, `tour`, `orbit`, `message`,
-  `meteors`, `hop`, `checklist`, `mark`, `workshop`, `exhibits` and three general ones, `shot`
+  `meteors`, `hop`, `checklist`, `mark`, `workshop`, `exhibits`, `demos`, `travel`, `garage`,
+  `tools` and three general ones, `shot`
   (a picture), `perf` (a lap against the budgets), `seam` (the carry round a world, one fixed
   step at a time). Each takes `--url` (there is no default, and port 5173 is refused), most
   take `--only` and `--out`. Several run for ten minutes or more.
 - Useful URL parameters: `autostart=1`, `mute=1`, `q=low|medium|high`, `zone=<id>`,
-  `motion=reduced`, `companion=0`, `for=college`, `rocket=0..3` (how much of the lander is
-  stacked). All of them are listed in [development.md](development.md).
+  `motion=reduced`, `companion=0`, `for=college`, `for=recruiter` (the portfolio tour),
+  `rocket=0..3` (how much of the lander is stacked). All of them are listed in
+  [development.md](development.md).
 - Stop your server when you are done, and confirm the owner's on 5173 is still running.
 - **What scripts cannot tell you.** Headless Chrome has no real GPU, so GPU time is not
   measured. Nobody has yet played this by hand on a phone, in Safari or Firefox, with a
@@ -159,6 +165,10 @@ node scripts/ships.mjs --url "http://localhost:5191/" --only played --out /tmp/s
 | What exists in a world (places, activities, sky, ground, feel, sound) | `src/worlds/<id>/*.ts` |
 | What a world builds and does | `src/worlds/<id>/pack.ts` and `pack/` |
 | The inspectable objects beside chapter boards | `src/world/dress/exhibit.ts` and `src/worlds/<id>/pack/exhibit.ts` |
+| Rover tools and the short portfolio tour | `src/ui/tools.ts`, `src/ui/route.ts`, `src/ui/projectDemos.ts`, `src/ui/projects/` |
+| Photo missions, postcards and journal | `src/ui/album.ts`, `src/ui/albumPrint.ts` |
+| The garage, sound studio, weather and signal hunt | `src/ui/garage.ts`, `src/ui/studio.ts`, `src/world/weather.ts`, `src/ui/hunt.ts` |
+| The hidden developer room | `src/worlds/moon/pack/lab.ts` (`moon:lab`) |
 | The Moon's places | `src/world/zones/` |
 | Mars's places and colony | `src/world/mars/` |
 | The Wheel and its roll | `src/worlds/wheel/`, `src/core/ring.ts`, `src/contract/ring.ts` |
@@ -223,7 +233,9 @@ This section goes stale first. Check the code and the owner before relying on it
   dock, the orbit and the played finale; the wormhole; the wave on Earth; trips by ship and
   the rover's own flight; ghosts, liveries, the tour; the college world, its checklist and
   the workshop; planting; meteor showers; the stair off Ceres; the seat; photo mode; the
-  companion.
+  companion. Rover tools add six project demos, a five-stop portfolio tour, the garage,
+  three photo missions with journal and postcard exports, a music loop, moving weather
+  and a signal hunt that opens the Moon's prototype bay.
 - Nine written chapters have inspectable objects at the landing place. The Moon presents
   the owner's work in its places. Ceres and Saturn still have placeholder chapters.
 - **Waiting on the owner:** the text of every college section, the remaining chapters and
@@ -233,7 +245,12 @@ This section goes stale first. Check the code and the owner before relying on it
 - **Not yet verified by a person:** see the end of section 5.
 - **Known tight spot:** the Moon is the busiest world; its busiest view stands near its
   draw-call budget, and anything added there must be measured with `scripts/perf.mjs`.
-- **Over budget on the lower tiers, limits not raised.** On the top tier all thirteen worlds
+- **Mars after the terrain and exhibit work.** With the automatic weather forecast and
+  no ship on the pad, a 40-second medium lap peaked at 156 calls and 320,568 triangles.
+  The four spawn points reached 173 calls and 327,550 triangles. The budget remains
+  180 calls and 400,000 triangles. Use `scripts/tools.mjs --only weather` for a check at
+  full storm strength and `scripts/perf.mjs` for the lap and views.
+- **Earlier measurements, before the terrain and exhibit work.** On the top tier all thirteen worlds
   are inside their rows, with and without a ship on the pad. Without a ship: on the medium
   tier Mars's views from the base and the dunes read 184 draw calls of 180; on the low tier
   the Moon's views from the garden and the gym read about 283,000 and 281,000 triangles of

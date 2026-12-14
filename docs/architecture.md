@@ -62,7 +62,7 @@ There are three ways from one world to another, and a fourth between two of them
 
 Places on the worlds show the owner's portfolio (projects, skills, experience, contact), one chapter about the owner per world, and a college application. Round them are activities with records and medals and the ghosts of the visitor's best runs, a passport with one stamp per world (the stamps earn the rover its paints and fittings), a Grand Tour timed over every world, a generated score under each world's sound, seeds the visitor plants that grow between visits, a photo mode, a view from the rover's own seat, and a companion creature that travels with the rover. Everything the 3D world says is also available as the page view.
 
-Every model, texture and sound is made in code. There is no backend. The only code an ordinary visit fetches after the first load is a world's pack, by dynamic import (the review labs behind `?lifelab`, `?soundlab` and `?streamlab` are fetched the same way, only when asked for), and everything the site remembers is kept in the browser's `localStorage` (see [data-model.md](data-model.md)).
+Every model, texture and sound is made in code. There is no backend. Dynamic imports bring in world packs as needed and the project demos the first time a visitor opens one. The review labs behind `?lifelab`, `?soundlab` and `?streamlab` load the same way. The browser's `localStorage` keeps progress and preferences (see [data-model.md](data-model.md)), including the rover setup, the visitor's music loop and the photos they choose to keep.
 
 ### The stack
 
@@ -405,6 +405,8 @@ The loading card is part of the `#boot` shell in `index.html`, adopted by `src/u
 | 15 | `outfit` | Painting the rover | `createOutfit` | none |
 | 16 | `tour` | Winding the tour clock | `createTour` | none |
 
+After the Grand Tour, `src/main.ts` calls `game.add` for `route`, `demos`, `album`, `garage`, `studio`, `weather` and `hunt`, in that order. They register their tools without adding loading steps. The portfolio tour (`route`) has its own clock for five stops on the Moon. The Grand Tour (`tour`) keeps time across worlds.
+
 The flight's step builds more than one thing. Its factory in `src/main.ts` calls `makeLander`, `makeLiner`, `createSpace` and `createPadEffects` and passes them, with `createSolo`, to `createFlight`. All of it is built before `ctx.rover`, `ctx.cameraRig` and `ctx.audio` exist, so none of those modules touches them in its factory's body.
 
 The order is not arbitrary. A factory may rely only on what was installed before it, and the order of installing is also the order of stepping:
@@ -567,7 +569,7 @@ flowchart TD
   u2["ui<br/>added first by src/main.ts"]
   u3["input, sky, terrain, water, flight<br/>installed before the home pack"]
   u4["The worlds block<br/>the home pack's systems, then each world loaded later,<br/>by order of loading and then by the pack's own order"]
-  u5["rover, camera, edge, lean, ring, audio,<br/>ghosts, companion, mark, outfit, tour<br/>installed after the home pack"]
+  u5["rover, camera, edge, lean, ring, audio,<br/>ghosts, companion, mark, outfit, tour,<br/>route, demos, album, garage, studio, weather, hunt<br/>installed after the home pack"]
   u6["Review aids, only when asked for<br/>gallery, rocketlab, lifelab, soundlab"]
   u7["interactions, breakables, farcull<br/>added by game.start, farcull last"]
   u1 --> u2
@@ -1589,6 +1591,7 @@ flowchart TD
   banner["Zone banner, checklist marker<br/>and countdown numerals"]
   farmark["Bracket on something far off<br/>fed by the ui mark event"]
   pause["Pause and help<br/>pause.ts"]
+  rovertools["Rover tools<br/>tools.ts"]
   mapd["Map and fast travel<br/>map-dialog.ts, travel.ts, worlds.ts"]
   rec["Records<br/>records.ts"]
   choose["Destination chooser<br/>chooser.ts, worlds.ts"]
@@ -1611,6 +1614,7 @@ flowchart TD
   hud --> banner
   hud --> farmark
   dialogs --> pause
+  dialogs --> rovertools
   dialogs --> mapd
   dialogs --> rec
   dialogs --> choose
@@ -1620,13 +1624,14 @@ flowchart TD
 
 | Piece | File | What it does |
 | --- | --- | --- |
-| Start screen | `src/ui/start.ts` | Adopts the `#boot` shell: the loading card, then the Start button |
+| Start screen | `src/ui/start.ts` | Adopts the `#boot` shell, replacing the loading card with **Start driving**, the portfolio tour and the page link |
 | College welcome | `src/ui/college.ts` | On the college link, the dialog that takes the loading card's place and carries the Start button; also the Application block of the page view and the row that copies the link |
 | HUD | `src/ui/hud.ts` | The always-on layer while driving: identity, toolbar, speed and boost, the minimap, control hints. It writes to the DOM only when a shown value changes. A trip is played with it up, and three things in it are for trips: the helm's hints, a bracket on something far off (`ui:mark`), and a minimap that reads open space |
 | Seat marks | `src/ui/seat.ts` | The inside of the rover's head, drawn over the picture and under every panel while the picture is from the seat: a brim, two cheeks, a level line and a bearing tape. No draw call in the 3D world |
 | Map | `src/ui/map.ts`, `src/ui/map-dialog.ts` | A north-up map of one world on a 2D canvas, drawn from the world's data alone, loaded or not. The dialog adds a list of places for keyboard and screen readers |
-| Card | `src/ui/card.ts` | What the rover is next to: a full card when the interactable carries one (`CardData`), otherwise a prompt. The prompt is a real button |
+| Card | `src/ui/card.ts` | The prompt and any `CardData` for the object in reach. An interactable with `secondary` offers a second button, such as **Photo missions** at the Mercury camera |
 | Modal | `src/ui/modal.ts` | The shell every dialog uses: labelled, focus kept inside |
+| [Rover tools](README.md#rover-tools) | `src/ui/tools.ts` | One dialog for the tools registered with `registerTool`. **T** or **Tools** in the pause menu opens the list. A `ui:tool` request can open a specific entry. Leaving the entry runs the cleanup returned by its `mount` |
 | Pause and help | `src/ui/pause.ts` | Controls for every device, settings, fast travel, the way to the other dialogs and to the page view |
 | Travel list and world picker | `src/ui/travel.ts`, `src/ui/worlds.ts` | The places of one world as tiles; every world as a bead on one string. The picker serves the chooser, the map and the pause menu |
 | Destination chooser | `src/ui/chooser.ts` | "Where to?", asked before anything of a trip has begun: from a pad aboard a ship, or from the launch plate for the rover's own flight. By ship it also offers the long way round |
@@ -1636,7 +1641,8 @@ flowchart TD
 | Rover panel | `src/ui/outfit.ts` | In the passport: what the stamps have earned the rover and what the visitor has it wear, as native radios and switches |
 | Planted panel | `src/ui/mark.ts` | In the passport: what the visitor has planted on the worlds. Read-only |
 | Checklist | `src/ui/checklist.ts` | On the college link: the HUD's marker (fed by `ui:checklist`), a row in the pause menu, and the page view's list |
-| Photo mode | `src/ui/photo.ts` | The world stands still, the HUD makes way, the camera is the visitor's; Save hands over a PNG |
+| Photo mode | `src/ui/photo.ts` | The world stands still and the HUD makes way. **Save** hands over a full-size PNG. **Keep in album** passes the frame to the journal |
+| Travel journal | `src/ui/album.ts`, `src/ui/albumPrint.ts` | Checks mission subjects against the camera frame, keeps a smaller image per world and draws postcards and a journal for export |
 | Readout | `src/ui/readout.ts` | A small standing panel fed by `ui:readout` every frame; it goes by itself when it is not fed |
 | Toasts | `src/ui/toasts.ts` | The zone banner, the weak-signal warning, short notices |
 | Activity HUD | `src/ui/activity.ts` | Countdown numerals, the run panel and the result, from the `activity:*` events |
@@ -1650,7 +1656,7 @@ flowchart TD
 `src/ui/index.ts` is mostly about one question: who owns the screen and the controls right now. Besides the world itself there are these owners, and only one at a time:
 
 1. The start screen (or the college welcome).
-2. A modal dialog: pause, map, records, the destination chooser, the passport. The game is paused.
+2. A modal dialog for pause, the map, records, the destination chooser, the passport or rover tools. The game is paused.
 3. The page view. The game is paused and the canvas is hidden, so the world is not drawn.
 4. A cinematic. The game keeps running; the HUD makes way for letterbox bars. Only the black hole's finale in its directed form is one.
 5. A quick trip behind its curtain (`ctx.state.transit`).
@@ -1662,13 +1668,13 @@ A trip between worlds is not an owner. It is played with the HUD up: `flight:hel
 
 ### How the interface talks to the game
 
-The interface and the game are coupled by events and by a small number of direct calls. The interface never reaches into a system's internals, and the world's systems draw no interface of their own: what they want shown they ask for with a `ui:*` event. (The DOM outside `src/ui` is the touch controls, which belong to the input, and one review aid: the mixing desk behind `?soundlab`.)
+The interface and the game communicate through events and a small number of direct calls. Packs ask for a card, a chapter or a tool through interactions and `ui:*` events. The weather system in `src/world/weather.ts` registers its own controls in the shared tools dialog. The input system owns the touch controls, and `?soundlab` has its own mixing desk.
 
 | Direction | How | Examples |
 | --- | --- | --- |
 | Game to interface | The interface listens | `load:progress`, `ready`, `zone:enter`, `interact:focus`, `interact:blur`, `rover:signal`, `rover:respawn`, `world:change`, `world:load`, `world:unlock`, `site:state`, `activity:*`, `cine:*`, `flight:choose`, `flight:helm`, `flight:trip`, `tour:*`, `quality:change`, `audio:mute`, `companion:change`, `ghost:change`, `music:change`, `view:change`, `prop:break` |
-| Anything to interface | A request event | `ui:notice`, `ui:readout`, `ui:checklist`, `ui:mark`, `ui:page`, `ui:chapter`, `ui:travel` |
-| Interface to game | It emits | `start`, `pause`, `action:interact`, `action:mute`, `action:reset`, `cine:skip`, `flight:chosen`, `rover:travel`, `ui:transit`, `tour:order`, `companion:show`, `ghost:show`, `music:set`, `view:set` |
+| Anything to interface | A request event | `ui:notice`, `ui:readout`, `ui:checklist`, `ui:mark`, `ui:page`, `ui:chapter`, `ui:travel`, `ui:tool` |
+| Interface to game | It emits | `start`, `pause`, `action:interact`, `action:mute`, `action:reset`, `cine:skip`, `flight:chosen`, `rover:travel`, `ui:transit`, `tour:order`, `companion:show`, `ghost:show`, `music:set`, `view:set`, `lab:enter` |
 | Interface to game | Direct calls on the context | `ctx.quality.set`, `ctx.worlds.load`, `ctx.worlds.prefetch`, `ctx.worlds.site(id)?.ensure()`, `ctx.stream.warm`, `ctx.rover.teleport`, `ctx.cameraRig.setPhotoView`, and reads of `ctx.activities`, `ctx.breakables`, `ctx.interactions`, `ctx.flight` and `ctx.state` (of which it writes `inputLocked`, `transit` and `photo`) |
 | Interface and game alike | The keepers | `passport`, `tour`, `outfit`, `marks` and `checklist` are imported by name and read without a game ([section 4](#4-the-game-context-systems-and-events)). Two of them are also written from the interface: the Rover panel sets the visitor's choice (`outfit.setPaint`, `outfit.setFitting`), and the checklist's buttons mark and forget cards |
 
@@ -1679,7 +1685,7 @@ Two exchanges are worth knowing by name; both are specified on their events in `
 
 ### Styles
 
-- Each part of the interface has a stylesheet in `src/ui/styles/`. Most are imported by `src/ui/index.ts`; the pieces that came later bring their own (`src/ui/seat.ts`, `src/ui/tour.ts`, `src/ui/outfit.ts`, `src/ui/mark.ts`, `src/ui/checklist.ts`), so that nothing else in the interface knows of them but what holds them. The touch controls have their own, `src/input/touch.css`.
+- Most stylesheets live in `src/ui/styles/`. The journal, garage and project demos import `src/ui/album.css`, `src/ui/garage.css` and `src/ui/projects/demos.css` beside their own code. The touch controls have their own, `src/input/touch.css`.
 - Colours and fonts are CSS custom properties. `applyTheme` (`src/ui/theme.ts`) sets them from `PALETTE` and `FONTS`, so the code stays the source; `index.html` carries a static copy for the first paint.
 - The root element carries the state the stylesheets switch on: classes for the layout (`is-top`, for touch devices and small windows, hangs everything from the top edge so the lower corners stay free for the touch controls) and for reduced motion (`is-reduced`), and data attributes for the input device, the view, the quality tier, whether a card, a run, a cinematic or photo mode is showing, and whether the picture is from the rover's seat.
 - Nothing that sits over a canvas that is still being redrawn is blurred: the HUD's panels, the touch controls, the cinematic layer and photo mode use no backdrop blur, because blurring a full-screen WebGL canvas every frame costs phones dearly. The overlay of dialogs does blur what is behind it, since the world is paused there, except on the low tier.

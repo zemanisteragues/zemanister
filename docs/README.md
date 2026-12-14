@@ -18,6 +18,7 @@ TypeScript type, constant data in the code, or a value kept in the visitor's bro
 
 | If you want to | Read |
 | --- | --- |
+| Try the tour, the project demos or a photo mission | [Rover tools](#rover-tools) |
 | Understand how the whole thing is put together | [architecture.md](architecture.md) |
 | See what kinds of thing exist and how they refer to each other (the ER diagrams) | [data-model.md](data-model.md) |
 | See where data comes from and where it goes (the DFDs) | [data-flow.md](data-flow.md) |
@@ -25,6 +26,47 @@ TypeScript type, constant data in the code, or a value kept in the visitor's bro
 | Look up one of the thirteen worlds | [worlds.md](worlds.md) |
 | Run, test or change the project | [development.md](development.md) |
 | Take over the work as an agent or a new engineer | [AGENT-NOTES.md](AGENT-NOTES.md) |
+
+## Rover tools
+
+For a quick look around, choose **90-second tour** on the start screen, then **Start tour**.
+Add `?for=recruiter` to the site address to make the tour the main start button.
+Once you're driving, press **T** or pause and choose **Tools**. Use **All tools** to go
+back to the list. On a gamepad, use the direction pad to move, **A** to choose and **B**
+to go back.
+
+On a keyboard, drive with **W A S D** or the arrow keys. Press **E** or **Enter** to
+use the prompt when you pull up to a glowing pad. **M** opens the map, **V** changes
+the view, **N** switches sound on or off and **Esc** pauses the game.
+
+| Tool | What to try |
+| --- | --- |
+| **90-second portfolio tour** | Start on the Moon and visit two projects, skills, experience and contact details. You can drive at each stop. Choose **Next** to move on early. Opening a demo or pausing the game stops the clock. |
+| **Project demos** | Try all six here or drive up to a bay on Hangar Row and choose **Try demo**. Compare homes, change how they're ranked, route messages, organise tasks, edit code or compare rover hops under different gravity. |
+| **Travel journal** | Take a photo on any world, turn it into a postcard or [start the photo missions](#photo-missions) on Mercury. |
+| **Rover garage** | Change the wheels, suspension, boost trail, headlights and cockpit. Choose **Drive in cockpit** to try the view from the seat. |
+| **Guitar & vinyl** | Pluck a string, strum or drag the record. Turn on **Write notes** to build a 16-step loop. You can come back to the loop in this browser. |
+| **Weather** | Choose **Auto**, **Clear** or **Storm** separately for Earth, Mars and Pluto. Press **Space** to hop in a thunderstorm, sandstorm or snowfall and feel the wind. Activities, flights and the Grand Tour keep their usual conditions. |
+| **Signal hunt** | Follow the first clue to a [chapter exhibit](worlds.md#chapter-exhibits). Choose **Inspect**, read the chapter and return to the hunt for the next clue. **Reveal destination** gives a hint. Five letters unlock the developer room above the Moon. |
+
+To reach a new world, drive onto the launch plate beside the landing pad and fly the
+rover there. Once you've landed, you can come back by quick trip from the map.
+
+### Photo missions
+
+1. Pull up to the tripod camera beside the chapter boards at Dawnline Station on Mercury.
+   Choose **Photo missions** or open **Travel journal** while the camera's card is showing.
+2. Photograph the camera, the guitar on Mars and the walking lantern on Pluto in any order.
+   Park close to each subject, press **C** or choose **Take photo** in the journal, then
+   aim until the message says the subject is in frame.
+3. Choose **Keep in album** to complete the shot, or **Replace album photo** if you've
+   kept one from that world already. The album keeps one smaller copy per world in this
+   browser. Use **Save** in photo mode for the full-size original.
+
+In **Travel journal**, select a thumbnail and choose **Save postcard** or **Share** where
+your browser offers it. **Download journal** saves an illustrated PNG with your photos,
+passport stamps and activity counts. Removing a photo leaves your mission progress intact.
+If browser storage fills up, download any photos you want to keep before leaving.
 
 ## The documents
 

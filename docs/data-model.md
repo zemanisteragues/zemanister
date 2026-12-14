@@ -2745,6 +2745,8 @@ the rig shows the chase view until it can come back.
 | `radius` | `number` | The rover is "at" it within this distance. |
 | `prompt` | `string` | Verb phrase for the prompt. |
 | `card` | `CardData`, optional | Shown by the interface while focused. |
+| `secondary` | `{ label: string; activate(): void }`, optional | A separate button on the full card. Pressing it leaves the main interaction untouched. |
+| `inspectSound` | `InspectSound`, optional | Identifies an exhibit for the generated sound and signal hunt when the visitor chooses Inspect. |
 | `href` | `string`, optional | Opened in a new tab on activate when no `onActivate` is given. |
 | `onFocus`, `onBlur`, `onActivate` | functions, optional | Callbacks. |
 | `yields` | `boolean`, optional | An offer that travels with the rover: focused only where the rover is at nothing else. |
@@ -3930,6 +3932,12 @@ are types of the code are `StoredGhost`, `StoredTour`, `TourRun`, `StoredTourGho
 | `zemanister.quality` | `src/core/quality.ts` | The quality tier the visitor chose. | no |
 | `zemanister.muted` | `src/audio/audio.ts` | Whether sound is muted. | no |
 | `zemanister.music.v1` | `src/audio/score/store.ts` | The level of the generated score. | no |
+| `zemanister.loop.v1` | `src/ui/studio.ts` | Sixteen notes, rests or scratch directions. | no |
+| `zemanister.garage.v1` | `src/ui/garage.ts` | The five part choices, independent of passport paint. | no |
+| `zemanister.weather.v1` | `src/world/weather.ts` | A forecast setting each for Earth, Mars and Pluto. | no |
+| `zemanister.orbit.v1` | `src/ui/hunt.ts` | Letters recovered in the signal hunt. | no |
+| `zemanister.album.v1` | `src/ui/album.ts` | Completed photo missions. | no |
+| `zemanister.album.v1.<world id>` | `src/ui/album.ts` | One photo chosen by the visitor for that world. | no |
 | `zemanister.view.v1` | `src/core/camera/seat.ts` | The visitor's view of the rover: from behind it or from its seat. | no |
 | `zemanister.records.v1` | `src/core/activities.ts` | Best, last and number of plays of every activity. | it is the records |
 | `zemanister.stats.v1` | `src/core/breakables.ts` | How many props were knocked over on all visits. | yes |
@@ -4058,6 +4066,22 @@ time, so changing a mark in the data changes the medals shown for old records.
 | Written | By `storeMusic` in `src/audio/score/store.ts`, when the audio answers `'music:set'` with a change of level. |
 | Read | Once, by `readMusic` when the audio system is created. The URL parameter `music` wins for one visit and is never written. |
 | Missing or malformed | `MUSIC_DEFAULT`. Muting the sound silences the music with it and leaves this level alone. |
+
+**Rover tools**
+
+The tools read their settings when the game creates them and save changes as they happen.
+If storage is unavailable, changes last for this visit.
+
+- `loop.v1` stores 16 integers. Positive values are MIDI notes from 40 to 67, zero is a rest,
+  and −1 and −2 are reverse and forward scratches. An invalid loop loads as silence.
+- `garage.v1` stores a `RoverSetup`. Each unknown or missing part falls back to its stock option.
+- `weather.v1` holds `auto`, `off` or `on` by world. Missing settings default to `auto`.
+- `orbit.v1` is the plain string recovered so far. Only prefixes of the five-letter code count.
+- `album.v1` begins as an empty array at the tripod and keeps the world ids of completed
+  missions. The separate photo keys load on demand. Each holds a JPEG data URL of up to
+  115,000 characters, the time taken in milliseconds and a zone id or null. Deleting a
+  photo removes that world's key and preserves the mission. Only **Keep in album** and
+  **Replace album photo** write photos. Saving a PNG leaves browser storage unchanged.
 
 **`zemanister.view.v1`**
 
@@ -4298,7 +4322,7 @@ This table says what each one does to the data; how to use them when developing 
 
 Systems do not call each other to announce things: they emit events on one bus,
 `ctx.events`. The interface `GameEvents` in `src/types.ts` declares every event and the type of
-its payload; there are eighty-two. The long comments on the events in that file are the
+its payload. The long comments on the events in that file are the
 contract (who may emit, who must answer, in what order) and are worth reading in full.
 
 Many of the newer events come in pairs that share one shape: something asks (`'music:set'`,
@@ -4432,7 +4456,7 @@ All emitted by `Interactions` in `src/core/interactions.ts`.
 | `zone:leave` | `{ id: ZoneId }` | `Interactions.update` | `src/core/activities.ts` (abandons a run that does not roam), `src/world/mark.ts`, `src/world/zones/lake.ts`, `src/world/zones/stadium.ts` |
 | `interact:focus` | `{ item: Interactable }` | `Interactions`; also re-emitted by a few places to show a card that changed while it was focused (`src/world/mars/base.ts`, `src/world/zones/bughunt/board.ts`, `src/world/zones/bughunt/site.ts`, `src/worlds/ceres/pack/yard.ts`, `src/worlds/ceres/pack/checklist.ts`, `src/worlds/ceres/pack/workshop.ts`, `src/worlds/blackhole/pack/finale.ts`) | `src/ui/index.ts` (the card and the prompt), `src/audio/audio.ts`, `src/core/camera.ts`, `src/input/touch.ts`, `src/world/companion.ts` |
 | `interact:blur` | `{ item: Interactable }` | `Interactions` | `src/ui/index.ts`, `src/core/camera.ts`, `src/input/touch.ts` |
-| `interact:activate` | `{ item: Interactable }` | `Interactions.activate` | `src/audio/audio.ts` |
+| `interact:activate` | `{ item: Interactable }` | `Interactions.activate` | `src/audio/audio.ts`, `src/ui/hunt.ts` |
 
 ### 5.6 Physics, water, sky
 
@@ -4541,10 +4565,13 @@ card).
 | `ui:checklist` | `{ world: WorldId; stamp: number; places: readonly Readonly<ChecklistPlace>[]; next: number; here: boolean; metres: number; turn: number; reading: number }`, reused | `src/worlds/ceres/pack/checklist.ts`, every frame while the rover is free on Ceres on the college link | `src/ui/index.ts` (the HUD's small marker that points at the next unseen group or card). The counts are not in it: the interface reads them from `checklist` |
 | `ui:mark` | `{ label: string; fine: string; x: number; y: number; inside: boolean }`, may be reused | `src/world/flight/solo.ts`, every frame while the destination of the rover's own flight should be bracketed | `src/ui/index.ts` (a bracket on the destination's globe, or an arrow at the edge of the picture when it is out of it) |
 | `ui:page` | none | `src/world/dress/boards.ts`, four of the moon's places, `src/worlds/ceres/pack/yard.ts`, `src/worlds/ceres/pack/checklist.ts`, `src/worlds/ceres/pack/workshop.ts`, `src/worlds/blackhole/pack/tesseract/windows.ts`, `src/worlds/blackhole/pack/tesseract/message.ts` | `src/ui/index.ts` (opens the page view) |
-| `ui:chapter` | `{ world: WorldId }` | `src/world/dress/boards.ts`, `src/worlds/blackhole/pack/port.ts`, `src/worlds/blackhole/pack/tesseract/windows.ts` | `src/ui/index.ts` (opens the page view at that world's chapter) |
+| `ui:chapter` | `{ world: WorldId }` | `src/world/dress/boards.ts`, `src/world/dress/exhibit.ts`, `src/worlds/blackhole/pack/port.ts`, `src/worlds/blackhole/pack/tesseract/windows.ts` | `src/ui/index.ts` (opens the page view at that world's chapter) |
+| `ui:tool` | `{ id: string; detail?: string }` | Project bays, the pit, chapter exhibits, the portfolio tour and the photo album | `src/ui/index.ts` opens the tool and passes on its detail. |
+| `lab:enter` | none | `src/ui/hunt.ts`, once the Moon has loaded after the hunt | `src/ui/route.ts` ends the portfolio tour and `src/worlds/moon/pack/lab.ts` builds the room. |
+| `music:play` | `{ midi: number; delay?: number }` or `{ scratch: number }` | `src/ui/studio.ts` | `src/audio/audio.ts` plays a generated sound on the interface bus. |
 | `ui:nav` | `{ dx: -1 \| 0 \| 1; dy: -1 \| 0 \| 1 }` | `src/input/input.ts`, only while a dialog owns the input | `src/ui/index.ts` |
 | `ui:accept`, `ui:back` | none | `src/input/input.ts` | `src/ui/index.ts` |
-| `ui:travel` | `{ id: ZoneId }` | `src/world/zones/projects.ts` (the bay of this site's own project asks for a quick trip to the workshop on Ceres) and `src/world/wormhole.ts` (when the passage cannot be shown, it asks for the quick trip instead). The map and the menu call the interface's own `travel` | `src/ui/index.ts`, which refuses it silently when travel is not allowed; `src/core/tour.ts` (counts a trip asked for while its clock runs) |
+| `ui:travel` | `{ id: ZoneId }` | The project bay for this site, the wormhole fallback, the portfolio tour, weather, album, signal hunt and the developer room's return lift | `src/ui/index.ts` applies the travel rules. `src/core/tour.ts` counts requests during the Grand Tour. |
 | `ui:transit` | `{ from: WorldId; to: WorldId; active: boolean; arrived: boolean }` | `src/ui/index.ts`, in step with `state.transit` | `src/world/flight/index.ts`, `src/world/flight/solo.ts`, `src/audio/audio.ts`, `src/core/tour.ts` (a running tour ends), `src/world/zones/projects.ts`, `src/worlds/ceres/pack/workshop.ts`, `src/worlds/earth/pack/wave.ts` |
 
 ### 5.14 Settings, the companion, the ghosts and the view

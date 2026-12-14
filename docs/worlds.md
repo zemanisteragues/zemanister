@@ -430,6 +430,29 @@ From the ground near a parked ship the chase view rests looking up at it
 (`src/world/flight/portview.ts`); a run, or a place that sets a rest of its own, keeps the
 view.
 
+### Chapter exhibits
+
+At nine landing places, look for the glowing pads beside the chapter boards. Pull up
+to an object to see its card. **Inspect** plays its sound and opens the written chapter.
+Three objects also have a second button that opens one of the [rover tools](README.md#rover-tools).
+
+| World | Landing place | What to look for |
+| --- | --- | --- |
+| Mercury | Dawnline Station | Tripod camera with **Photo missions** |
+| Venus | Cinder Rest | Swimming lane rope with floats |
+| Earth | Home Shore | Football and a dumbbell on a rack |
+| The Wheel | The Roundhouse | Loop sculpture with repeating chevrons |
+| Mars | Touchdown Base | Acoustic guitar with **Play guitar** |
+| Jupiter | Stormwatch Deck | Turntable with **Scratch vinyl**, and an easel with a clapperboard |
+| Uranus | The Tiltyard | Magnifier over a pattern of diamonds |
+| Neptune | Gale Pier | Globe with location pins |
+| Pluto | Far Post | Potted snake plant and a walking lantern |
+
+Each pack installs its `<world>:exhibit` system after the boards. The shapes and positions
+live in `src/worlds/<world>/pack/exhibit.ts`. The shared `makeExhibit`
+(`src/world/dress/exhibit.ts`) checks the ground and spacing, takes the card from the
+boards and sets up the solid objects and their pads. The exhibit leaves with its site.
+
 ### What belongs to no world
 
 - The companion creature (`src/world/companion.ts`) is installed at boot and travels with the
@@ -615,7 +638,7 @@ a short dry bass and a quick figure, with no second melody.
 
 | Site | Built | Systems inside |
 | --- | --- | --- |
-| `dawnline` (the port, with a radius wide enough to reach the start mark) | with the world | `mercury:station` (`src/worlds/mercury/pack/station.ts`) |
+| `dawnline` (the port, with a radius wide enough to reach the start mark) | with the world | `mercury:station` (`src/worlds/mercury/pack/station.ts`), `mercury:exhibit` |
 | `mercury:mirrors` | with the world (`eager`) | `mercury:mirror-field` (`src/worlds/mercury/pack/extras.ts`) |
 | `mercury:cold-trap` | background | `mercury:ice` (`src/worlds/mercury/pack/extras.ts`) |
 | `mercury:caravan-way` | background | `mercury:way` (`src/worlds/mercury/pack/extras.ts`) |
@@ -722,7 +745,7 @@ again from the same place within a few seconds, it is recalled to the port.
 
 | Site | Built | Systems inside |
 | --- | --- | --- |
-| `cinder` (the port) | with the world | `venus:port`, `venus:chapter`, `venus:station` (`src/worlds/venus/pack/port.ts`) |
+| `cinder` (the port) | with the world | `venus:port`, `venus:chapter`, `venus:exhibit`, `venus:station` (`src/worlds/venus/pack/port.ts`) |
 | `venus:crossing` | with the world (`eager`), in slices | `venus:crust` (`src/worlds/venus/pack/crossing.ts`) |
 | `venus:settlement` | background | the settlement |
 | `venus:trails`, `venus:arch`, `venus:lookout` | background | one system each, of the same name (`src/worlds/venus/pack/extras.ts`) |
@@ -849,7 +872,7 @@ push in full.
 
 | Site | Built | Systems inside |
 | --- | --- | --- |
-| `shore` (the port, with the beach) | with the world | `earth:port`, `earth:chapter`, `earth:yard`, `earth:waysign`, `earth:beach` (`src/worlds/earth/pack/port.ts`; the beach builds the wave horn) |
+| `shore` (the port, with the beach) | with the world | `earth:port`, `earth:chapter`, `earth:exhibit`, `earth:yard`, `earth:waysign`, `earth:beach` (`src/worlds/earth/pack/port.ts`; the beach builds the wave horn) |
 | `earth:roundup` | background | `earth:pen`, `earth:roundup` (`src/worlds/earth/pack/roundup.ts`) |
 | `earth:village` | background | the settlement (`src/worlds/earth/pack/village.ts`) |
 | `earth:jetty` | background | `earth:jetty` (`src/worlds/earth/pack/village.ts`) |
@@ -908,7 +931,7 @@ port. The code of every one is under `src/world/zones/`, not under `src/worlds/m
 | Zone id | Name shown | Kind | What it shows | Content it reads | Code |
 | --- | --- | --- | --- | --- | --- |
 | `landing` | Landing Pad | portfolio | Where every visit starts: a gate with the owner's name, a painted compass with one lane per road, pads on who built this and how it works | `content.owner`, `content.site.worldName` | `src/world/zones/landing.ts` |
-| `projects` | Hangar Row | portfolio | A horseshoe of docks, one bay per project with a screen and a pad that shows the project's card and links. The bay of the project that is this very site (`WORKSHOP.project` in `src/contract/workshop.ts`) offers the quick trip to the workshop on Ceres while the content gives it no link | `content.projects` (a list of `Project`) | `src/world/zones/projects.ts` |
+| `projects` | Hangar Row | portfolio | A horseshoe of docks, one bay per project with a screen and a pad that shows the project's card and links. Choose **Try demo** to play the project. This site's bay (`WORKSHOP.project` in `src/contract/workshop.ts`) also offers a quick trip to the workshop on Ceres | `content.projects` (a list of `Project`) | `src/world/zones/projects.ts` |
 | `about` | Observatory | portfolio | A bio station (name, role, tagline) and the career timeline riding an orbit round the mound, oldest first | `content.owner`, `content.experience`, `content.contact` | `src/world/zones/about.ts` |
 | `skills` | Crystal Field | portfolio | One crystal formation per skill group with a tagged shard per skill | `content.skills` (a list of `SkillGroup`) | `src/world/zones/skills.ts` |
 | `contact` | Comms Array | portfolio | One transmitter station per contact entry; parking at one opens its channel | `content.contact` (a list of `ContactLink`), `content.owner` | `src/world/zones/contact.ts` |
@@ -938,6 +961,11 @@ No chapter boards stand on the Moon: its pack never calls `makeChapterBoards` (t
 for the Moon is in the review gallery, `src/world/dress/gallery.ts`). The Moon's chapter
 (`content.chapters.moon`, which the comment on `Chapter` themes as the owner's work) is
 printed in the page view, and its title is the Moon's chapter line in the world picker.
+
+The **Signal hunt** in [Rover tools](README.md#rover-tools) opens a developer room above
+the Moon once you've recovered all five letters. Choose **Enter developer room** to try
+a longer hop, take a rover model apart or play a scale. Follow the orange lane to the
+return lift to get back to the landing pad.
 
 The diagram shows the Moon's zones and the roads between them, by road id. Each of the four
 link roads forks off the middle of an inner road (the `fork` boxes are those points, not
@@ -1057,6 +1085,7 @@ The Echo Garden is an instrument, so the rhythm keeps out of it and out of its e
 | `moon:plants` | `src/worlds/moon/pack/life.ts` | The plants of the open ground, streamed |
 | `moon:crowns` | `src/worlds/moon/pack/crowns.ts` | Colliders that only rays find, round the caps of the tall elder Moonshrooms, so the camera stays out of them |
 | `moon:meteors` | `src/world/meteors/index.ts` (`createMeteorShower`) | The meteor showers, after the scatter and the life: a rock lands clear of what they put down |
+| `moon:lab` | `src/worlds/moon/pack/lab.ts` | Builds the developer room on entry and removes it and its gravity effect on departure |
 
 | Site | Built | Systems inside |
 | --- | --- | --- |
@@ -1267,7 +1296,7 @@ spin besides the speed.
 
 | Site | Built | Systems inside |
 | --- | --- | --- |
-| `roundhouse` (the port) | with the world | `wheel:pad` and `wheel:chapter` (the kit's `makePort` and `makeChapterBoards`, called from `src/worlds/wheel/pack.ts`), `wheel:roundhouse` (`src/worlds/wheel/pack/roundhouse.ts`) |
+| `roundhouse` (the port) | with the world | `wheel:pad` and `wheel:chapter` (the kit's `makePort` and `makeChapterBoards`, called from `src/worlds/wheel/pack.ts`), `wheel:exhibit`, `wheel:roundhouse` (`src/worlds/wheel/pack/roundhouse.ts`) |
 | `wheel:lap` | with the world (`eager`); `wake: 0`, it never sleeps | `wheel:lap` (`src/worlds/wheel/pack/lap.ts`) |
 
 ### Before you touch it
@@ -1438,7 +1467,7 @@ and loose bodies near the foot go with it. Their force is in
 
 | Site | Built | Systems inside |
 | --- | --- | --- |
-| `base` (the port) | with the world (`eager`) | `mars:base` (`src/world/mars/base.ts`), `mars:chapter` (`src/worlds/mars/pack/chapter.ts`) |
+| `base` (the port) | with the world (`eager`) | `mars:base` (`src/world/mars/base.ts`), `mars:chapter` (`src/worlds/mars/pack/chapter.ts`), `mars:exhibit` |
 | `canyon`, `mesa`, `dunes` | with the world (`eager`), each with a centre and radius wider than its zone | `mars:canyon`, `mars:mesa`, `mars:dunes` (the files of the same name under `src/world/mars/`) |
 | `mars:canal-row` | background | the settlement (`src/worlds/mars/pack/village.ts`) |
 | `mars:colony` (the disc of `MARS_COLONY`) | with the world (`eager`), in slices | `mars:colony` (`src/world/mars/colony.ts`) |
@@ -1770,7 +1799,7 @@ radio is an instrument: while it is tuned the rhythm keeps out (`yield`).
 
 | Site | Built | Systems inside |
 | --- | --- | --- |
-| `stormwatch` (the port) | with the world | `jupiter:port` (`src/worlds/jupiter/pack/port.ts`) |
+| `stormwatch` (the port) | with the world | `jupiter:port` (`src/worlds/jupiter/pack/port.ts`), `jupiter:exhibit` |
 | `jupiter:stomp` | background | `jupiter:stomp` (`src/worlds/jupiter/pack/stomp.ts`) |
 | `jupiter:radio` | background | `jupiter:radio` (`src/worlds/jupiter/pack/radio.ts`) |
 | `jupiter:eye`, `jupiter:weigh` | background | one system each, of the same name (`src/worlds/jupiter/pack/extras.ts`) |
@@ -2014,7 +2043,7 @@ and on the handbrake, not on the tyres.
 
 | Site | Built | Systems inside |
 | --- | --- | --- |
-| `tiltyard` (the port) | with the world | `uranus:tiltyard` (`src/worlds/uranus/pack/port.ts`) |
+| `tiltyard` (the port) | with the world | `uranus:tiltyard` (`src/worlds/uranus/pack/port.ts`), `uranus:exhibit` |
 | `uranus:rink` | with the world (`eager`), in slices | `uranus:rink` (`src/worlds/uranus/pack/curl.ts`), `uranus:dial` (`src/worlds/uranus/pack/extras.ts`) |
 | `uranus:pole` | background | `uranus:pole` (`src/worlds/uranus/pack/extras.ts`) |
 | `uranus:settlement` | background | the settlement |
@@ -2128,7 +2157,7 @@ behind it.
 
 | Site | Built | Systems inside |
 | --- | --- | --- |
-| `gale` (the port) | with the world | `neptune:lee` (`src/worlds/neptune/pack/lee.ts`) |
+| `gale` (the port) | with the world | `neptune:lee` (`src/worlds/neptune/pack/lee.ts`), `neptune:exhibit` |
 | `neptune:settlement` | with the world (`eager`) | the settlement |
 | `neptune:pier` (a circle round the whole pier and the head) | background | `neptune:dash` (`src/worlds/neptune/pack/dash.ts`) |
 | `neptune:grove` | background | `neptune:grove` (`src/worlds/neptune/pack/grove.ts`) |
@@ -2228,7 +2257,7 @@ down. They are at work whether a run is on or not.
 
 | Site | Built | Systems inside |
 | --- | --- | --- |
-| `farpost` (the port) | with the world, in five pieces | `pluto:pad` and `pluto:chapter` (the kit's `makePort` and `makeChapterBoards`, called from `src/worlds/pluto/pack.ts`), `pluto:far-post`, `pluto:post-house`, `pluto:way-on` (`src/worlds/pluto/pack/port.ts`) |
+| `farpost` (the port) | with the world, in six pieces | `pluto:pad` and `pluto:chapter` (the kit's `makePort` and `makeChapterBoards`, called from `src/worlds/pluto/pack.ts`), `pluto:exhibit`, `pluto:far-post`, `pluto:post-house`, `pluto:way-on` (`src/worlds/pluto/pack/port.ts`) |
 | `pluto:hang` | background | `pluto:hang` (`src/worlds/pluto/pack/hang.ts`) |
 | `pluto:last-post` | background | `pluto:last-post` (`src/worlds/pluto/pack/extras.ts`) |
 | `pluto:settlement` | background | the settlement |
