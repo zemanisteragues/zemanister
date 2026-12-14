@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
  * One real browser. Run with --url http://localhost:5191/ and optionally --out /tmp/tools
- * --only route,studio,weather,hunt --reduced --quality medium --full --recruiter. Without --full the
+ * --only route,studio,weather,hunt,saves --reduced --quality medium --full --recruiter. Without --full the
  * visit advances with Next once its clock has been checked. With it all 90 seconds run.
  * The hunt is earned through the five exhibits, with the room checked before and after
  * returning to the Moon. Browser audio is silent. These assertions cannot hear it.
+ * The saves group seeds damaged tool settings in this isolated browser, makes new
+ * choices with the real controls and reloads to check the repairs.
  */
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -28,7 +30,10 @@ url.searchParams.set('q', opt.quality);
 if (opt.reduced) url.searchParams.set('motion', 'reduced');
 if (opt.recruiter) url.searchParams.set('for', 'recruiter');
 if (opt.out) mkdirSync(opt.out, { recursive: true });
-const chosen = (opt.only ?? 'route,studio,weather,hunt').split(',');
+const groups = ['route', 'studio', 'weather', 'hunt', 'saves'];
+const chosen = opt.only === undefined ? groups : opt.only.split(',');
+for (const group of chosen) assert.ok(groups.includes(group), 'Unknown tools check: ' + group);
+assert.ok(['low', 'medium', 'high'].includes(opt.quality), 'Unknown quality: ' + opt.quality);
 const browser = await chromium.launch({
   channel: 'chrome',
   headless: true,
@@ -63,6 +68,18 @@ try {
       z.drive({ brake: true });
     }, sound);
     await wait((sound) => window.__zemanister.ctx.interactions.focused?.inspectSound === sound, sound);
+  }
+  async function inspect(sound, expectedLetters) {
+    await focus(sound);
+    await page.keyboard.press('Enter');
+    await wait(() => !!history.state?.zemanisterChapter);
+    await page.keyboard.press('Escape');
+    await wait(() => !window.__zemanister.ctx.state.paused && !history.state?.zemanisterChapter);
+    const progress = await page.evaluate(() => ({
+      count: window.__zemanister.systems.hunt.debug.found,
+      code: localStorage.getItem('zemanister.orbit.v1') ?? '',
+    }));
+    assert.deepEqual(progress, { count: expectedLetters.length, code: expectedLetters }, 'Hunt after inspecting ' + sound);
   }
   const click = (name, scope = '#tools') => page.locator(scope).getByRole('button', { name, exact: true }).click();
   async function tools(id) {
@@ -108,7 +125,22 @@ try {
         await close();
       }
       if (i === 4) await snap('contact');
-      if (!opt.full) await click(i === 4 ? 'Finish' : 'Next', '.route-strip');
+      if (!opt.full) {
+        // Next rebuilds the strip. A keyboard user must be able to advance again
+        // without tabbing through the HUD, including after a travel curtain.
+        if (i === 0) {
+          await page.locator('.route-strip').getByRole('button', { name: 'Try demo' }).focus();
+          await page.keyboard.press('Tab');
+        }
+        const action = page.locator('.route-strip').getByRole('button', { name: i === 4 ? 'Finish' : 'Next', exact: true });
+        assert.ok(await action.evaluate(el => el === document.activeElement), 'Lost focus on stop ' + (i + 1));
+        await page.keyboard.press('Enter');
+        // Each manual advance must land before the automatic timer can do it for us.
+        await wait(i => {
+          const { active, index } = window.__zemanister.systems.route.debug;
+          return i === 4 ? !active : index === i + 1;
+        }, i, 4000);
+      }
     }
     assert.deepEqual(visited, ['projects', 'projects', 'skills', 'about', 'contact']);
     await wait(() => !window.__zemanister.systems.route.debug.active, null, 24000);
@@ -121,18 +153,29 @@ try {
   const actual = await page.locator('[data-tool]').evaluateAll((els) => els.map((e) => e.dataset.tool).sort());
   assert.deepEqual(actual, ['album', 'demos', 'garage', 'hunt', 'music', 'route', 'weather']);
   await snap('tools');
+  // The first visible button in the menu is Close. Both tab directions must wrap
+  // inside the dialog instead of reaching the paused driving controls underneath.
+  const dismiss = page.locator('#tools').getByRole('button', { name: 'Close tools' });
+  await dismiss.focus();
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await page.locator('[data-tool]').last().evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Tab');
+  assert.ok(await dismiss.evaluate(el => el === document.activeElement));
   await close();
   if (chosen.includes('studio')) {
     await jump('base');
     await focus('guitar');
     await page.locator('.card-secondary').tap();
+    await click('Play loop');
+    assert.equal(await page.evaluate(() => window.__zemanister.systems.studio.debug.playing), false);
+    assert.match(await page.locator('.studio-status').innerText(), /Write notes/);
     await click('Write notes');
     await click('Strum');
     await page.locator('.studio-string').last().click();
     await click('Reverse');
     await click('Increase tempo by 5 BPM');
     await click('Play loop');
-    await page.waitForTimeout(360);
+    await wait(() => window.__zemanister.systems.studio.debug.cursor > 0);
     await click('Stop');
     await snap('music');
     const studio = () =>
@@ -162,7 +205,12 @@ try {
     await wait(() => window.__zemanister.ctx.audio.debugInfo().lastSfx.startsWith('instrument:'));
     await page.keyboard.press('Escape');
     await page.locator('[data-tool="music"]').waitFor();
-    assert.equal((await studio()).playing, false);
+    const stopped = await studio();
+    assert.equal(stopped.playing, false);
+    assert.ok(await page.locator('[data-tool="music"]').evaluate(el => el === document.activeElement));
+    // Wait longer than a beat and check that a scheduled tick did not outlive the panel.
+    await page.waitForTimeout(650);
+    assert.deepEqual(await studio(), stopped);
     await close();
     console.log('[studio] Played D major, recorded notes, dragged the vinyl, changed tempo, played and stopped.');
   }
@@ -206,8 +254,31 @@ try {
         assert.equal(await page.evaluate(() => window.testFlashes > 0), !opt.reduced);
       }
       await page.evaluate(() => window.testStopFlash());
+      if (world === 'mars') {
+        // A live front must let go of the chassis immediately for a timed run.
+        await page.evaluate(() => window.__zemanister.ctx.activities.start('canyon.run'));
+        await wait(() => {
+          const z = window.__zemanister;
+          return z.ctx.activities.current?.def.id === 'canyon.run' && !z.systems.weather.debug.strength &&
+            !z.ctx.scene.getObjectByName('passing-weather').visible && Math.abs(z.ctx.rover.push.x) < 0.001;
+        });
+        assert.equal(await page.evaluate(() => window.__zemanister.ctx.sky.light.sunIntensity), before);
+        await page.evaluate(() => window.__zemanister.ctx.activities.cancel());
+        await wait(() => window.__zemanister.systems.weather.debug.strength >= 0.999);
+        await jump('landing');
+        assert.ok(await page.evaluate(() => {
+          const z = window.__zemanister;
+          return !z.systems.weather.debug.wind && !z.ctx.scene.getObjectByName('passing-weather').visible;
+        }), 'A storm followed the rover to the Moon');
+        await jump(zone);
+        await wait(() => window.__zemanister.systems.weather.debug.strength >= 0.999);
+        assert.equal(await page.evaluate(() => window.__zemanister.ctx.scene.children.filter(o => o.name === 'passing-weather').length), 1);
+      }
       await tools('weather');
+      const age = () => page.evaluate(() => window.__zemanister.systems.weather.debug.age);
+      const pausedAt = await age();
       await page.locator('[data-weather="' + world + '-off"]').click();
+      assert.equal(await age(), pausedAt, 'Opening Weather should freeze the front');
       await close();
       await wait(() => window.__zemanister.systems.weather.debug.strength === 0);
       assert.equal(await page.evaluate(() => window.__zemanister.ctx.sky.light.sunIntensity), before);
@@ -216,6 +287,8 @@ try {
     }
   }
   if (chosen.includes('hunt')) {
+    await jump('base');
+    await inspect('guitar', ''); // The right prop at the wrong time cannot skip a clue.
     await tools('hunt');
     await snap('hunt');
     await click('Reveal destination');
@@ -240,12 +313,8 @@ try {
       ['farpost', 'lantern'],
     ]) {
       if (count) await jump(zone);
-      await focus(subject);
-      await page.keyboard.press('Enter');
-      await wait(() => !!history.state?.zemanisterChapter);
-      await page.keyboard.press('Escape');
-      await wait(() => !window.__zemanister.ctx.state.paused && !history.state?.zemanisterChapter);
-      assert.equal(await page.evaluate(() => window.__zemanister.systems.hunt.debug.found), ++count);
+      await inspect(subject, 'ORBIT'.slice(0, ++count));
+      if (count === 1) await inspect(subject, 'O'); // A repeat still opens the chapter.
     }
     await tools('hunt');
     await snap('unlocked');
@@ -280,13 +349,23 @@ try {
     const solids = await page.evaluate(() => {
       const z = window.__zemanister;
       const p = z.systems['moon:lab'].debug.pads[1];
-      window.testDeck = [];
-      z.ctx.physics.world.forEachCollider((col) => {
-        const c = col.translation();
-        if (!col.parent() && Math.abs(c.x - p.x) < 19 && Math.abs(c.z - p.z) < 24 && c.y > 43 && c.y < 53)
-          window.testDeck.push(col.handle);
+      const deckSolids = () => {
+        const solids = [];
+        z.ctx.physics.world.forEachCollider(col => {
+          const c = col.translation();
+          if (!col.parent() && Math.abs(c.x - p.x) < 19 && Math.abs(c.z - p.z) < 24 && c.y > 43 && c.y < 53)
+            solids.push(col);
+        });
+        return solids;
+      };
+      const original = deckSolids();
+      // World.getCollider can return a different object after Rapier recycles a slot.
+      // Check the original handles with their generations, then search the room again.
+      window.checkDeck = () => ({
+        stillValid: original.filter(col => col.isValid()).length,
+        stillInRoom: deckSolids().length,
       });
-      return window.testDeck.length;
+      return original.length;
     });
     assert.ok(solids >= 20, 'Missing deck or bench colliders: ' + solids);
     assert.ok(
@@ -314,7 +393,7 @@ try {
     }
     await wait(() => !window.__zemanister.systems['moon:lab'].debug.active);
     await wait(() => window.__zemanister.ctx.rover.push.y === 0);
-    assert.ok(await page.evaluate(() => window.testDeck.every((h) => !window.__zemanister.ctx.physics.world.getCollider(h))));
+    assert.deepEqual(await page.evaluate(() => window.checkDeck()), { stillValid: 0, stillInRoom: 0 });
     assert.ok(
       await page.evaluate(() => {
         const z = window.__zemanister;
@@ -322,7 +401,69 @@ try {
       }),
     );
     assert.equal(await page.evaluate(() => localStorage.getItem('zemanister.orbit.v1')), 'ORBIT');
-    console.log('[hunt] Five actual inspections, reward, bench controls, exit and cleanup passed.');
+    console.log('[hunt] Clue order, duplicate inspections, reward, bench controls, exit and cleanup passed.');
+  }
+  if (chosen.includes('saves')) {
+    // Keep the same isolated browser store for each load. The recruiter URL starts
+    // its tour on boot, so use a plain driving visit while testing the saved choices.
+    const savedVisit = new URL(url);
+    savedVisit.searchParams.delete('for');
+    savedVisit.searchParams.set('autostart', '1');
+    const loadVisit = async () => {
+      assert.deepEqual(await failures(), []);
+      await page.goto(savedVisit.href);
+      await wait(() => {
+        const z = window.__zemanister;
+        return z?.ready && z.ctx.state.started && !z.ctx.state.inputLocked && !z.state().loading;
+      }, null, 60000);
+    };
+    const choices = () => page.evaluate(() => {
+      const { garage, hunt, studio, weather } = window.__zemanister.systems;
+      return {
+        setup: garage.debug.setup, hunt: hunt.debug.found, notes: [...studio.debug.notes],
+        playing: studio.debug.playing, modes: weather.debug.modes,
+      };
+    });
+    const original = await choices();
+    await loadVisit();
+    assert.deepEqual(await choices(), original, 'A normal reload must restore the previous choices');
+
+    await page.evaluate(() => {
+      localStorage.setItem('zemanister.orbit.v1', 'ORX');
+      localStorage.setItem('zemanister.garage.v1', JSON.stringify({ wheels: 'constructor', cabin: 'night', suspension: -1 }));
+      localStorage.setItem('zemanister.weather.v1', JSON.stringify({ earth: 'off', mars: 'unknown', pluto: 1 }));
+      localStorage.setItem('zemanister.loop.v1', JSON.stringify([40, 999, ...Array(14).fill(0)]));
+    });
+    await loadVisit();
+    const defaults = {
+      setup: { wheels: 'classic', suspension: 'balanced', cabin: 'night', headlights: 'warm', exhaust: 'ion' },
+      hunt: 0, notes: Array(16).fill(0), playing: false, modes: { mars: 'auto', earth: 'off', pluto: 'auto' },
+    };
+    assert.deepEqual(await choices(), defaults, 'Keep valid choices but reject unknown parts, invalid notes and a forged code');
+    await tools('hunt');
+    assert.equal(await page.locator('#hunt-go').textContent(), 'Reveal destination');
+    await close();
+    await tools('garage');
+    await page.locator('[data-choice="rally"]').click();
+    await close();
+    await tools('weather');
+    await page.locator('[data-weather="mars-on"]').click();
+    await close();
+    await tools('music');
+    await click('Write notes');
+    await page.locator('.studio-slot').last().click();
+    await click('Reverse');
+    await click('Forward');
+    assert.equal(await page.locator('.studio-slot').first().getAttribute('aria-label'), 'Step 1, forward scratch');
+    assert.equal(await page.locator('.studio-slot').last().getAttribute('aria-label'), 'Step 16, reverse scratch');
+    await close();
+    await loadVisit();
+    const repaired = await choices();
+    assert.deepEqual(repaired.setup, { ...defaults.setup, wheels: 'rally' });
+    assert.deepEqual(repaired.modes, { ...defaults.modes, mars: 'on' });
+    assert.deepEqual(repaired.notes, [-2, ...Array(14).fill(0), -1]);
+    assert.equal(repaired.playing, false);
+    console.log('[saves] Reload, damaged entries, repaired settings, step wrap and accessible scratch directions passed.');
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await tools('music');

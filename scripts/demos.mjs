@@ -67,15 +67,33 @@ try {
       assert.match(await message(), /280 ms.*680 ms/);
       assert.equal(await panel.locator('.pd-receiver').textContent(), 'ping Moon');
       assert.equal(await panel.locator('.is-received').count(), 24);
+      // A new burst with fewer messages than workers still takes one worker turn.
+      await panel.getByRole('group', {name:'Messages'}).getByRole('button', {name:'1', exact:true}).click();
+      await choose('20 ms');
+      assert.equal(await panel.locator('.is-received').count(), 0);
+      await input.fill('Return to base');
+      await input.press('Enter');
+      await panel.locator('.pd-readout').filter({hasText:'Delivered 1.'}).waitFor();
+      assert.match(await message(), /120 ms.*120 ms/);
+      assert.equal(await panel.locator('.pd-receiver').textContent(), 'Return to base');
+      assert.equal(await panel.locator('.is-received').count(), 1);
     },
     async 'task-manager'() {
       const field = panel.getByLabel('New task');
       await field.pressSequentially('Map a new pass');
       await field.press('Enter');
+      await choose('Field');
+      assert.equal(await panel.getByText('Map a new pass', {exact:true}).count(), 0);
+      await choose('Base');
       await choose('Complete Map a new pass');
+      await choose('Upcoming');
+      assert.equal(await panel.getByText('Map a new pass', {exact:true}).count(), 0);
       await choose('Done');
-      await panel.getByLabel('Search tasks').fill('new');
+      await panel.getByLabel('Search tasks').fill(' NEW ');
       assert.equal(await panel.locator('.pd-task').count(), 1);
+      await choose('Reopen Map a new pass');
+      assert.equal(await panel.locator('.pd-task').count(), 0);
+      await choose('Upcoming');
       await choose('Remove Map a new pass');
       assert.equal(await panel.locator('.pd-task').count(), 0);
       await panel.getByLabel('Search tasks').clear();
@@ -88,6 +106,18 @@ try {
       assert.match(await message(), /Solved/);
       await choose('Next puzzle');
       assert.match(await panel.locator('.pd-mode').innerText(), /2 \/ 3/);
+      // Solve with the on-screen keys and exercise both marks on the last board.
+      const tapKey = label => panel.locator('.pd-keys button').filter({hasText: label}).tap();
+      await tapKey('Down');
+      for (let i = 0; i < 9; i++) await tapKey('Right');
+      await tapKey('Delete');
+      await choose('Next puzzle');
+      for (const key of 'llllllllx') await page.keyboard.press(key);
+      assert.ok(await panel.getByRole('button', {name:'Play again'}).isDisabled());
+      for (const key of 'jllx') await page.keyboard.press(key);
+      assert.match(await message(), /Solved/);
+      await choose('Play again');
+      assert.match(await panel.locator('.pd-mode').innerText(), /1 \/ 3.*0 keys/);
     },
     async zemanister() {
       await choose('Pluto');

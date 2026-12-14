@@ -1,6 +1,7 @@
 /**
  * Enter the Moon's pit, fit every part, check the real buffers and spring controller,
- * drive in the customised seat, reload and restore the factory rig. One browser.
+ * drive in the customised seat, reload and take the same setup to Earth and back.
+ * Check that the springs follow gravity and that restoring the factory rig persists.
  *
  * node scripts/garage.mjs --url http://localhost:5191/ [--quality low] [--reduced] [--out /tmp/garage]
  */
@@ -108,6 +109,24 @@ try {
   await page.reload();
   await ready();
   assert.deepEqual(await page.evaluate(readRig), custom);
+  // Fitting new springs must scale the local rates, even after a reload, without
+  // applying the multiplier to itself each time the visitor changes worlds.
+  const gravity = () => page.evaluate(() => window.__zemanister.ctx.worlds.current.gravity);
+  const moonGravity = await gravity();
+  const travel = async (zone) => {
+    assert.ok(await page.evaluate(id => window.__zemanister.teleport(id), zone));
+    await page.waitForFunction(id => {
+      const z = window.__zemanister;
+      return z.ctx.state.zone === id && !z.state().loading && !z.ctx.state.transit;
+    }, zone);
+  };
+  await travel('shore');
+  const earth = await page.evaluate(readRig);
+  assert.deepEqual(earth.settings, custom.settings);
+  const gravityRatio = await gravity() / moonGravity;
+  assert.ok(Math.abs(earth.spring / custom.spring - gravityRatio) < 0.001, 'Firm springs lost the local gravity scale');
+  await travel('circuit');
+  assert.deepEqual(await page.evaluate(readRig), custom, 'Repeat travel must not compound part adjustments');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press('t');
   await page.locator('[data-tool="garage"]').tap();
@@ -120,8 +139,11 @@ try {
   assert.deepEqual(await page.evaluate(readRig), stock);
   await page.locator('[data-garage-done]').tap();
   await page.waitForFunction(() => !window.__zemanister.systems.garage.debug.open && !window.__zemanister.ctx.state.paused);
+  await page.reload();
+  await ready();
+  assert.deepEqual(await page.evaluate(readRig), stock, 'Factory settings must persist after reset');
   assert.deepEqual([...errors, ...await page.evaluate(() => window.__zemanister.failures)], []);
-  console.log('[garage] passed pit, wheels, both spring rates, lights, exhaust, cockpit, three inputs, persistence, mobile layout and reset');
+  console.log('[garage] passed pit, wheels, spring rates across worlds, lights, exhaust, cockpit, three inputs, persistence, mobile layout and reset');
 } finally {
   await browser.close();
 }
