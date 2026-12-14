@@ -13,7 +13,8 @@
  * What stands out past the kerb (the kelp, the airship at its line) belongs to the world.
  */
 import * as THREE from 'three';
-import type { GameContext, System } from '../../../types';
+import type { GameContext } from '../../../types';
+import type { ChapterSite } from '../../../world/dress/exhibit';
 import { makeChapterBoards, makePort, onDeck } from '../../../world/dress';
 import type { Beings } from '../../../world/life';
 import type { Fence } from '../../../world/life/fence';
@@ -137,7 +138,7 @@ export interface PortOptions {
   breath(): Promise<void>;
 }
 
-export async function createPort(ctx: GameContext, opts: PortOptions): Promise<System> {
+export async function createPort(ctx: GameContext, opts: PortOptions): Promise<ChapterSite> {
   const still = ctx.reducedMotion;
   // A world with air: a wind sock stands where the beacon would.
   const port = makePort(ctx, WORLD, { marker: 'sock' });
@@ -234,6 +235,8 @@ export async function createPort(ctx: GameContext, opts: PortOptions): Promise<S
   });
 
   return {
+    port,
+    boards,
     update(dt, elapsed) {
       port.update(dt, elapsed);
       boards.update(dt, elapsed);

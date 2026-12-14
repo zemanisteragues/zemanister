@@ -17,6 +17,7 @@ import { NEPTUNE_PLANTS, NEPTUNE_WIND } from '../../world/life/plants/worlds/nep
 import { paintMaterial } from '../../world/props';
 import { GROVE, PIER } from './course';
 import type { GustClock } from './pack/air';
+import { createNeptuneExhibit } from './pack/exhibit';
 import { createPier } from './pack/dash';
 import { KITE, declareVillage } from './pack/folk';
 import { createGale } from './pack/gale';
@@ -25,8 +26,8 @@ import { createLee } from './pack/lee';
 import { createWhistle } from './pack/whistle';
 
 const pack: WorldPack = {
-  // The paint, the dressing, the gale, the Whistle, the Kitefolk, their mast, the plants; the port; and the village, which is eager.
-  steps: 9,
+  // The paint, the dressing, the gale, the Whistle, the Kitefolk, their mast, the plants; the port and its globe; and the village, which is eager.
+  steps: 10,
   async build(host) {
     // Paint that lies on a deck: the kit's paint, pulled towards the eye so that it never
     // fights the slab under it. Made here and parked on a hidden swatch: the places that are
@@ -82,7 +83,8 @@ const pack: WorldPack = {
     await host.install('neptune:plants', 'Planting streamer trees', (ctx) => createPlants(ctx, 'neptune', NEPTUNE_PLANTS, { fence, wind: NEPTUNE_WIND }));
 
     host.site({ id: host.world.port, label: 'Raising the windbreak' }, async (site) => {
-      await site.install('neptune:lee', 'Raising the windbreak', (ctx) => createLee(ctx, deckPaint, (label) => site.breath(label)));
+      const landing = await site.install('neptune:lee', 'Raising the windbreak', (ctx) => createLee(ctx, deckPaint, (label) => site.breath(label)));
+      if (landing) await site.install('neptune:exhibit', 'Pinning the globe', (ctx) => createNeptuneExhibit(ctx, landing.port, landing.boards));
     });
     if (gale) {
       // The circle round the whole pier and the head: awake wherever the rover is on its course.

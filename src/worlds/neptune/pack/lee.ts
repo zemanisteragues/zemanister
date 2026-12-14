@@ -19,7 +19,8 @@ import { WORLDS } from '../../../config';
 import { deckRim, makeChapterBoards, makeDeckLamp, makePort, makeRailing, makeWindSock, onDeck } from '../../../world/dress';
 import { Sculpt, createPropSet, headingTo, lit, makeSignpost, painted, type Placement } from '../../../world/props';
 import { makeGroundText, makeLabel } from '../../../world/text';
-import type { GameContext, System } from '../../../types';
+import type { GameContext } from '../../../types';
+import type { ChapterSite } from '../../../world/dress/exhibit';
 import { DASH, GATE, GROVE, LEE, VILLAGE, WALL } from '../course';
 import { NEPTUNE_WIND } from '../../../world/life/plants/worlds/neptune';
 import { stripe } from './paint';
@@ -31,7 +32,7 @@ const PARAPET = { from: 113, to: 246, height: 1.05 } as const;
 /** Bearings (from the Lee's centre) of the two socks at the south rim: either side of the lane, between the lamps. */
 const SOUTH_SOCKS = [163, 204] as const;
 
-export async function createLee(ctx: GameContext, deckPaint: THREE.Material, breath: (label?: string) => Promise<void>): Promise<System> {
+export async function createLee(ctx: GameContext, deckPaint: THREE.Material, breath: (label?: string) => Promise<void>): Promise<ChapterSite> {
   const accent = WORLDS.neptune.words.accent;
   const undo: (() => void)[] = [];
   const updates: ((dt: number, elapsed: number) => void)[] = [];
@@ -176,6 +177,8 @@ export async function createLee(ctx: GameContext, deckPaint: THREE.Material, bre
     undo.push(() => words.dispose());
 
     return {
+      port,
+      boards,
       update(dt, elapsed) {
         for (let i = 0; i < updates.length; i++) updates[i](dt, elapsed);
       },

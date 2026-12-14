@@ -24,6 +24,7 @@ import { createPlants } from '../../world/life/plants';
 import { URANUS_PLANTS } from '../../world/life/plants/worlds/uranus';
 import { createPropSet } from '../../world/props';
 import { createRingArch } from './pack/arch';
+import { createUranusExhibit } from './pack/exhibit';
 import { createRink } from './pack/curl';
 import { createDial, createPole } from './pack/extras';
 import { createIce } from './pack/ice';
@@ -34,8 +35,8 @@ import { leaningLampParts, makeLeaningLamp } from './pack/props';
 import { CX, CZ, TILT, WARM, WORLD } from './pack/tones';
 
 const pack: WorldPack = {
-  // Seven for the whole world, one for the port, two for the Rink (eager).
-  steps: 10,
+  // Seven for the whole world, two for the port, two for the Rink (eager).
+  steps: 11,
   async build(host) {
     await host.install('uranus:arch', 'Standing the rings up', createRingArch);
     const ice = await host.install('uranus:ice', 'Freezing the ground', createIce);
@@ -94,7 +95,8 @@ const pack: WorldPack = {
     await host.install('uranus:plants', 'Laying the flat pines down', (ctx) => createPlants(ctx, WORLD, URANUS_PLANTS, { fence, wind: TILT }));
 
     host.site({ id: host.world.port }, async (site) => {
-      await site.install('uranus:tiltyard', 'Rolling out the grip mat', (ctx) => createTiltyard(ctx, (label) => site.breath(label)));
+      const landing = await site.install('uranus:tiltyard', 'Rolling out the grip mat', (ctx) => createTiltyard(ctx, (label) => site.breath(label)));
+      if (landing) await site.install('uranus:exhibit', 'Focusing the lens', (ctx) => createUranusExhibit(ctx, landing.port, landing.boards));
     });
     host.site({ id: 'uranus:rink', center: [CX, CZ], radius: 70, eager: true, label: 'The Rink' }, async (site) => {
       await site.install('uranus:rink', 'Pebbling the curling sheet', (ctx) => createRink(ctx, ice, beings, (label) => site.breath(label)));

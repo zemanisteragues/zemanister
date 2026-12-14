@@ -17,6 +17,7 @@ import { createPlants } from '../../world/life/plants';
 import { PLUTO_PLANTS } from '../../world/life/plants/worlds/pluto';
 import { onHeart } from './ground';
 import { createAir } from './pack/air';
+import { createPlutoExhibit } from './pack/exhibit';
 import { createLastPost } from './pack/extras';
 import { createGeysers } from './pack/geysers';
 import { createHang } from './pack/hang';
@@ -38,8 +39,8 @@ const KEEP = {
 };
 
 const pack: WorldPack = {
-  // The dressing, the beings, the great lantern, the plants, the geysers and the air; and the port's five.
-  steps: 11,
+  // The dressing, the beings, the great lantern, the plants, the geysers and the air; and the port's six.
+  steps: 12,
   async build(host) {
     const dressing = await host.install('pluto:dressing', 'Chipping ice', (ctx) =>
       dressWorld(ctx, WORLD, {
@@ -85,11 +86,12 @@ const pack: WorldPack = {
     const geysers = await host.install('pluto:geysers', 'Waking the geysers', createGeysers);
     await host.install('pluto:air', 'Thinning the air', (ctx) => createAir(ctx, geysers));
 
-    // The port in five pieces, so that no one of them holds a frame of the flight for long.
+    // The port in six pieces, so that no one of them holds a frame of the flight for long.
     host.site({ id: host.world.port }, async (site) => {
       const port = await site.install('pluto:pad', 'Marking the pad', (ctx) => makePort(ctx, WORLD, { lights: WARM }));
       if (!port) return;
-      await site.install('pluto:chapter', 'Standing the chapter boards', (ctx) => makeChapterBoards(ctx, WORLD, port.spots.boards));
+      const boards = await site.install('pluto:chapter', 'Standing the chapter boards', (ctx) => makeChapterBoards(ctx, WORLD, port.spots.boards));
+      if (boards) await site.install('pluto:exhibit', 'Lighting the walking lantern', (ctx) => createPlutoExhibit(ctx, port, boards));
       await site.install('pluto:far-post', 'Raising Far Post', createFarPost);
       await site.install('pluto:post-house', 'Roofing the post house', (ctx) => createPostHouse(ctx, port));
       await site.install('pluto:way-on', 'Pointing the way on', (ctx) => createWayOn(ctx, port, folk));

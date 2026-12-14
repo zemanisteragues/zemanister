@@ -11,7 +11,8 @@
  * grip on it is the world's (pack/ice.ts). The lamps round it are the world's too: they show
  * from everywhere, so they are not this site's.
  */
-import type { GameContext, System } from '../../../types';
+import type { GameContext } from '../../../types';
+import type { ChapterSite } from '../../../world/dress/exhibit';
 import { makeChapterBoards, makePort } from '../../../world/dress';
 import { createPropSet, lit } from '../../../world/props';
 import { makeGroundText } from '../../../world/text';
@@ -24,7 +25,7 @@ import { CX, SIGNAL, TILT, WORLD, type Breath } from './tones';
 
 const PAINT = '#dff8f4';
 
-export async function createTiltyard(ctx: GameContext, breath: Breath): Promise<System> {
+export async function createTiltyard(ctx: GameContext, breath: Breath): Promise<ChapterSite> {
   const port = makePort(ctx, WORLD);
   await breath('uranus:tiltyard boards');
   const boards = makeChapterBoards(ctx, WORLD, port.spots.boards);
@@ -46,7 +47,7 @@ export async function createTiltyard(ctx: GameContext, breath: Breath): Promise<
   await breath('uranus:tiltyard signs');
   // Signs, sideways. Each stands where a way leaves the mat and faces whoever comes from the pad.
   const out = MAT.radius - 3.6;
-  const slideSign = { x: port.pad.x + 13.8, z: port.pad.z + 27.4 };
+  const slideSign = { x: port.pad.x - 9.8, z: port.pad.z + 29.4 };
   const signs: SideSign[] = [
     { x: CX - 6.4, z: MAT.z - out, heading: Math.PI, card: { kicker: 'Straight on', title: 'The long slide' }, long: 3.4, short: 1.15, both: true },
     {
@@ -63,7 +64,7 @@ export async function createTiltyard(ctx: GameContext, breath: Breath): Promise<
     // the ship. Far enough east to stand outside the first view from the spawn (nearer the
     // lane it filled that view's right edge) and beside the ship in that view, not on it.
     { x: port.pad.x + 10.6, z: port.pad.z + 29.6, heading: 0, card: { kicker: 'Welcome to', title: URANUS.name }, long: 3.4, short: 1.15, both: true },
-    // Beside it, for whoever has just landed: the lift comes down facing south, and the ship hides the Rink.
+    // Across the lane, clear of the chapter arc: the lift comes down facing south, and the ship hides the Rink.
     {
       x: slideSign.x,
       z: slideSign.z,
@@ -93,6 +94,8 @@ export async function createTiltyard(ctx: GameContext, breath: Breath): Promise<
   props.group.add(marksMesh);
 
   return {
+    port,
+    boards,
     update(dt, elapsed) {
       port.update(dt, elapsed);
       boards.update(dt, elapsed);

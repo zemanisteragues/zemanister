@@ -19,6 +19,7 @@ import { makeFence, type FenceOptions } from '../../world/life/fence';
 import { createPlants } from '../../world/life/plants';
 import { JUPITER_PLANTS, kelpRoots } from '../../world/life/plants/worlds/jupiter';
 import { MAST, createAirships } from './pack/airships';
+import { createJupiterExhibit } from './pack/exhibit';
 import { createDecks } from './pack/decks';
 import { WEIGH_KEEP, createEye, createWeigh } from './pack/extras';
 import { EAST, EYE, TONE, WEST, WORLD, at } from './pack/layout';
@@ -30,8 +31,8 @@ import { createStomp } from './pack/stomp';
 import { STORM_TURN, createWeather } from './pack/weather';
 
 const pack: WorldPack = {
-  // The weather, the dressing, the decks, the airships, the beings, the mooring mast, the plants; and the port.
-  steps: 8,
+  // The weather, the dressing, the decks, the airships, the beings, the mooring mast, the plants; the port and its exhibits.
+  steps: 9,
   async build(host) {
     const settlement = host.world.life.settlement;
 
@@ -88,7 +89,8 @@ const pack: WorldPack = {
     await host.install('jupiter:plants', 'Seeding the sky kelp', (ctx) => createPlants(ctx, WORLD, JUPITER_PLANTS, { fence, lod: 120, near: 260, far: 310 }));
 
     host.site({ id: host.world.port }, async (site) => {
-      await site.install('jupiter:port', 'Raising Stormwatch Deck', (ctx) => createPort(ctx, { folk, fence, breath: () => site.breath() }));
+      const landing = await site.install('jupiter:port', 'Raising Stormwatch Deck', (ctx) => createPort(ctx, { folk, fence, breath: () => site.breath() }));
+      if (landing) await site.install('jupiter:exhibit', 'Setting up the turntable and easel', (ctx) => createJupiterExhibit(ctx, landing.port, landing.boards));
     });
     // The floor on the main deck and its second pad at the port: the circle round both.
     const floor = at(0, 14);
