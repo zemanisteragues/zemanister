@@ -87,7 +87,9 @@ export function makeExhibit(ctx: GameContext, port: Landing, boards: CardBoards,
       inspectSound: sound,
       secondary: sound === 'camera'
         ? { label: 'Photo missions', activate: () => ctx.events.emit('ui:tool', { id: 'album', detail: sound }) }
-        : undefined,
+        : sound === 'guitar' || sound === 'turntable'
+          ? { label: sound === 'guitar' ? 'Play guitar' : 'Scratch vinyl', activate: () => ctx.events.emit('ui:tool', { id: 'music', detail: sound }) }
+          : undefined,
       onFocus() { debug.focused = sound; },
       onBlur() { debug.focused = null; },
       onActivate() {

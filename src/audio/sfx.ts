@@ -446,6 +446,33 @@ export class SfxPlayer {
     }
   }
 
+  /** A plucked string with the pick attack, or one stroke of a record under the needle.
+   * Scratching in opposite directions reverses both the pitch and the noise sweep.
+   * Each gesture uses the same finite voice pool as every other short effect. */
+  instrument(note: { midi: number; delay?: number } | { scratch: number }): void {
+    const at = this.ctx.currentTime + 0.005;
+    if ('scratch' in note) {
+      if (!this.allow('instrument:scratch', 0.035)) return;
+      const v = this.begin(0.84, true);
+      if (!v) return;
+      const rate = clamp(Math.abs(note.scratch), 0.25, 2.5);
+      const from = note.scratch < 0 ? 630 * rate : 94;
+      const to = note.scratch < 0 ? 94 : 630 * rate;
+      this.hiss(v, 'bandpass', at, 0.14, from * 4, to * 4, 2.5, 0.27);
+      this.tone(v, 'triangle', at, 0.14, from, to, 0.105);
+    } else {
+      if (!this.allow('instrument:' + note.midi, 0.023)) return;
+      const v = this.begin(0.85, true);
+      if (!v) return;
+      const hz = 440 * 2 ** ((note.midi - 69) / 12);
+      const start = at + (note.delay ?? 0);
+      this.hiss(v, 'bandpass', start, 0.035, 3400, 1400, 1.1, 0.072);
+      this.tone(v, 'triangle', start, 0.82, hz * 1.008, hz, 0.15, 0.003);
+      this.tone(v, 'sine', start, 0.32, hz * 2, hz * 2, 0.055);
+      this.tone(v, 'sine', start, 0.17, hz * 3, hz * 3, 0.032);
+    }
+  }
+
   /**
    * One voice per inspection. The written page pauses the world immediately, so let the
    * tail play on the UI bus. All sources go through the usual voice limit and end cleanup.

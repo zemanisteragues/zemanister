@@ -2354,6 +2354,8 @@ export interface GameEvents extends Record<string, unknown> {
   'ui:page': void;
   'ui:tool': { id: string; detail?: string };
   'lab:enter': void;
+  /** The practice desk plays on the UI bus while the drive is paused. */
+  'music:play': { midi: number; delay?: number } | { scratch: number };
   /**
    * Ask the UI to open its full-page view at one world's chapter (the black hole: the Now
    * section), scrolled so that its heading is at the top. What a chapter board's "read more"
