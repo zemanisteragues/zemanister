@@ -586,9 +586,9 @@ with `rocket=<count>` (section 2) for that.
 
 ## 4. The scripts in `scripts/`
 
-Twenty-three Node scripts drive the game from outside. Three are general tools:
+Twenty-four Node scripts drive the game from outside. Three of them are general tools,
 `scripts/shot.mjs` (screenshots and scripted drives), `scripts/perf.mjs` (the performance lap)
-and `scripts/seam.mjs` (the carry round a world's edge). The other twenty each check one
+and `scripts/seam.mjs` (the carry round a world's edge). The other twenty-one each check one
 feature against what its code says it does. Every one of them launches a REAL browser
 (headless Google Chrome through `playwright-core`), opens a page of a running server, waits
 for `window.__zemanister.ready` and then works through `window.__zemanister`. None of them
@@ -783,7 +783,7 @@ Exit code: 0 passed; 1 a check failed or a run was not driven; 2 the script itse
 Limits: as for the perf lap, no real GPU and noisy timings. A stepped game is paused, so the
 stream builds at the curtain's allowance, not the drive's.
 
-### The twenty feature checks
+### The twenty-one feature checks
 
 Each of these checks one feature in a running game and FAILS when an expectation is not met.
 They share one shape, which the header of each states in full:
@@ -837,6 +837,7 @@ They share one shape, which the header of each states in full:
 | `scripts/hop.mjs` | The stair of rocks off Ceres (`ceres.hop`): the law, the hops, the timed climb, the ways out, what it costs | `systems['ceres:hop'].debug`, `systems['ceres:hop-rocks'].debug` | `--only`: `there`, `ground`, `law`, `hops`, `escalator`, `holder`, `miss`, `low`, `felt`, `climb`, `ways`, `played`, `lookout`, `down`, `calm`, `seen`, `budget`, `hands`, `leaves`, `hover`, `lens` | the standard four; run once per tier |
 | `scripts/checklist.mjs` | The reader's checklist on the college link, and that an ordinary visitor sees nothing of it | `systems['ceres:checklist'].debug`, `systems['ceres:checklist-board'].debug` | `--only`: `plain`, `first`, `read`, `pointer`, `whole`, `away`, `calm`, `page`, `budget`, `layouts`, `words` | sets `for=college`, `checklist=drafts`, `motion=reduced`, `view=page` where a group needs them |
 | `scripts/mark.mjs` | The planting: the offer, what is kept and how it grows, when a planted thing gives way, digging up, what it costs | `systems.mark.debug` | `--only`: `offer`, `law`, `firm`, `tender`, `many`, `no`, `dig`, `worlds`, `budget`, `wild`, `carry`, `back`, `store`, `moved`, `calm`, `ui`, `off`, `view`, `ship`, `places`, `spurt`, `others` | sets `companion`; the Moon's bound on draw calls is the tier's |
+| `scripts/exhibits.mjs` | Chapter exhibits, physical contact, HUD and spoken text, sound, page focus and removal | `systems['<world>:exhibit'].debug`, `drive`, `step`, `unload` | `--only mars,earth` selects worlds | `--reduced` requests reduced motion and `--out` saves each HUD view |
 | `scripts/workshop.mjs` | The workshop on Ceres: the yard and its pads, the warm-up, the six levers, the breaker, the seed dial, what it costs | `systems['ceres:workshop'].debug` | `--only`: `built`, `budget`, `warm`, `wire`, `leave`, `shapes`, `meters`, `bend`, `cells`, `glow`, `low`, `seed`, `away`, `tier`, `calm`, `mobile`, `unload`, `ships`, `college`, `moon`, `hop`, `serial` | `--quality` also takes `all`; `--base <file>` (earlier measurements, printed beside, not judged) |
 
 The diagram groups the scripts by subject and shows which feature checks hand a lap or a
@@ -875,6 +876,7 @@ flowchart LR
     hop["scripts/hop.mjs"]
     checklist["scripts/checklist.mjs"]
     workshop["scripts/workshop.mjs"]
+    exhibits["scripts/exhibits.mjs"]
     mark["scripts/mark.mjs"]
     meteors["scripts/meteors.mjs"]
   end
@@ -1225,6 +1227,20 @@ A row or an arc of boards (model: `src/worlds/saturn/pack/notes.ts`,
 For a world's chapter about the owner use `makeChapterBoards(ctx, world, port.spots.boards)`
 inside the port's site, as `src/worlds/ceres/pack.ts` does. It takes its words from the
 content and marks a placeholder by itself.
+
+#### Objects beside the chapter boards
+
+Nine ports install an exhibit system immediately after the chapter boards. The pack's
+`exhibit.ts` supplies each object's shape, collision geometry, heading, offsets in metres
+from the landing pad, card number and sound. Card zero is the introduction. If you change
+the order of the chapter cards, check those numbers. The HUD uses the same words as the
+board. Inspecting opens the chapter and plays a short sound through the UI audio bus.
+
+Use `src/world/dress/exhibit.ts` for placement and cleanup. It checks the port's clear
+ground, the board stands and pads, and the other objects in the set. Check the local
+buildings in a screenshot too. Mars uses its own base plan and a compact board arc.
+Run `node scripts/exhibits.mjs --url http://localhost:5191/ --out /tmp/exhibits` to drive
+up to the objects, exercise the three inputs and check that unloading removes the set.
 
 ### 6.3 Add a place to a world
 

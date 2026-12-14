@@ -403,9 +403,9 @@ export const CONTENT: PortfolioContent = {
       ],
     },
   },
-  // One chapter per world. Only the Moon's is written, because the Moon is your work as it is
-  // built: its places hold the projects, skills, experience and contact above. Every other
-  // chapter is a marked placeholder with a prompt of what belongs there. Write a chapter by
+  // One chapter per world. The Moon's places hold the projects, skills, experience and
+  // contact above. Where a chapter has objects beside its boards, its pack's exhibit.ts
+  // selects their HUD cards by position. Check the indices if reordering. Write a chapter by
   // replacing its `unwritten(...)` with { title, intro, cards: [{ title, body, link? }],
   // placeholder: false }.
   chapters: {

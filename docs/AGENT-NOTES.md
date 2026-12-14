@@ -138,7 +138,7 @@ node scripts/ships.mjs --url "http://localhost:5191/" --only played --out /tmp/s
   system. The full reference is in [development.md](development.md).
 - The scripts, one per feature: `lens`, `wormhole`, `wave`, `dock`, `ghost`, `outfit`,
   `finale`, `ships`, `solo`, `ring`, `cockpit`, `music`, `tour`, `orbit`, `message`,
-  `meteors`, `hop`, `checklist`, `mark`, `workshop`; and three general ones: `shot`
+  `meteors`, `hop`, `checklist`, `mark`, `workshop`, `exhibits` and three general ones, `shot`
   (a picture), `perf` (a lap against the budgets), `seam` (the carry round a world, one fixed
   step at a time). Each takes `--url` (there is no default, and port 5173 is refused), most
   take `--only` and `--out`. Several run for ten minutes or more.
@@ -158,6 +158,7 @@ node scripts/ships.mjs --url "http://localhost:5191/" --only played --out /tmp/s
 | The owner's text, projects, application | `src/content.ts` |
 | What exists in a world (places, activities, sky, ground, feel, sound) | `src/worlds/<id>/*.ts` |
 | What a world builds and does | `src/worlds/<id>/pack.ts` and `pack/` |
+| The inspectable objects beside chapter boards | `src/world/dress/exhibit.ts` and `src/worlds/<id>/pack/exhibit.ts` |
 | The Moon's places | `src/world/zones/` |
 | Mars's places and colony | `src/world/mars/` |
 | The Wheel and its roll | `src/worlds/wheel/`, `src/core/ring.ts`, `src/contract/ring.ts` |
@@ -223,8 +224,10 @@ This section goes stale first. Check the code and the owner before relying on it
   the rover's own flight; ghosts, liveries, the tour; the college world, its checklist and
   the workshop; planting; meteor showers; the stair off Ceres; the seat; photo mode; the
   companion.
-- **Waiting on the owner:** the text of every college section, the chapters about the owner on
-  each world and the black hole's "Now" line (all placeholders today); real project evidence
+- Nine written chapters have inspectable objects at the landing place. The Moon presents
+  the owner's work in its places. Ceres and Saturn still have placeholder chapters.
+- **Waiting on the owner:** the text of every college section, the remaining chapters and
+  the black hole's "Now" line, real project evidence
   (images, links, a résumé); whether the companion keeps its name; where the site is hosted;
   a listen to the generated score.
 - **Not yet verified by a person:** see the end of section 5.
