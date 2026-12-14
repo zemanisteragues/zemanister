@@ -451,10 +451,12 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
 
   const start = createStartScreen({
     content,
+    tourFirst: ctx.params.get('for') === 'recruiter',
     isTouch: ctx.isTouch,
     reducedMotion: ctx.reducedMotion,
     pageHref: viewUrl(true),
     onStart: requestStart,
+    onTour() { requestStart(); showTools('route'); },
     onPage: () => openPage(),
   });
   /**

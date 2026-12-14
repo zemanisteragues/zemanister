@@ -21,10 +21,12 @@ export interface StartScreen {
 export interface StartOptions {
   content: PortfolioContent;
   isTouch: boolean;
+  tourFirst: boolean;
   reducedMotion: boolean;
   pageHref: string;
   onStart(): void;
   onPage(): void;
+  onTour(): void;
 }
 
 const LEAVE_MS = 650;
@@ -122,13 +124,18 @@ export function createStartScreen(options: StartOptions): StartScreen {
     'button',
     { class: 'boot-start', attrs: { type: 'button', id: 'boot-start', hidden: true } },
     h('span', { class: 'ico', html: ICONS.play }),
-    h('span', { class: 'boot-start-label', text: 'Start driving' }),
+    h('span', { class: 'boot-start-label', text: options.tourFirst ? 'Start 90-second tour' : 'Start driving' }),
     !options.isTouch && h('kbd', { class: 'kbd kbd-dark', text: 'Enter', attrs: { 'aria-hidden': true } }),
   );
   startButton.addEventListener('click', options.onStart);
   action?.append(startButton);
 
+  const tour = h('button', { text: '90-second tour', attrs: { type: 'button', id: 'boot-tour', hidden: true } });
+  tour.onclick = options.onTour;
   if (link) {
+    const routes = h('div', 'boot-routes');
+    link.before(routes);
+    routes.append(tour, link);
     link.href = options.pageHref;
     link.addEventListener('click', (event) => {
       // A plain click switches in place; modified clicks keep opening a new tab or window.
@@ -155,6 +162,7 @@ export function createStartScreen(options: StartOptions): StartScreen {
       el.dataset.state = 'ready';
       load?.setAttribute('aria-hidden', 'true');
       startButton.hidden = false;
+      tour.hidden = options.tourFirst;
     },
     focusStart() {
       if (!startButton.hidden && el.isConnected) startButton.focus({ preventScroll: true });

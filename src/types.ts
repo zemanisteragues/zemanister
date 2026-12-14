@@ -2340,6 +2340,7 @@ export interface GameEvents extends Record<string, unknown> {
   /** Ask the UI to open its full-page view (the written portfolio). */
   'ui:page': void;
   'ui:tool': { id: string; detail?: string };
+  'lab:enter': void;
   /**
    * Ask the UI to open its full-page view at one world's chapter (the black hole: the Now
    * section), scrolled so that its heading is at the top. What a chapter board's "read more"
