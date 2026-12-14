@@ -45,6 +45,8 @@ export interface CardBoardOptions {
   radius?: number;
   /** Metres between the middles of two neighbouring boards. Default 4.3. */
   spacing?: number;
+  /** Small panels and pads for a tight arc between buildings. Keeps the text aspect ratio. */
+  compact?: boolean;
   /** 'board': an upright panel on a post. 'plinth': a low lectern tilted back to be read from above. Default 'board'. */
   style?: 'board' | 'plinth';
   /** Colour of the trims, the pads and the cards. Default each card's own accent, else the kit's teal. */
@@ -133,6 +135,8 @@ export function makeCardBoards(ctx: GameContext, cards: readonly CardData[], opt
   const group = props.group;
   const heading = opts.heading ?? 0;
   const arc = (opts.layout ?? 'arc') === 'arc';
+  const scale = opts.compact ? 0.68 : 1;
+  const padOut = opts.compact ? 2.1 : PAD_OUT;
   const plinth = opts.style === 'plinth';
   const spacing = opts.spacing ?? 4.3;
   const rest = Math.max(0, cards.length - 1);
@@ -166,7 +170,7 @@ export function makeCardBoards(ctx: GameContext, cards: readonly CardData[], opt
       // The title stands in the middle, behind the cards; the cards fan out to both sides.
       const step = spacing / radius;
       const angle = title ? 0 : (i - 1 - (rest - 1) / 2) * step;
-      const out = title ? radius + (rest > 0 ? 3.2 : 0) : radius;
+      const out = title ? radius + (rest > 0 ? 3.2 * scale : 0) : radius;
       const dx = fx * Math.cos(angle) + rx * Math.sin(angle);
       const dz = fz * Math.cos(angle) + rz * Math.sin(angle);
       x = opts.at.x + dx * out;
@@ -184,8 +188,8 @@ export function makeCardBoards(ctx: GameContext, cards: readonly CardData[], opt
     // The pad lies in front of the board, towards the reader: forward(turn) points at them.
     // The title's, on an arc, is the reader's own spot: the cards stand between it and its board.
     const centred = arc && title && rest > 0;
-    const px = centred ? opts.at.x : x - Math.sin(turn) * PAD_OUT;
-    const pz = centred ? opts.at.z : z - Math.cos(turn) * PAD_OUT;
+    const px = centred ? opts.at.x : x - Math.sin(turn) * padOut;
+    const pz = centred ? opts.at.z : z - Math.cos(turn) * padOut;
     if (opts.y === undefined && (terrain.surfaceAt(x, z) === 'void' || terrain.surfaceAt(px, pz) === 'void')) {
       console.warn(`[zemanister] ${prefix}: no ground for the board "${card.title}" at (${x.toFixed(1)}, ${z.toFixed(1)}); it is left out`);
       return;
@@ -220,8 +224,8 @@ export function makeCardBoards(ctx: GameContext, cards: readonly CardData[], opt
   const tilt = plinth ? 0.62 : 0;
 
   boards.forEach((board, i) => {
-    const w = board.title ? TITLE.width : CARD.width;
-    const h = board.title ? TITLE.height : CARD.height;
+    const w = (board.title ? TITLE.width : CARD.width) * scale;
+    const h = (board.title ? TITLE.height : CARD.height) * scale;
     const accent = opts.accent ?? board.card.accent ?? C.teal;
     const y = opts.y ?? terrain.heightAt(board.x, board.z);
     // The board's own frame: its front (-Z) turned to the reader.
@@ -299,7 +303,7 @@ export function makeCardBoards(ctx: GameContext, cards: readonly CardData[], opt
   const ids = boards.map((_board, i) => `${prefix}:${i}`);
   // The kit's pad row: every pad of the set in four draw calls, each lit while its card is up.
   const pads = boards.map((board) => new THREE.Vector3(board.pad.x, opts.y ?? terrain.heightAt(board.pad.x, board.pad.z), board.pad.z));
-  const row = boards.length > 0 ? props.add(makeBeaconPadRow(pads, { radius: 1.15, color: opts.accent ?? boards[0].card.accent ?? C.teal })) : null;
+  const row = boards.length > 0 ? props.add(makeBeaconPadRow(pads, { radius: opts.compact ? 0.75 : 1.15, color: opts.accent ?? boards[0].card.accent ?? C.teal })) : null;
   // Without a link of its own a card leads to the written page: to its world's chapter there,
   // where the whole chapter is printed, when the cards are a chapter's.
   const chapter = opts.chapter;
@@ -309,7 +313,7 @@ export function makeCardBoards(ctx: GameContext, cards: readonly CardData[], opt
     const item: Interactable = {
       id: ids[i],
       position: pads[i],
-      radius: 2.3,
+      radius: opts.compact ? 1.8 : 2.3,
       prompt: link ? link.label : (opts.prompt ?? READ_PROMPT),
       card: board.card,
       href: link?.href,

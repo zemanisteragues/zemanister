@@ -33,6 +33,7 @@ import { createMarsDressing, type MarsDressing } from '../../world/mars/dressing
 import { createDunes } from '../../world/mars/dunes';
 import { createMesa } from '../../world/mars/mesa';
 import { createMarsChapter } from './pack/chapter';
+import { createMarsExhibit } from './pack/exhibit';
 import { CANAL_FOLK } from './pack/folk';
 import { marsGround, warmFence } from './pack/ground';
 import { createTumbleweeds } from './pack/tumbleweeds';
@@ -65,8 +66,8 @@ const PLACES: readonly Place[] = [
 const FOLK_CAPACITY = 18;
 
 const pack: WorldPack = {
-  // The kit, the dressing, the tumbleweeds, the folk, the cairn, the trail, the plants, the four places, the chapter boards and the colony row.
-  steps: 7 + PLACES.length + 2,
+  // The kit, the dressing, the tumbleweeds, the folk, the cairn, the trail, the plants, the four places, the chapter boards, the guitar and the colony row.
+  steps: 7 + PLACES.length + 3,
   async build(host) {
     await host.install('mars:kit', 'Unpacking the kit', (ctx): System => {
       const swatch = parkKit(ctx);
@@ -102,7 +103,10 @@ const pack: WorldPack = {
       host.site({ id: place.id, center: place.center, radius: place.radius, eager: true }, async (site) => {
         await site.install(`mars:${place.id}`, place.label, place.create);
         // The chapter about the owner is read at the port.
-        if (place.id === host.world.port) await site.install('mars:chapter', 'Standing the chapter boards', createMarsChapter);
+        if (place.id === host.world.port) {
+          const boards = await site.install('mars:chapter', 'Standing the chapter boards', createMarsChapter);
+          if (boards) await site.install('mars:exhibit', 'Tuning the guitar', (ctx) => createMarsExhibit(ctx, boards));
+        }
       });
     }
 
