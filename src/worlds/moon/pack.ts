@@ -41,6 +41,7 @@ import { createPlaygroundZone } from '../../world/zones/playground';
 import { createProjectsZone } from '../../world/zones/projects';
 import { createSkillsZone } from '../../world/zones/skills';
 import { createStadiumZone } from '../../world/zones/stadium';
+import { createMoonLab } from './pack/lab';
 import { LIFE_STEPS, installMoonLife } from './pack/life';
 import { SHOWERS } from './showers';
 
@@ -75,8 +76,8 @@ const PLACES: readonly Place[] = [
 ];
 
 const pack: WorldPack = {
-  // The scatter, the bug hunt, the life, the meteor showers and the twelve places.
-  steps: 2 + BUGHUNT_STEPS + LIFE_STEPS + PLACES.length,
+  // The scatter, the bug hunt, the life, the meteor showers, the prototype bay and the twelve places.
+  steps: 3 + BUGHUNT_STEPS + LIFE_STEPS + PLACES.length,
   async build(host) {
     const scatter = await host.install('scatter', 'Scattering rocks', createScatter);
     // After the scatter and before the life: the hunt hides its bugs clear of what the scatter
@@ -97,6 +98,7 @@ const pack: WorldPack = {
         stones: () => slotsNamed(ctx.scene, 'scatter-loose-rocks'),
       }),
     );
+    await host.install('moon:lab', 'Wiring the return lift', createMoonLab);
     for (const place of PLACES) {
       host.site({ id: place.id, eager: true, wake: place.seenFromAfar ? 0 : undefined }, async (site) => {
         await site.install(`zone:${place.id}`, place.label, place.create);
