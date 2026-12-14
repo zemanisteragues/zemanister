@@ -290,8 +290,16 @@ async function seamPrepare({ world, bearing, inside, boost, before, loadTimeout,
     lastY = dy;
     lastZ = dz;
   }
-  const settleMs = performance.now() - settleStart;
   await sleep(400);
+  // Arrival notices fade on wall time, even while stepping a paused game. Let them
+  // finish before starting so the comparison still catches any HUD change on the drive.
+  const arrival = [...document.querySelectorAll('.notice, .toast')];
+  const until = performance.now() + 15000;
+  while (arrival.some(el => el.classList.contains('is-on') || Number(getComputedStyle(el).opacity) > 0)) {
+    if (performance.now() > until) return { skipped: 'arrival messages did not clear before the drive' };
+    await frame();
+  }
+  const settleMs = performance.now() - settleStart;
 
   /* Pause: from here the game moves only when it is stepped. */
   ctx.events.emit('pause', { paused: true });

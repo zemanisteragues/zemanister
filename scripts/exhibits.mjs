@@ -67,13 +67,14 @@ async function approach({ id, sound }) {
   }
 
   // Convex hulls are anchored at the base, while box centres are usually higher.
-  // Keep the handles in the page. A removed shape must be gone from Rapier too.
-  const solids = new Set();
+  // Compare handles for contact, but keep each collider for the unload check.
+  // Rapier can reuse a removed collider's slot while the Moon streams in.
+  const solids = new Map();
   physics.world.forEachCollider((col) => {
     const centre = col.translation();
-    if (!col.parent() && centre.y > height + 0.005 && distance(centre) < 1.55) solids.add(col.handle);
+    if (!col.parent() && centre.y > height + 0.005 && distance(centre) < 1.55) solids.set(col.handle, col);
   });
-  window.testSolids.push(...solids);
+  window.testSolids.push(...solids.values());
   events.emit('pause', { paused: true });
   const dx = -Math.sin(spot.heading), dz = -Math.cos(spot.heading);
   let contact = false, nearest = Infinity;
@@ -187,7 +188,7 @@ try {
     }, world, { timeout: 15000 });
     const clean = await page.evaluate((id) => {
       const z = window.__zemanister;
-      const empty = window.testSolids.every((handle) => !z.ctx.physics.world.getCollider(handle));
+      const empty = window.testSolids.every(col => !col.isValid());
       return empty && !z.systems[id] && !z.ctx.scene.getObjectByName(id) && !z.ctx.interactions.all.some((item) => item.id.startsWith(id + ':'));
     }, id);
     assert.ok(clean, `${id} was left behind`);
