@@ -648,26 +648,34 @@
 
 /* ---------------------------------------------------------- world picker */
 
-/* Every world as a bead on one string, outward from the sun. `--wp-r` is the radius of a
-   bead's body; a ring reaches beyond it, into room the row keeps free. `--wp-axis` tells the
-   script which way the string runs. The sun's column, then one for each of the twelve worlds. */
+/* Leave room for the rings and chapter labels when all the worlds share a row. */
+@media (min-width: 721px) {
+  .modal-chooser,
+  .modal-map[data-mode='worlds'] {
+    width: min(100%, 1110px);
+  }
+}
+
+/* The sun gets its own narrow column. The picker supplies the number of worlds.
+   `--wp-axis` tells the keyboard and gamepad which way the string runs. */
 .wp {
   --wp-r: 18px;
   --wp-axis: x;
+  --wp-sun: 20px;
   position: relative;
   display: grid;
-  grid-template-columns: 20px repeat(12, minmax(0, 1fr));
+  grid-template-columns: var(--wp-sun) repeat(var(--wp-count), minmax(0, 1fr));
   align-items: start;
   min-width: 0;
 }
 
-/* The string, from the sun to the last bead: it ends half a column (a twenty-fourth of the twelve) short of the right edge. */
+/* The string runs from the centre of the sun to the centre of the last world. */
 .wp::before {
   content: '';
   position: absolute;
   top: calc(6px + var(--wp-r) * 2.1);
-  right: calc((100% - 20px) / 24);
-  left: 10px;
+  right: calc((100% - var(--wp-sun)) / var(--wp-count) / 2);
+  left: calc(var(--wp-sun) / 2);
   height: 1px;
   background: var(--line-strong);
 }
@@ -716,6 +724,8 @@
   display: grid;
   place-items: center;
   width: calc(var(--wp-r) * 2);
+  /* The widest ring extends just over twice the width of its planet. */
+  max-width: 46%;
   height: calc(var(--wp-r) * 4.2);
 }
 
@@ -1703,8 +1713,18 @@
   }
 }
 
-/* A short screen wide enough for the string to run across: the chapter line gives way and the
-   panel says it. */
+/* A narrow or short row keeps the chapter in the detail panel. */
+@media (min-width: 721px) and (max-width: 940px), (min-width: 721px) and (max-height: 500px) {
+  .wp-name {
+    font-size: 11px;
+    white-space: normal;
+  }
+
+  .wp-chapter {
+    display: none;
+  }
+}
+
 @media (max-height: 500px) and (min-width: 721px) {
   .wp {
     --wp-r: 12px;
@@ -1720,14 +1740,6 @@
 
   .wp-state {
     top: calc(2px + var(--wp-r) * 3.1 - 5px);
-  }
-
-  .wp-name {
-    font-size: 11px;
-  }
-
-  .wp-chapter {
-    display: none;
   }
 
   .modal-chooser .modal-body,

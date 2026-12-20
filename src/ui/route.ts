@@ -7,6 +7,7 @@ import { zoneById } from '../config';
 import { tour } from '../core/tour';
 import type { GameContext, ZoneId } from '../types';
 import { h } from './dom';
+import { hasProjectDemo } from './projectDemos';
 import { openTool, registerTool } from './tools';
 
 const STOPS = ['projects', 'projects', 'skills', 'about', 'contact'] as const;
@@ -68,10 +69,15 @@ export function createRoute(ctx: GameContext) {
     label.textContent = i + 1 + ' / ' + STOPS.length + ' · ' + zoneById(zone).name;
     actions.replaceChildren();
     if (i < 2) {
-      const project = content.projects.find((p) => p.id === (i ? 'zemanister' : 'dwll')) ?? content.projects[i];
+      const project = content.projects[i];
       title.textContent = project?.title ?? content.owner.name;
       summary.textContent = project?.summary ?? content.owner.tagline;
-      if (project) actions.append(button('Try demo', () => openTool(ctx, 'demos', project.id)));
+      if (project && hasProjectDemo(project.id)) {
+        actions.append(button('Try demo', () => openTool(ctx, 'demos', project.id)));
+      } else if (project?.links[0]) {
+        const { label, href } = project.links[0];
+        actions.append(h('a', { class: 'btn btn-ghost', text: label, attrs: { href, target: '_blank', rel: 'noopener' } }));
+      }
     } else if (zone === 'skills') {
       title.textContent = 'Skills';
       summary.textContent = content.skills

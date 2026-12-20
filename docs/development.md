@@ -1502,15 +1502,11 @@ In the diagram `NEW` stands for the new world's id; the steps below write it as 
     on `WorldDef.pad` (`ROCKET.pads` in `src/config.ts` is built from every world's `pad`),
     the launch plate and the Grand Tour's ring are reckoned from the pad and the port's
     spawn, and the destination chooser and the world picker list every world of `WORLD_LIST`
-    (`src/ui/chooser.ts`, `src/ui/worlds.ts`). The passport and the finale's lights each
-    take one more by themselves, from `WORLD_IDS`. Two things do not:
-    - the tesseract's lane has a fixed number of window slots and room for ONE window more,
-      facing the last across the lane (`windowAt` and `windowSide` in
-      `src/worlds/blackhole/pack/tesseract/place.ts`); with thirteen worlds that room is
-      used (the last two windows face each other), so a further world needs the lane
-      changed;
-    - the world picker's row is a grid with a written number of columns, the sun's and one
-      for each world (`.wp` in `src/ui/styles/overlay.css`).
+    (`src/ui/chooser.ts`, `src/ui/worlds.ts`). The picker sizes its grid from that list.
+    The passport and the finale's lights each take one more by themselves, from `WORLD_IDS`.
+    The tesseract's lane has a fixed number of window slots (`windowAt` and `windowSide`
+    in `src/worlds/blackhole/pack/tesseract/place.ts`). With thirteen worlds the last two
+    windows face each other and all slots are taken, so a further world needs the lane changed.
 
     A world can be travelled to once it has an entry in `WORLD_PACKS`: until then the pack
     loader refuses it and the UI says it is not built yet (`hasCode` in `src/ui/index.ts`).
@@ -2063,10 +2059,7 @@ Everything here is stated by the code itself, in the file named.
   keeps as literals what it may not import, and `checkWorlds` fails when they drift (`STOCK`
   and the three counts of `OUTFIT` in `src/contract/outfit.ts`).
 - **Comments that count worlds.** A few comments still give an older count
-  (`src/config.ts`, `src/world/dress/gallery.ts`, `src/ui/styles/overlay.css`). `WORLD_IDS`
-  has thirteen. In `src/ui/styles/overlay.css` the count is more than a comment: the world
-  picker's row (`.wp`) writes its number of columns out by hand, the sun's and one for each
-  world, so hold it against `WORLD_IDS` whenever the worlds change.
+  (`src/config.ts`, `src/world/dress/gallery.ts`). `WORLD_IDS` has thirteen.
 
 ### The loop and the systems (`src/core/game.ts`, `src/types.ts`)
 

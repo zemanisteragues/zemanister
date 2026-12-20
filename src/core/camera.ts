@@ -239,7 +239,7 @@ const SUBJECT_YAW_RATE = 1.5;
  * thing too, and pulls the lens in, to where the rays start at the nearest (less the gap kept
  * from whatever blocks: nearer, it would be in the plating). The metres are of the subject's
  * own distance on every screen, not of the further one an upright screen rests at (a hull is
- * no larger there): 10.2 m of the lander's 34, 28.8 m of the Mars ship's 96, 9.3 to 10.8 m of
+ * no larger there): 10.2 m of the lander's 34, 37.2 m of the Mars ship's 124, 9.3 to 10.8 m of
  * the 31 to 36 the stack is watched from, each well outside the hull and inside the nearest
  * the visitor can zoom, half the distance. Reckoned, not driven.
  */
@@ -436,14 +436,14 @@ const BREAK_NEAR = 14;
 const BLEND_MAX_DISTANCE = 160;
 /**
  * A subject's view may rest further off than BLEND_MAX_DISTANCE allows a hand-over to be flown
- * (the Mars ship's: 96 m times the visitor's zoom, up to 2.3, and times 1.3 on an upright
- * screen: 287 m), and taking or leaving it is one motion all the same. So the two poses of a
+ * (the Mars ship's: 124 m times the visitor's zoom, up to 2.3, and times 1.3 on an upright
+ * screen: 371 m), and taking or leaving it is one motion all the same. So the two poses of a
  * subject's hand-over may be as far apart as this many times the distance its view rests at,
  * where that is more: the view being left as it stands, the one being taken zoomed all the way
  * out (the wheel that chose it may still be turning while the camera is flown). The other end
  * is the view of a rover in or by the subject, nearer its point than the 0.3 of that distance
  * this leaves over (37 m and more wherever it counts, from 123 m up; the lens on the Mars
- * ship's bridge is 30 m at most from the ship's middle). The most it comes to is 373 m (287 x
+ * ship's bridge is within 37 m of the pivot). The most it comes to is 482 m (371 x
  * 1.3) and no two worlds' centres are nearer than 1000 m, so nothing is flown between worlds.
  * Reckoned, not driven.
  */

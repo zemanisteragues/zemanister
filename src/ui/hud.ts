@@ -527,6 +527,7 @@ export function createHud(options: HudOptions): Hud {
       const next = active ? leg : null;
       if (next === helm) return;
       helm = next;
+      el.classList.toggle('has-helm', helm !== null);
       showHints();
     },
     setMark(feed) {

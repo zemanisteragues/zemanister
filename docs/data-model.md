@@ -149,6 +149,7 @@ erDiagram
     SkillGroup {
         string title
         string_list items
+        string example "optional"
     }
     ExperienceItem {
         string period
@@ -302,6 +303,7 @@ All of the types in this section are defined in `src/content.ts`.
 | --- | --- | --- |
 | `title` | `string` | Name of the group. |
 | `items` | `string[]` | The skills in it. |
+| `example` | `string`, optional | How the skills are used in projects, shown on the Crystal Field card and in page view. |
 
 **`ExperienceItem`**
 

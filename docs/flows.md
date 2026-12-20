@@ -870,12 +870,12 @@ What the trip says is one standing readout (`src/world/flight/readout.ts`): a ti
 
 There is no Skip. At a ship's helm thrust runs the trip's clock, and taking the helm gives a landing to fly (`src/world/flight/helm.ts`).
 
-1. **Taking it.** In a trip the helm pad reads "Take the helm" on every leg but the dock, the crossing and the touchdown (`helmable`). Taking it holds the rover on the pad (`setHeld`) and says so with `'flight:helm'`, which carries what the controls do on this leg (`up`, `down` or `space`); the HUD's hints and the touch buttons change their words with it. The pad then reads "Leave the helm".
+1. **Taking it.** The Moon lander offers "Take the helm" at its helm pad. The Mars ship offers it on every deck as soon as the rover has crossed into the cargo bay. The prompt follows the rover and gives priority to the viewing pad and plaque. Taking the helm moves the rover to the bridge, ends any cruise hold and holds the rover on the pad (`setHeld`). The HUD and touch controls follow the leg announced by `'flight:helm'` (`up`, `down` or `space`). The helm is unavailable during docking, crossing and touchdown (`helmable`).
 2. **The pace.** Thrust or boost runs the clock faster, up to `plan.pace`; the brake eases it (`PACE`). Only on the legs the helm may pace (`paced`), and never through a wait.
 3. **A landing to fly.** While the helm is held, a world is on show under the ship and the ship is high enough, the picture drifts off the pad's axis on that world's own bearing (`DRIFT`). The stick slides the world against it (`STEER`), and the flames lean against the slide (drawn only: the hull never leans). From `GUIDE.below` down, the pad guide brings every landing in whatever the stick does, so the ship is exactly on the pad at the ground; two rings show it. A climb has no guide.
 4. **The mark.** A landing that was flown (the helm held long enough above the guide, and still held at the ground) earns a mark for how near the axis and how soft (`MARK`). It is said in a notice, and the best landing on each world is kept and shown on the helm's card.
-5. **Two views.** The helm opens on an outside view that turns round the ship (`setSubject`). Zoomed all the way in, the chase view of the held rover takes over: the bridge, through the glass. A press of Hop, or of the view key, goes to the other view on every device.
-6. **Letting go.** Leaving the helm, the dock, a trip that ends or is cut short all release it. Left alone, at the helm or not, the ship lands on the pad's centre.
+5. **Two views.** The helm opens on an outside view that turns round the ship (`setSubject`). Zooming all the way in shows the bridge through the rover's chase camera. Hop and the view key toggle between the two views. The Mars ship also has a "Switch view" button.
+6. **Letting go.** "Leave the helm" returns control of the rover and lets the ship fly itself. During cruise, "Hold here" gives visitors time to explore all three decks. The helm card and viewing pad both offer "Go on" to resume. The hold also ends after a minute of inactivity. Docking and the end of a trip release the helm automatically.
 
 ### The change of ships
 

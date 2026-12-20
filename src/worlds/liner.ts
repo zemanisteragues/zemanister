@@ -36,7 +36,8 @@ export const LINER = {
   view: [{ distance: 7, fov: 54 }, { distance: 7, fov: 54 }, { distance: 8.5, fov: 56 }],
   flightView: [{ distance: 7, fov: 54 }, { distance: 7, fov: 54 }, { distance: 8.5, fov: 56, pitch: 0.03 }],
   liftView: { distance: 9, fov: 60, pitch: 0.6 },
-  subject: { middle: 35, distance: 96 },
+  /** Leave space below the hull for the engine plume and the flight controls. */
+  subject: { middle: 32, distance: 124 },
   /** How the steel half is drawn: flat paint in ring bands, or a material of its own that reads a generated gradient (world/liner/steel.ts builds both; this picks one). */
   steel: 'paint' as 'paint' | 'sheen',
 } as const;

@@ -658,8 +658,12 @@
 
 .pg-skills {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 24px 32px;
+}
+
+.pg-skill .pg-summary {
+  margin-top: 12px;
 }
 
 .pg-skill-list {

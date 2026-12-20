@@ -22,7 +22,7 @@
  *   --url <url>         The running game. Query parameters are kept; autostart, mute, q,
  *                       rocket and the parameters a group needs are set by this script.
  *   --only <a,b>        Groups to run. Default: all of them, in this order:
- *                       parked, played, dock, cruise, lifts, helm, routes, ways, callers,
+ *                       parked, played, dock, cabin, cruise, lifts, helm, routes, ways, callers,
  *                       budget, calm, view, whole, yard, handover, steel, names.
  *   --quality <tier>    high | medium | low. Default high. (The draw-call budgets are read
  *                       per tier; `budget` runs the tier given: run it three times for all.)
@@ -50,6 +50,7 @@
  *   dock      4   the crossing by hand; outside on the tether: at 20 m the view is turned to
  *                 the ships by drags, as a visitor turns it, before their tops are looked for
  *                 in the picture; then 45 m, and past 80 m.
+ *   cabin         the helm after crossing, switching cameras, and free movement during a hold.
  *   cruise    5   a load that is late (`hold`), the viewing pad's hold, the long way round.
  *   lifts     7   door to door, driven: from the lane up the outer lift with the rooms building,
  *                 the freight lift a deck at a time to the bridge and back, down, and off the
@@ -97,7 +98,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
-const GROUPS = ['parked', 'played', 'dock', 'cruise', 'lifts', 'helm', 'routes', 'ways', 'callers', 'budget', 'calm', 'view', 'whole', 'yard', 'handover', 'steel', 'names'];
+const GROUPS = ['parked', 'played', 'dock', 'cabin', 'cruise', 'lifts', 'helm', 'routes', 'ways', 'callers', 'budget', 'calm', 'view', 'whole', 'yard', 'handover', 'steel', 'names'];
 /** scripts/perf.mjs: draw calls a ground view may make, by tier; the Moon's own. */
 const BUDGET = { high: 260, medium: 180, low: 130 };
 const BUDGET_MOON = { high: 360, medium: 345, low: 235 };
@@ -1772,6 +1773,59 @@ try {
     add('dock', 'past 80 m: set on the gangway', tether.past80.fromGangway < 3 && tether.past80.aboard !== null && tether.past80.leg === 'transfer', `${num(tether.past80.fromGangway, 1)} m from the gangway's middle two steps later; aboard "${tether.past80.aboard}", weightless ${tether.past80.weightless}`);
     await stop(second.page);
     await second.context.close();
+  }
+
+  if (only.includes('cabin')) {
+    console.log('\ncabin: take the helm from the cargo bay, look outside and roam');
+    const { context, page } = await open({ zone: 'launch' });
+    await settle(page, 'moon');
+    await fly(page, 'mars');
+    const rate = (value) => page.evaluate((v) => { window.__ships.f().rate = v; }, value);
+    const check = async (name, test) => {
+      const ok = await page.waitForFunction(test, null, { timeout: 5000 }).then(() => true, () => false);
+      const info = await page.evaluate(() => {
+        const { deck, leg, helm, holding } = window.__ships.f().state;
+        return { deck, leg, helm, holding, prompt: window.__zemanister.ctx.interactions.focused?.prompt };
+      });
+      add('cabin', name, ok, JSON.stringify(info));
+    };
+    await rate(8);
+    await leg(page, 'transfer');
+    await check('no helm during the crossing', () => window.__zemanister.ctx.interactions.focused?.id !== 'flight:helm');
+    await leg(page, 'undock');
+    await rate(0.5);
+    await check('helm offered in the cargo bay', () => {
+      const f = window.__ships.f().state;
+      return f.aboard === 'liner' && f.deck === 0 && window.__zemanister.ctx.interactions.focused?.prompt === 'Take the helm';
+    });
+    await page.keyboard.press('Enter');
+    await check('exterior view from the bridge', () => {
+      const { rover, cameraRig } = window.__zemanister.ctx;
+      return window.__ships.f().state.deck === 2 && rover.held && !!cameraRig.subject;
+    });
+    await page.getByRole('button', { name: 'Switch view', exact: true }).click();
+    await check('inside view while piloting', () => window.__zemanister.ctx.rover.held && !window.__zemanister.ctx.cameraRig.subject);
+    await page.keyboard.press('Enter');
+    await check('free to roam', () => !window.__zemanister.ctx.rover.held && window.__zemanister.ctx.rover.weightless);
+    await rate(3);
+    await leg(page, 'cruise');
+    await rate(1);
+    await page.getByRole('button', { name: 'Hold here', exact: true }).click();
+    await check('hold away from the viewing pad', () => window.__ships.f().state.holding);
+    const z = await page.evaluate(() => window.__zemanister.ctx.rover.position.z);
+    await drive(page, { throttle: -1 });
+    await page.waitForFunction((start) => window.__zemanister.ctx.rover.position.z < start - 2, z);
+    await idle(page);
+    await page.keyboard.press('Enter');
+    await check('retaking the helm resumes flight', () => window.__ships.f().state.helm && !window.__ships.f().state.holding);
+    await rate(8);
+    await leg(page, null);
+    await check('helm cleared at touchdown', () => {
+      const { rover, cameraRig, worlds, interactions } = window.__zemanister.ctx;
+      return worlds.current.id === 'mars' && !rover.held && !cameraRig.subject && interactions.focused?.id !== 'flight:helm';
+    });
+    await stop(page);
+    await context.close();
   }
 
   /* ----------------------------------------------------------------- cruise */

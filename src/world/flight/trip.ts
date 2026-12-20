@@ -296,11 +296,11 @@ export interface Trip {
   net(dt: number): void;
   fixedUpdate(dt: number): void;
   update(dt: number): void;
-  /** The helm pad was used. */
+  /** Toggle between flying and exploring the cabin. */
   useHelm(): void;
   /** Take the helm (the rover is put on its pad if it is not there), or let it go. */
   takeHelm(on: boolean): void;
-  /** The viewing pad was used. */
+  /** Toggle the cruise hold from the viewing pad or the cabin. */
   useWatch(): void;
   /** The visitor left (the reset key), or somebody else placed the rover: the trip ends where the rover is, at once. */
   leave(): void;
@@ -955,7 +955,7 @@ export function makeTrip(ctx: GameContext, host: TripHost): Trip {
         focus();
         // (How far the destination is built stands in the cell, beside its name.)
         if (holding) readout.words(TITLE.holding, NOTE.hold, say.holding);
-        else readout.words(TITLE.space, NOTE.windows, say.cruise);
+        else readout.words(TITLE.space, helm.active ? NOTE.none : NOTE.windows, say.cruise);
         if (helm.active) readout.pace(share, helm.pace);
         else readout.bound(share);
         if (t >= plan.cruise && passed && !holding) {
@@ -1561,10 +1561,14 @@ export function makeTrip(ctx: GameContext, host: TripHost): Trip {
       }
       const rover = ctx.rover;
       if (mode !== 'run' || helm.active || !helmable(leg) || !rover) return;
-      // On the helm pad of the ship it rides; a rover that is elsewhere (a test) is stood there.
+      // Taking control ends a sightseeing hold and any automatic trip up the shaft.
+      holding = false;
+      releaseLead();
+      // The liner offers its helm on all three decks. Check the deck as well as the
+      // distance so a rover just beneath the bridge ceiling lands on the right floor.
       ship.anchor('helm', point);
       const radius = (ship.id === 'lander' ? LANDER.helm.radius : LINER.helm.radius) * 1.2;
-      if (aboard.ship !== ship.id || Math.hypot(rover.position.x - point.x, rover.position.z - point.z) > radius || Math.abs(rover.position.y - point.y) > 2.5) {
+      if (aboard.ship !== ship.id || (ship === liner && aboard.deck !== 2) || Math.hypot(rover.position.x - point.x, rover.position.z - point.z) > radius || Math.abs(rover.position.y - point.y) > 2.5) {
         placing = true;
         try {
           aboard.putAt(ship, 'helm', ship.id === 'lander' && route !== 'home' ? 0 : Math.PI);

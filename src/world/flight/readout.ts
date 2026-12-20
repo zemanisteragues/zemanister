@@ -41,7 +41,7 @@ export const TITLE = {
 /* The notes: why it waits, and what there is to do. */
 export const NOTE = {
   none: '',
-  helm: 'Use the helm pad to take the controls',
+  helm: 'Take the helm to fly the ship',
   places: 'Holding for the places below',
   shipAhead: 'Ahead: the Mars ship',
   landerAhead: 'Ahead: the Moon lander',
@@ -50,7 +50,7 @@ export const NOTE = {
   crossHome: 'Cross to the lander: cargo deck, south door · or look round outside',
   drawn: 'The ship draws the rover across',
   windows: 'Windows: up the well, hold Rise',
-  hold: 'Use the pad to go on',
+  hold: 'Explore the cabin or choose Go on',
   guide: 'Pad guide',
   weight: 'Weight is back',
 } as const;
@@ -137,7 +137,7 @@ export function makeReadout(ctx: GameContext): TripReadout {
         loading: PERCENTS.map((percent) => `${there.name} ${percent}`),
         say: {
           board: `Doors closing. To ${toIt}.`,
-          countdown: `Rover aboard ${SHIP_NAME[first]}. Lift-off in three. Use the helm pad to take the controls.`,
+          countdown: `Rover aboard ${SHIP_NAME[first]}. Lift-off in three. ${NOTE.helm}.`,
           ascent: `Lift-off. ${here.name} falls away below.`,
           away: `Open space. ${there.name} is ahead.`,
           rendezvous: route === 'across' ? '' : `Open space. ${SHIP_TITLE[second]} is coming in to dock.`,
@@ -147,7 +147,7 @@ export function makeReadout(ctx: GameContext): TripReadout {
               : 'Docked. Cross to the lander: cargo deck, south door, or look round outside.',
           drawn: 'The ship draws the rover across.',
           cruise: `Open space. ${there.name} is ahead. Windows: up the well, hold Rise.`,
-          holding: 'Holding in open space. Use the pad to go on.',
+          holding: `Holding in open space. ${NOTE.hold}.`,
           arrive: `Landing on ${toIt}. Weight is back.`,
           descent: `Coming down on ${toIt}.`,
           touchdown: `Touchdown on ${toIt}.`,

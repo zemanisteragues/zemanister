@@ -187,6 +187,7 @@ export function createWorldPicker(options: WorldPickerOptions): WorldPicker {
     { class: 'wp', attrs: { role: 'radiogroup', 'aria-label': options.label } },
     h('span', { class: 'wp-sun', attrs: { 'aria-hidden': true } }),
   );
+  el.style.setProperty('--wp-count', String(order.length));
 
   function describe(bead: Bead): void {
     const { world, info } = bead;

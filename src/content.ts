@@ -26,6 +26,8 @@ export interface Project {
 export interface SkillGroup {
   title: string;
   items: string[];
+  /** A short example of these skills at work, shared by the scan card and page view. */
+  example?: string;
 }
 
 export interface ExperienceItem {
@@ -186,6 +188,33 @@ function unwritten(title: string, prompt: string): Chapter {
   };
 }
 
+// The Black Hole chapter and the boards on its pier share this headline and draft status.
+const now: NowContent = {
+  headline: 'Building dwll.ai',
+  summary: 'Cofounder & CTO, dwll.ai · Software Developer, NVIDIA',
+  updated: '',
+  cards: [
+    {
+      kicker: 'Developer tools',
+      title: 'Zippo',
+      body: 'I’m building a native Mac editor where I can write code, run it in a terminal and review the Git diff in one window.',
+    },
+    {
+      kicker: 'Programming language',
+      title: 'Cheeta',
+      body: 'In Cheeta, I can write an image filter once and run it in the browser on the CPU with WebAssembly or on the GPU with WebGPU.',
+    },
+    {
+      kicker: 'Ongoing',
+      title: 'dwll.ai',
+      body: 'An AI-driven property-tech startup rethinking how people are matched with property. As cofounder and CTO I lead the engineering behind it.',
+    },
+  ],
+  center: 'Building dwll.ai',
+  link: { label: 'Visit dwll.ai', href: 'https://dwll.ai' },
+  placeholder: false,
+};
+
 export const CONTENT: PortfolioContent = {
   site: {
     title: 'Vimanyu Sharma — a drivable portfolio',
@@ -222,66 +251,125 @@ export const CONTENT: PortfolioContent = {
       accent: '#35e0cf',
     },
     {
-      id: 'property-matching',
-      title: 'Property Matching',
-      kicker: 'AI / ML research',
+      id: 'zippo',
+      title: 'Zippo',
+      kicker: 'Native macOS IDE',
       summary:
-        'Research into property-matching algorithms and recommendation systems — the intelligence behind dwll.ai.',
+        'A native macOS IDE with a SwiftUI and AppKit interface, a TextKit code editor, an interactive terminal, Git tools and an AI assistant, powered by a Rust engine.',
       year: 'Ongoing',
-      tags: ['Machine learning', 'Recommendation systems'],
-      links: [],
+      tags: ['SwiftUI', 'AppKit', 'Rust', 'AI'],
+      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/zippo' }],
       accent: '#ff7a3d',
     },
     {
-      id: 'realtime-chat',
-      title: 'Real-time Chat',
-      kicker: 'Performance engineering',
-      summary: 'Performance work on real-time chat systems: keeping messaging fast and dependable as it scales.',
+      id: 'cheeta',
+      title: 'Cheeta',
+      kicker: 'Programming language',
+      summary:
+        'An experimental programming language for exact arithmetic and safe concurrency. Compile owned functions to native code or WebAssembly, with GPU compute and interactive browser labs.',
       year: 'Ongoing',
-      tags: ['Socket.io', 'Real-time', 'Scalability'],
-      links: [],
+      tags: ['Compilers', 'WebAssembly', 'GPU compute'],
+      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/cheeta' }],
       accent: '#ffd166',
     },
     {
-      id: 'task-manager',
-      title: 'Task Manager',
-      kicker: 'Native app',
+      id: 'snake',
+      title: 'Snake',
+      kicker: 'Code quality & security',
       summary:
-        'A task manager written in SwiftUI: a sidebar of task groups, All / Upcoming / Done views and search, in a split-view layout.',
-      year: '2025',
-      tags: ['Swift', 'SwiftUI'],
-      links: [{ label: 'Source', href: 'https://github.com/ZemanisterD/task-manager' }],
+        'A Rust CLI for offline code quality scans, security hygiene, dependency review and CI quality gates, with a browser report viewer and editor integrations.',
+      year: 'Ongoing',
+      tags: ['Rust', 'Static analysis', 'CI', 'Developer tooling'],
+      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/snake' }],
       accent: '#b48cff',
     },
     {
-      id: 'vim-config',
-      title: 'Neovim Config',
-      kicker: 'Developer tooling',
+      id: 'octopus',
+      title: 'Octopus',
+      kicker: 'Ecommerce store generator',
       summary:
-        'My Neovim setup in Lua: lazy.nvim plugins, LSP through Mason, Telescope, Treesitter, completion, linting and formatting.',
-      year: '2024',
-      tags: ['Lua', 'Neovim', 'lazy.nvim'],
-      links: [{ label: 'Source', href: 'https://github.com/ZemanisterD/vim-config' }],
+        'Build an ecommerce store in the stack you know. Choose a storefront, backend, database and theme, preview the shop, and export its source through an offline builder, CLI or MCP server.',
+      year: 'Ongoing',
+      tags: ['Ecommerce', 'Code generation', 'JavaScript', 'MCP'],
+      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/octopus' }],
       accent: '#ff4d6d',
     },
     {
-      id: 'zemanister',
-      title: 'Zemanister',
-      kicker: 'This site',
+      id: 'goat',
+      title: 'Goat',
+      kicker: 'API client & testing',
       summary:
-        'The world you are driving through: a physics-driven 3D portfolio where the rover, the moon base and even the sound are generated in code.',
-      year: '2026',
-      tags: ['Three.js', 'Rapier', 'TypeScript', 'WebGL'],
-      links: [],
+        'A local API client for browsers, desktops, editors and the command line. Shared request files, environments and assertions support collection runs, mock servers and CI workflows.',
+      year: 'Ongoing',
+      tags: ['APIs', 'Testing', 'CLI', 'Developer tooling'],
+      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/goat' }],
       accent: '#9fe8ff',
+    },
+    {
+      id: 'relay',
+      title: 'Relay',
+      kicker: 'Agency operations',
+      summary:
+        'A request and billing tracker for small agencies: capture client work, assign delivery, compare estimates with recorded invoices, and find overdue requests or unbilled work. Includes optional local AI for drafting requests.',
+      year: 'Ongoing',
+      tags: ['React', 'TypeScript', 'SQLite', 'Local AI'],
+      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/relay' }],
+      accent: '#80c878',
+    },
+    {
+      id: 'platypus',
+      title: 'Platypus',
+      kicker: 'Issue tracking & planning',
+      summary:
+        'An issue tracker for software teams with project boards, backlogs, sprints, custom workflows, timelines and reports. Built around a modular API, a React web app and a dedicated project query language.',
+      year: 'Ongoing',
+      tags: ['React', 'NestJS', 'PostgreSQL', 'TypeScript'],
+      links: [],
+      accent: '#f5a9cb',
+    },
+    {
+      id: 'stackwright',
+      title: 'Stackwright',
+      kicker: 'Infrastructure as code',
+      summary:
+        'Provision cloud resources and configure machines through one dependency graph, plan and state. A CLI, web UI and TypeScript SDK share an engine with multi-cloud providers and agentless configuration over SSH.',
+      year: 'Ongoing',
+      tags: ['TypeScript', 'Infrastructure', 'Multi-cloud', 'Automation'],
+      links: [],
+      accent: '#79a8ff',
     },
   ],
   skills: [
-    { title: 'Frontend', items: ['Next.js', 'React Native', 'TypeScript'] },
-    { title: 'Backend & Infra', items: ['Node.js', 'Express.js', 'Socket.io', 'AWS', 'Pulumi'] },
-    { title: 'Data & Storage', items: ['PostgreSQL', 'Redis', 'MinIO'] },
-    { title: 'AI/ML & Analytics', items: ['TensorFlow', 'Hugging Face', 'Grafana', 'Prometheus'] },
-    { title: 'Tools & Services', items: ['Stripe', 'RabbitMQ', 'Temporal'] },
+    {
+      title: 'Web & Native',
+      items: ['React', 'SwiftUI', 'TypeScript', 'Next.js', 'Swift', 'AppKit'],
+      example: 'I built the Platypus boards in React and the Zippo editor for macOS with SwiftUI and AppKit.',
+    },
+    {
+      title: 'Systems',
+      items: ['Rust', 'WebAssembly', 'Python', 'Compilers', 'WebGPU', 'Metal'],
+      example: 'Zippo runs Git commands in Rust. Cheeta compiles the same image filter for the CPU and GPU.',
+    },
+    {
+      title: 'Developer Tools',
+      items: ['Static analysis', 'API testing', 'Tree-sitter', 'Code generation', 'CLI tools', 'CI'],
+      example: 'Snake checks code before a merge, Goat tests APIs, and Octopus generates the source for a store.',
+    },
+    {
+      title: 'Backend & Data',
+      items: ['Node.js', 'PostgreSQL', 'NestJS', 'Fastify', 'SQLite', 'Valkey'],
+      example: 'Platypus stores issues in PostgreSQL. Relay tracks client requests and invoices in SQLite.',
+    },
+    {
+      title: 'Cloud & Infra',
+      items: ['Docker', 'Kubernetes', 'AWS', 'Azure', 'Pulumi', 'SSH'],
+      example: 'Stackwright uses one plan to provision cloud resources and configure machines over SSH.',
+    },
+    {
+      title: 'AI & ML',
+      items: ['TensorFlow', 'Ollama', 'Hugging Face', 'MCP', 'Local inference', 'GPU compute'],
+      example: 'dwll.ai matches people with homes. Relay can use a local model to turn a client email into a draft request.',
+    },
   ],
   // Newest first. `period` is printed as written; real years (e.g. "2024 — present") read best.
   experience: [
@@ -311,39 +399,7 @@ export const CONTENT: PortfolioContent = {
     { id: 'github', label: 'GitHub', handle: '@ZemanisterD', href: 'https://github.com/ZemanisterD', icon: 'github' },
     { id: 'web', label: 'dwll.ai', handle: 'dwll.ai', href: 'https://dwll.ai', icon: 'web' },
   ],
-  // A STAND-IN, drafted only from what this file already says: the status line, the role, and
-  // the three projects marked "Ongoing". Replace all of it with your own words, then set
-  // `placeholder` to false. The three cards are meant to become: what it is, the hard part,
-  // what it needs.
-  now: {
-    // owner.status
-    headline: 'Building dwll.ai',
-    // owner.role
-    summary: 'Cofounder & CTO, dwll.ai · Software Developer, NVIDIA',
-    // Not dated: nothing in this file says as of when. Write a month and a year here.
-    updated: '',
-    cards: [
-      {
-        kicker: 'Ongoing',
-        title: 'dwll.ai',
-        body: 'An AI-driven property-tech startup rethinking how people are matched with property. As cofounder and CTO I lead the engineering behind it.',
-      },
-      {
-        kicker: 'Ongoing',
-        title: 'Property Matching',
-        body: 'Research into property-matching algorithms and recommendation systems — the intelligence behind dwll.ai.',
-      },
-      {
-        kicker: 'Ongoing',
-        title: 'Real-time Chat',
-        body: 'Performance work on real-time chat systems: keeping messaging fast and dependable as it scales.',
-      },
-    ],
-    // owner.status again, until you write the line.
-    center: 'Building dwll.ai',
-    link: { label: 'Visit dwll.ai', href: 'https://dwll.ai' },
-    placeholder: true,
-  },
+  now,
   // The college application. EVERYTHING here is a stand-in until you write it: the subject is
   // not named, `why`, `milestones`, `notes` and `tracks` say only what is to come, and
   // `achievements` and `teams` are drafted from the bio and the experience list above and
@@ -533,10 +589,9 @@ export const CONTENT: PortfolioContent = {
     // The black hole's chapter is the Now page above; this only names it.
     blackhole: {
       title: 'Now',
-      // owner.status
-      intro: 'Building dwll.ai',
+      intro: now.headline,
       cards: [],
-      placeholder: true,
+      placeholder: now.placeholder,
     },
   },
 };

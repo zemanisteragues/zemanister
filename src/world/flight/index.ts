@@ -38,11 +38,10 @@
  *  - `aboard`, from `Ship.locate`, every fixed step. The step it first becomes a ship a run in
  *    progress is cancelled with 'Boarded the rocket' (the reason eleven activities compare:
  *    the interface shows it as "Went aboard"). A rover aboard is sheltered from its world.
- *  - THE PADS aboard, as interactables with `aboard: true`, each listed only while the rover
- *    is on its deck (prompts reach in plan only): the helm ("Choose a destination"; in a
- *    trip "Take the helm" / "Leave the helm"), the berth ("Choose a destination"), the viewing
- *    pad in the cruise ("Hold here" / "Go on"). After a landing no pad offers a destination
- *    until the rover has been off it once.
+ *  - THE PADS aboard, as interactables with `aboard: true`, each listed only on its deck.
+ *    In flight the Mars ship also offers the helm throughout the cabin, giving way to the
+ *    viewing pad and the plaque. After a landing no pad offers a destination until the rover
+ *    has been off it once.
  *  - THE VIEWS: a room's rest aboard (aboard.ts), and from the ground near the ship a rest
  *    that looks up at it (portview.ts).
  *
@@ -142,10 +141,10 @@ function chooseCard(world: WorldId, ship: ShipId, pad: 'helm' | 'berth', best: L
     title: 'Choose a destination',
     body:
       pad === 'berth'
-        ? 'Park here for the trip: at touchdown the rover is one lift from the ground. The helm is on the bridge, two decks up.'
+        ? 'Park here for the trip. Once the doors close, you can take the helm from any deck.'
         : ship === 'lander'
           ? 'The lander takes the rover up to the Mars ship, which lands everywhere else. Use this pad again in flight to take the controls.'
-          : 'The ship flies on to any world. For the Moon it meets the lander above it. Use this pad again in flight to take the controls.',
+          : 'The ship flies on to any world. For the Moon it meets the lander above it. You can take the helm from any deck in flight.',
     facts,
     accent: PALETTE.accent,
   };
@@ -163,6 +162,14 @@ const LEAVE_CARD: CardData = {
   title: 'Leave the helm',
   body: 'The ship flies itself from here and comes down on the middle of the pad.',
   accent: PALETTE.accent,
+};
+const LINER_TAKE_CARD: CardData = {
+  ...TAKE_CARD,
+  body: 'Watch the ship from outside or fly from the bridge. Leave the helm anytime to explore the cabin.',
+};
+const LINER_LEAVE_CARD: CardData = {
+  ...LEAVE_CARD,
+  body: 'The ship flies itself while you roam. Use the central shaft to move between the three decks.',
 };
 const HOLD_CARD: CardData = {
   kicker: 'Viewing pad',
@@ -501,6 +508,10 @@ export function createFlight(ctx: GameContext, kit: FlightKit): FlightSystem & {
   const helmPad = pad(HELM_ID, 'helm', () => (trip.active ? trip.useHelm() : ask('ship')));
   const berthPad = pad(BERTH_ID, 'berth', () => ask('ship'));
   const watchPad = pad(WATCH_ID, 'watch', () => trip.useWatch());
+  const switchView = { label: 'Switch view', activate: () => events.emit('action:view') };
+  const takeHelm = { label: TAKE_CARD.title, activate: () => trip.takeHelm(true) };
+  const holdHere = { label: HOLD_CARD.title, activate: () => trip.useWatch() };
+  const goOn = { label: GO_CARD.title, activate: () => trip.useWatch() };
 
   /** The cards of the pads that ask where to, by world: made the first time each is shown, and again when a landing there is bettered. */
   const cards: Partial<Record<WorldId, { best: Landing | undefined; helm: CardData | null; berth: CardData | null }>> = {};
@@ -512,20 +523,23 @@ export function createFlight(ctx: GameContext, kit: FlightKit): FlightSystem & {
   };
 
   /** List a pad as `key` (null: not at all) with that card and radius, where its ship has it now. */
-  const list = (entry: PadItem, key: string | null, ship: Ship | null, radius: number, card: CardData | null): void => {
+  const list = (entry: PadItem, key: string | null, ship: Ship | null, radius: number, card: CardData | null, secondary?: Interactable['secondary']): void => {
     // (A card that has changed under the same name, another world's or a landing bettered, is listed afresh too: the interface reads it on focus.)
-    if (key !== entry.listed || (key !== null && card !== null && entry.item.card !== card)) {
+    if (key !== entry.listed || (key !== null && (entry.item.card !== card || entry.item.secondary !== secondary))) {
       if (entry.listed !== null) ctx.interactions.remove(entry.item.id);
       entry.listed = key;
       if (key !== null && card) {
         entry.item.radius = radius;
         entry.item.card = card;
         entry.item.prompt = card.title;
+        entry.item.secondary = secondary;
         ctx.interactions.add(entry.item);
       }
     }
-    // The ship may have been carried: the pad goes with it.
-    if (entry.listed !== null && ship) ship.anchor(entry.anchor, entry.item.position);
+    if (entry.listed !== null && ship) {
+      if (entry.item.yields) entry.item.position.copy(ctx.rover.position);
+      else ship.anchor(entry.anchor, entry.item.position);
+    }
   };
 
   /** Which pads the rover is offered, by the deck it is on: prompts reach in plan only. */
@@ -541,14 +555,23 @@ export function createFlight(ctx: GameContext, kit: FlightKit): FlightSystem & {
 
     const atHelm = ship !== null && deck === (ship.id === 'lander' ? 0 : 2);
     const helmRadius = ship?.id === 'lander' ? LANDER.helm.radius : LINER.helm.radius;
-    if (atHelm && flying && (trip.helm || trip.helmOffered)) list(helmPad, trip.helm ? 'leave' : 'take', ship, helmRadius, trip.helm ? LEAVE_CARD : TAKE_CARD);
-    else if (atHelm && choose && ship) list(helmPad, 'choose', ship, helmRadius, cardFor(at, ship.id, 'helm'));
+    // Crossing ends in the cargo bay, two decks below the bridge. Offer the helm as soon
+    // as the liner takes over, keeping the local controls first wherever the rover goes.
+    const cabin = ship === liner && trip.ship === liner && deck >= 0 && (trip.helm || trip.helmOffered);
+    helmPad.item.yields = cabin;
+    if (cabin) {
+      const watch = trip.watchOffered ? (trip.holding ? goOn : holdHere) : undefined;
+      if (trip.helm) list(helmPad, 'leave', liner, helmRadius, LINER_LEAVE_CARD, switchView);
+      else list(helmPad, 'take', liner, helmRadius, LINER_TAKE_CARD, watch);
+    } else if (atHelm && flying && (trip.helm || trip.helmOffered)) {
+      list(helmPad, trip.helm ? 'leave' : 'take', ship, helmRadius, trip.helm ? LEAVE_CARD : TAKE_CARD);
+    } else if (atHelm && choose && ship) list(helmPad, 'choose', ship, helmRadius, cardFor(at, ship.id, 'helm'));
     else list(helmPad, null, null, 0, null);
 
     if (ship?.id === 'liner' && deck === 0 && choose) list(berthPad, 'choose', ship, LINER.berth.radius, cardFor(at, 'liner', 'berth'));
     else list(berthPad, null, null, 0, null);
 
-    if (ship?.id === 'liner' && deck === 1 && trip.watchOffered) list(watchPad, trip.holding ? 'go' : 'hold', ship, LINER.watch.radius, trip.holding ? GO_CARD : HOLD_CARD);
+    if (ship === liner && deck === 1 && trip.watchOffered && !trip.helm) list(watchPad, trip.holding ? 'go' : 'hold', ship, LINER.watch.radius, trip.holding ? GO_CARD : HOLD_CARD, takeHelm);
     else list(watchPad, null, null, 0, null);
   };
 

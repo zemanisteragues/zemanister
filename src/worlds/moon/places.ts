@@ -74,7 +74,7 @@ export const ZONES: readonly ZoneDef[] = [
     blurb: (content: PortfolioContent) =>
       `${list(
         content.skills.map((group) => group.title),
-        5,
+        6,
       )}.`,
   },
   {

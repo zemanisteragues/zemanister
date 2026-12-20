@@ -61,6 +61,13 @@ const TAG_MAX_EM = 9.6;
 
 const NUMBER_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
 
+/** Scan text for a group without a project example. */
+function describeFormation(n: number): string {
+  if (!n) return 'A formation the survey has not tagged yet.';
+  if (n > MAX_SHARDS) return `${n} skills in this group; the survey has tagged a shard for the first ${NUMBER_WORDS[MAX_SHARDS - 1].toLowerCase()}.`;
+  return `${NUMBER_WORDS[n] ?? String(n)} ${n === 1 ? 'shard' : 'shards'} in this formation, one for every skill in the group.`;
+}
+
 /** A long group name is set on two lines, broken at the space nearest its middle. */
 function splitTitle(title: string): string[] {
   if (title.length <= 16) return [title];
@@ -103,7 +110,7 @@ export function createSkillsZone(ctx: GameContext): System {
 
   /* -------------------------------------------------------------- content */
   const groups = ctx.content.skills
-    .map((group) => ({ title: group.title.trim() || zone.subtitle, items: group.items.map((item) => item.trim()).filter(Boolean) }))
+    .map((group) => ({ ...group, title: group.title.trim() || zone.subtitle, items: group.items.map((item) => item.trim()).filter(Boolean) }))
     .slice(0, MAX_FORMATIONS);
   if (ctx.content.skills.length > MAX_FORMATIONS) {
     console.warn(`[zemanister] the Crystal Field shows the first ${MAX_FORMATIONS} skill groups of ${ctx.content.skills.length}`);
@@ -281,16 +288,10 @@ export function createSkillsZone(ctx: GameContext): System {
         height: 1.3 + rand() * 0.35,
       });
     }
-    const n = group.items.length;
     const card: CardData = {
       kicker: `${zone.subtitle} · ${i + 1} of ${groups.length}`,
       title: group.title,
-      body:
-        n === 0
-          ? 'A formation the survey has not tagged yet.'
-          : n > MAX_SHARDS
-            ? `${n} skills in this group; the survey has tagged a shard for the first ${NUMBER_WORDS[MAX_SHARDS - 1].toLowerCase()}.`
-            : `${NUMBER_WORDS[n] ?? String(n)} ${n === 1 ? 'shard' : 'shards'} in this formation, one for every skill in the group.`,
+      body: group.example || describeFormation(group.items.length),
       tags: group.items,
       accent: color,
     };

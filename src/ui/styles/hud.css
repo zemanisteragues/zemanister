@@ -971,6 +971,22 @@
   width: fit-content;
 }
 
+/* Once the pilot has taken the controls, keep the buttons clear of the ship in the centre. */
+.ui.is-top .has-helm .card {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.is-top .has-helm .card-body {
+  display: none;
+}
+
+.is-top .has-helm .card-foot {
+  border-top: 0;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
 /* A countdown takes the card away as the run panel arrives in its place. No fade here: what
    was left of the card would be seen for a moment as a prompt, pushed aside by the panel. */
 .ui.is-top[data-run='on'] .card:not(.is-on) {
@@ -991,6 +1007,23 @@
   max-width: 100%;
   margin: 0;
   padding: 8px 14px;
+}
+
+/* On a tablet the centred readout stays above the nose. Put the controls under
+   the speed display and the hints between the two touch controls. */
+@media (min-width: 721px) and (min-height: 501px) {
+  .ui.is-top .has-helm .card {
+    position: fixed;
+    top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap) * 2 + 80px);
+    left: calc(var(--safe-l) + var(--pad));
+    max-width: calc(50vw - var(--safe-l) - var(--pad) - 56px);
+  }
+
+  .ui.is-top .has-helm .hud-hints {
+    position: fixed;
+    max-width: calc(100vw - var(--safe-l) - var(--safe-r) - 380px);
+    margin: 0 auto;
+  }
 }
 
 /* Phone, portrait: the stack starts under the telemetry / minimap row. A card needs the

@@ -21,7 +21,7 @@ export function createProjectDemos(ctx: GameContext) {
     id: 'demos',
     title: 'Project demos',
     kicker: 'Hangar Row',
-    description: 'Find a home, route messages, fix code or compare rover hops.',
+    description: 'Explore the interactive demo for dwll.ai.',
     mount(body, options) {
       const root = h('div', { class: 'pd', text: 'Opening Hangar Row…' });
       body.append(root);

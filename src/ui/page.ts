@@ -243,7 +243,9 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
     for (const group of content.skills) {
       const items = h('ul', 'pg-skill-list');
       for (const item of group.items) items.append(h('li', { text: item }));
-      grid.append(h('div', 'pg-skill', h('h3', { class: 'pg-h3', text: group.title }), items));
+      const skill = h('div', 'pg-skill', h('h3', { class: 'pg-h3', text: group.title }), items);
+      if (group.example) skill.append(h('p', { class: 'pg-summary', text: group.example }));
+      grid.append(skill);
     }
     sections.push({ id: 'skills', title: 'Skills', node: grid });
   }
