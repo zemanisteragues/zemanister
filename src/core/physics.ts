@@ -241,10 +241,10 @@ export class Physics implements PhysicsApi {
   }
 
   track(body: RAPIER.RigidBody, object: THREE.Object3D): DynamicHandle {
-    const t = body.translation();
-    const r = body.rotation();
-    const p = new THREE.Vector3(t.x, t.y, t.z);
-    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+    const p = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    body.translation(p);
+    body.rotation(q);
     const home = worldAt(p.x, p.z);
 
     const tracked: Tracked = {
@@ -252,8 +252,8 @@ export class Physics implements PhysicsApi {
       object,
       prevP: p.clone(),
       prevQ: q.clone(),
-      currP: p.clone(),
-      currQ: q.clone(),
+      currP: p,
+      currQ: q,
       homeP: p.clone(),
       homeQ: q.clone(),
       settled: false,
@@ -268,8 +268,8 @@ export class Physics implements PhysicsApi {
         const wake = !opts?.asleep;
         body.setTranslation(tracked.homeP, wake);
         body.setRotation(tracked.homeQ, wake);
-        body.setLinvel({ x: 0, y: 0, z: 0 }, wake);
-        body.setAngvel({ x: 0, y: 0, z: 0 }, wake);
+        body.setLinvel(STILL, wake);
+        body.setAngvel(STILL, wake);
         if (!wake) {
           // Rapier may still wake a moved body at the next step; `nap` puts it straight back.
           body.sleep();
@@ -279,10 +279,8 @@ export class Physics implements PhysicsApi {
         tracked.snap();
       },
       snap: () => {
-        const bt = body.translation();
-        const br = body.rotation();
-        tracked.currP.set(bt.x, bt.y, bt.z);
-        tracked.currQ.set(br.x, br.y, br.z, br.w);
+        body.translation(tracked.currP);
+        body.rotation(tracked.currQ);
         tracked.prevP.copy(tracked.currP);
         tracked.prevQ.copy(tracked.currQ);
         tracked.settled = false;
@@ -330,7 +328,7 @@ export class Physics implements PhysicsApi {
 
   watchImpacts(collider: RAPIER.Collider, kind: ImpactKind, threshold?: number): void {
     // Six times its own weight where it stands: a heavier world must not report resting contacts.
-    const at = collider.translation();
+    const at = collider.translation(_pos);
     const limit = threshold ?? Math.max(40, collider.mass() * Math.abs(worldAt(at.x, at.z).gravity) * 6);
     collider.setActiveEvents(this.rapier.ActiveEvents.CONTACT_FORCE_EVENTS);
     collider.setContactForceEventThreshold(limit);
@@ -394,7 +392,7 @@ export class Physics implements PhysicsApi {
       this.auditAt = (this.auditAt + 1) % this.tracked.length;
       const t = this.tracked[this.auditAt];
       if (!t.settled || !t.loose || !t.body.isSleeping()) continue;
-      const at = t.body.translation();
+      const at = t.body.translation(_pos);
       if (Math.abs(at.x - t.currP.x) + Math.abs(at.y - t.currP.y) + Math.abs(at.z - t.currP.z) > 0.02) {
         t.body.wakeUp();
         t.settled = false;
@@ -411,7 +409,8 @@ export class Physics implements PhysicsApi {
         this.stopAwake(body);
         sleeping = false;
       }
-      const bt = body.translation();
+      // The previous pose is already saved. Let Rapier fill the current one directly.
+      const bt = body.translation(t.currP);
       if (bt.y < t.floor) {
         t.reset();
         continue;
@@ -421,9 +420,7 @@ export class Physics implements PhysicsApi {
         t.reset(t.restsAtHome ? { asleep: true } : undefined);
         continue;
       }
-      const br = body.rotation();
-      t.currP.set(bt.x, bt.y, bt.z);
-      t.currQ.set(br.x, br.y, br.z, br.w);
+      body.rotation(t.currQ);
       t.dirty = true;
       if (sleeping) {
         t.prevP.copy(t.currP);
@@ -450,13 +447,14 @@ export class Physics implements PhysicsApi {
       if (w2) w2.last = this.time;
       const collider = this.world.getCollider(w1 ? h1 : h2);
       if (!collider) return;
-      const at = collider.translation();
+      const position = new THREE.Vector3();
+      collider.translation(position);
       const otherKind = w1 ? w2?.kind : undefined;
       this.events.emit('physics:impact', {
         kind: watch.kind,
         other: otherKind ?? 'ground',
         force: event.maxForceMagnitude(),
-        position: new THREE.Vector3(at.x, at.y, at.z),
+        position,
         collider,
         otherCollider: this.world.getCollider(w1 ? h2 : h1) ?? undefined,
       });
@@ -493,7 +491,7 @@ export class Physics implements PhysicsApi {
     if (depth <= SUNK_AT_REST) return false;
     // A body put to sleep keeps the velocity it had: asleep is at rest, whatever that says.
     if (depth <= SUNK_DEPTH && !t.body.isSleeping()) {
-      const v = t.body.linvel();
+      const v = t.body.linvel(_pos);
       if (v.x * v.x + v.y * v.y + v.z * v.z > REST_SPEED * REST_SPEED) return false;
     }
     // A body whose spawn pose is itself under the ground (its shape stands well above its
