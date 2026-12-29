@@ -99,6 +99,7 @@ const PLACEHOLDER_PROMPT = 'See this chapter on the page';
  * a chapter's cards on something other than these boards (the black hole's pier panels).
  */
 export function chapterPrompt(ctx: GameContext, world: WorldId): string {
+  if (ctx.content.chapters[world].guide) return 'View world guide';
   const placeholder = world === 'blackhole' ? ctx.content.now.placeholder : ctx.content.chapters[world].placeholder;
   return placeholder ? PLACEHOLDER_PROMPT : READ_PROMPT;
 }
@@ -384,7 +385,7 @@ export function makeChapterBoards(ctx: GameContext, world: WorldId, opts: Chapte
       id: opts.id ?? `${world}:chapter`,
       placeholder: placeholder ? PLACEHOLDER_LABEL : undefined,
       chapter: world,
-      prompt: opts.prompt ?? (placeholder ? PLACEHOLDER_PROMPT : READ_PROMPT),
+      prompt: opts.prompt ?? chapterPrompt(ctx, world),
     },
   );
 }

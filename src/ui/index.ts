@@ -52,7 +52,7 @@ import './styles/passport.css';
 import './styles/college.css';
 
 import { HOME_WORLD, WORLDS, WORLD_PACKS, isWorldId, zoneById, type ZoneDef } from '../config';
-import { CONTENT } from '../content';
+import { visitPortfolio } from '../core/portfolio';
 import { passport } from '../core/passport';
 import { COLLEGE_ZONE, isCollegeLink, isCollegeVisit } from '../core/college';
 import { tour } from '../core/tour';
@@ -1931,7 +1931,7 @@ export function showUnsupported(reason: string): void {
     .trim()
     .replace(/[.\s]+$/, '')
     .slice(0, 160);
-  const page = createPageView(CONTENT, {
+  const page = createPageView(visitPortfolio(new URLSearchParams(window.location.search)), {
     notice: 'The 3D world could not start in this browser, so here is everything it holds as a page.',
     noticeDetail: detail ? `Reason: ${detail}.` : undefined,
     // No game to ask here: the address itself says whether this is the college link.

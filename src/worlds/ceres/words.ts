@@ -5,7 +5,7 @@ export const WORDS: WorldWords = {
   short: 'Ceres',
   inSentence: 'Ceres',
   where: 'on Ceres',
-  tagline: 'The application in one small world: projects to switch on, achievements, reasons and teams.',
+  tagline: 'Switch on a project, explore the workshop or climb the stair of rocks.',
   accent: '#bfe6ff',
   glyph: {
     base: '#9a9da8',
@@ -16,5 +16,4 @@ export const WORDS: WorldWords = {
       { color: '#6e717c', points: [[-0.5, 0.3], [-0.34, 0.22], [-0.24, 0.36], [-0.36, 0.5], [-0.52, 0.44]] },
     ],
   },
-  badge: 'APPLY',
 };

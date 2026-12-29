@@ -43,7 +43,8 @@
  * whether Ceres is loaded or not.
  */
 import { WORLDS } from '../config';
-import { CONTENT, type PortfolioContent } from '../content';
+import type { PortfolioContent } from '../content';
+import { previewDrafts, visitPortfolio } from './portfolio';
 import { CHECKLIST, checklistOf, type ChecklistGroup, type ChecklistGroupId, type ChecklistItem } from '../contract/checklist';
 import type { WorldId } from '../contract/ids';
 import { radioProgress } from '../worlds/jupiter/pack/radio-store';
@@ -51,9 +52,6 @@ import { trailProgress } from '../worlds/mercury/pack/trail-store';
 import { notesProgress } from '../worlds/saturn/pack/notes-store';
 
 const STORE_KEY = 'zemanister.checklist.v1';
-/** The address's `checklist=drafts`: placeholders count too. */
-const PARAM = 'checklist';
-const DRAFTS = 'drafts';
 
 export interface ChecklistChange {
   kind: 'seen' | 'forgotten' | 'reset';
@@ -162,13 +160,14 @@ function recount(book: Book): void {
 }
 
 function openBook(): Book {
-  const groups = checklistOf(CONTENT);
-  let drafts = false;
+  let params: URLSearchParams;
   try {
-    drafts = new URLSearchParams(window.location.search).get(PARAM)?.toLowerCase() === DRAFTS;
+    params = new URLSearchParams(window.location.search);
   } catch {
-    // No address to read: an ordinary count.
+    params = new URLSearchParams();
   }
+  const drafts = previewDrafts(params);
+  const groups = checklistOf(visitPortfolio(params));
   const byKey = new Map<string, ChecklistItem>();
   const byGroup = new Map<ChecklistGroupId, ChecklistGroup>();
   const current = new Set<string>();

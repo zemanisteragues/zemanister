@@ -101,7 +101,7 @@
  *       parked in the yard stands inside the ring, and its own mark's halo (10 px of orange on
  *       the 164 px disc) lies over all 7 px of it. "Faint" is judged both ways: under 0.6 of
  *       the strong ring's light, and still there.
- *   15  "No notice on return" is the checklist's own notice ("Application: all n seen"): the
+ *   15  "No notice on return" is the checklist's own notice ("Checklist complete · n seen"): the
  *       Workshop tells its one line to whoever has been free a while, and that is not ours.
  *   16  The baseline is the same page with rocket=3 and without for=college (the link also
  *       stands the ship on Ceres).
@@ -212,7 +212,7 @@ function installKit() {
       const content = window.__zemanister.ctx.content;
       const chapter = content.chapters.ceres;
       const groups = [
-        { id: 'chapter', n: 1 + chapter.cards.length, placeholder: chapter.placeholder },
+        { id: 'chapter', n: chapter.guide ? 0 : 1 + chapter.cards.length, placeholder: chapter.placeholder },
         ...['why', 'achievements', 'teams'].map((id) => ({ id, n: Math.min(8, content.college[id].items.length), placeholder: content.college[id].placeholder })),
         { id: 'projects', n: Math.min(12, content.projects.length), placeholder: false },
       ].filter((group) => group.n > 0);
@@ -1780,10 +1780,10 @@ try {
     if (got.error) add('whole', 'every card read', false, got.error);
     else {
       const end = got.end;
-      const notice = `Application: all ${end.total} seen`;
+      const notice = `Checklist complete · ${end.total} seen`;
       add('whole', 'every card read', end.unread.length === 0 && end.complete, end.unread.length === 0 ? `${end.total} of ${end.total}; "${end.count}"` : `not seen: ${end.unread.join(', ')}`);
       add('whole', 'the end, told once', end.notices.filter((text) => text === notice).length === 1 && end.ends === 1, `"${notice}" ${end.notices.filter((text) => text === notice).length} time(s); ends ${end.ends}; ${end.sounds} tones asked (${end.total} plucks and three chimes)`);
-      add('whole', 'said to a screen reader', end.said.some((text) => text.startsWith('That is the whole application here.') && text.includes('The ship on the pad')), end.said.filter((text) => text.startsWith('That is')).join(' | ') || 'not said');
+      add('whole', 'said to a screen reader', end.said.some((text) => text.startsWith('You have seen every item on the checklist.') && text.includes('The ship on the pad')), end.said.filter((text) => text.startsWith('You have seen')).join(' | ') || 'not said');
       add('whole', 'the marker', end.pointer === null && end.next === 'All seen' && end.count === seenOf(end.total, end.total), `pointer ${JSON.stringify(end.pointer)}; "${end.count}" · "${end.next}"`);
       add('whole', 'the maps asked when the yard was done', end.marksBefore === '1' && end.marks === '2', `data-marks ${end.marksBefore} before, ${end.marks} after the last card`);
       const plain = record.plain?.ring ?? null;
@@ -1951,10 +1951,10 @@ try {
         add('page', 'nothing of the world meanwhile', got.three.live.length === 0 && got.three.sounds === 0 && got.three.ends === 0 && got.three.prints === 0 && got.three.stale === true, `the HUD's live region got ${got.three.live.length} line(s); ${got.three.sounds} tone(s); the board printed ${got.three.prints} time(s) (stale ${got.three.stale})`);
         const line = `${seenOf(3, got.total)}. View as a simple page.`;
         add('page', 'back: one line of the board\'s card', got.back.live.filter((text) => text === line).length === 1 && got.back.prints === 1 && got.back.count === seenOf(3, got.total), `"${line}" ${got.back.live.filter((text) => text === line).length} time(s) of ${got.back.live.length} line(s); the board printed ${got.back.prints} time(s); the marker: "${got.back.count}"`);
-        // The checklist's own notice is the end's ("Application: all n seen"). Whatever else was said meanwhile is another's
+        // The checklist's own notice is the end's ("Checklist complete · n seen"). Whatever else was said meanwhile is another's
         // (the Workshop tells its one line to a visitor who has been free a while) and is printed, not judged.
-        const told = got.end.notices.filter((text) => /^Application:/.test(text));
-        const others = got.end.notices.filter((text) => !/^Application:/.test(text));
+        const told = got.end.notices.filter((text) => /^Checklist complete/.test(text));
+        const others = got.end.notices.filter((text) => !/^Checklist complete/.test(text));
         add(
           'page',
           'the rest ticked there: no fanfare',

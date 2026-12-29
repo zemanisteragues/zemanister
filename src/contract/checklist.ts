@@ -149,7 +149,7 @@ export function checklistOf(content: PortfolioContent): ChecklistGroup[] {
   // The chapter: its title and intro first, then each of its cards, as `chapterCards` (contract/words.ts) stands them.
   // Named by its own title, in full and in a word.
   const chapter = content.chapters[CHECKLIST_WORLD];
-  add('chapter', chapter.title, chapter.title, chapter.placeholder, [
+  if (!chapter.guide) add('chapter', chapter.title, chapter.title, chapter.placeholder, [
     itemOf('chapter', 0, '0', chapter.title, chapter.intro, [chapter.title, chapter.intro, '']),
     ...chapter.cards.map((card, i) => itemOf('chapter', i + 1, String(i + 1), card.title, card.body, [card.title, card.body, card.link?.href ?? ''])),
   ]);

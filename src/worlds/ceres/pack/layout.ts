@@ -73,7 +73,7 @@ function exhibit(id: ExhibitId, name: string, label: string, accent: string): Ex
 export const EXHIBITS: Readonly<Record<ExhibitId, Exhibit>> = {
   projects: exhibit('projects', 'Project yard', 'The project yard', LIGHT),
   achievements: exhibit('achievements', 'Achievements', 'The hall of achievements', GOLD),
-  why: exhibit('why', 'Why this subject', 'Why this subject', VIOLET),
+  why: exhibit('why', 'Engineering', 'Engineering in practice', VIOLET),
   teams: exhibit('teams', 'Teams', 'Teams and leadership', MINT),
 };
 

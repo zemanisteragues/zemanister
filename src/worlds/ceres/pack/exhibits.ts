@@ -260,9 +260,13 @@ function buildColonnade(ctx: GameContext, props: PropSet, place: Exhibit, row: R
 
 export function createHall(ctx: GameContext, folk: Beings | null): Reading {
   const place = EXHIBITS.achievements;
+  const { college, experience } = ctx.content;
   return createReading(ctx, folk, place, {
-    head: { kicker: 'Exhibit', title: 'Hall of achievements', body: 'One plinth for each. Drive up to one to read it.', name: 'Achievements' },
-    section: ctx.content.college.achievements,
+    head: { kicker: 'Exhibit', title: 'Hall of achievements', body: 'Drive up to a plinth to read about the work and background.', name: 'Achievements' },
+    section: college.achievements.items.length ? college.achievements : {
+      placeholder: false,
+      items: experience.map(job => ({ title: job.title, body: job.note, when: job.org })),
+    },
     style: 'plinth',
     side: 1,
     seed: 6211,
@@ -290,9 +294,13 @@ export function createWhy(ctx: GameContext, folk: Beings | null): Reading {
   const place = EXHIBITS.why;
   const college = ctx.content.college;
   return createReading(ctx, folk, place, {
-    // The title sign: what is being applied for, as the content words it.
-    head: { kicker: 'Why this subject', title: `Applying for ${college.programme}`, body: 'Drive up to a board to read why.', name: 'Why this subject' },
-    section: college.why,
+    head: college.why.items.length && college.programme
+      ? { kicker: 'Why this subject', title: `Applying for ${college.programme}`, body: 'Drive up to a board to read why.', name: 'Why this subject' }
+      : { kicker: 'Exhibit', title: 'Engineering in practice', body: 'Explore the tools behind the projects.', name: 'Skills' },
+    section: college.why.items.length ? college.why : {
+      placeholder: false,
+      items: ctx.content.skills.flatMap(skill => skill.example ? [{ title: skill.title, body: skill.example }] : []),
+    },
     style: 'board',
     side: 1,
     seed: 6311,
@@ -309,9 +317,16 @@ export function createWhy(ctx: GameContext, folk: Beings | null): Reading {
 
 export function createTeams(ctx: GameContext, folk: Beings | null): Reading {
   const place = EXHIBITS.teams;
+  const { college, projects } = ctx.content;
   return createReading(ctx, folk, place, {
-    head: { kicker: 'Exhibit', title: 'Teams and leadership', body: 'Drive up to a board to read about one.', name: 'Teams and leadership' },
-    section: ctx.content.college.teams,
+    head: college.teams.items.length
+      ? { kicker: 'Exhibit', title: 'Teams and leadership', body: 'Drive up to a board to read about one.', name: 'Teams and leadership' }
+      : { kicker: 'Exhibit', title: 'Tools for teams', body: 'Explore how teams can plan, build and review work.', name: 'Tools for teams' },
+    section: college.teams.items.length ? college.teams : {
+      placeholder: false,
+      items: projects.filter(project => ['platypus', 'relay', 'snake'].includes(project.id))
+        .map(project => ({ title: project.title, body: project.summary, link: project.links[0] })),
+    },
     style: 'board',
     side: -1,
     seed: 6411,

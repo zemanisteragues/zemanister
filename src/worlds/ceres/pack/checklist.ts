@@ -219,7 +219,7 @@ export function createChecklistWatch(ctx: GameContext): ChecklistWatch {
     tone(20, PLUCK);
     if (checklist.complete) {
       ends++;
-      ctx.events.emit('ui:notice', { text: `Application: all ${checklist.total} seen` });
+      ctx.events.emit('ui:notice', { text: `Checklist complete · ${checklist.total} seen` });
       for (const note of END) tone(note.degree, note.opts);
     }
     return true;
@@ -514,7 +514,7 @@ const PAD = { out: 3, radius: 1.15, reach: 2.3 } as const;
 const SPOTS = ['southWest', 'west'] as const;
 const PAGE_PROMPT = 'View as a simple page';
 /** The two ways on once everything is seen. The number of the other worlds is put in once, here. */
-const ONWARD = `That is the whole application here. From here the ship on the pad flies on to the other ${WORLD_IDS.length - 1} worlds, and this pad opens the page view, which has all of it in writing.`;
+const ONWARD = `You have seen every item on the checklist. Take the ship on the pad to the other ${WORLD_IDS.length - 1} worlds or open the written portfolio here.`;
 /** The one uncounted line: what else stands on Ceres. */
 const ALSO = 'Also here: the Workshop, east of the pad: how this site is built.';
 

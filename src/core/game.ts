@@ -1,7 +1,7 @@
 import { residency } from '../render/residency';
 import * as THREE from 'three';
 import { ALL_ACTIVITIES, ALL_ZONES, CONFIG, WORLD_IDS, checkWorlds, worldAt, zoneById } from '../config';
-import { CONTENT } from '../content';
+import { visitPortfolio } from './portfolio';
 import { createActivities, type ActivitiesSystem } from './activities';
 import { createBreakables, type BreakablesSystem } from './breakables';
 import { checklistDebug, checklistState } from './checklist';
@@ -193,7 +193,7 @@ export class Game {
       worlds,
       breakables,
       stream,
-      content: CONTENT,
+      content: visitPortfolio(params),
       state: { started: false, paused: false, inputLocked: false, zone: null, cinematic: false, transit: false, photo: false, inspecting: false },
       params,
       debug,

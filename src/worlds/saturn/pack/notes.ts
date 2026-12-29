@@ -222,7 +222,7 @@ export async function createNotes(ctx: GameContext, breath: () => Promise<void>)
     board?.dispose();
     const homeCount = countHome();
     const title: CardData = {
-      kicker: 'Ringside · notes from the circle',
+      kicker: 'Ringside · collected notes',
       title: `${homeCount} of ${total} collected`,
       body:
         total === 0

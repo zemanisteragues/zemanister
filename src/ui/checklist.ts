@@ -55,7 +55,8 @@
  */
 import './styles/checklist.css';
 import { PLACEHOLDER_LABEL } from '../config';
-import { CONTENT, type PortfolioContent } from '../content';
+import type { PortfolioContent } from '../content';
+import { visitPortfolio } from '../core/portfolio';
 import { CHECKLIST, CHECKLIST_WORLD, type ChecklistGroup, type ChecklistGroupId, type ChecklistItem } from '../contract/checklist';
 import { checklist, furtherLine, leftLine, waitingLine } from '../core/checklist';
 import { isCollegeLink } from '../core/college';
@@ -153,7 +154,7 @@ const WAY: readonly string[] = [
 ];
 const ALL_SEEN = 'All seen';
 /** Said once, when the last card is read in the world. */
-const ALL_SAID = 'That is the whole application here. The ship on the pad flies on; the page view has all of it in writing.';
+const ALL_SAID = 'You have seen every item on the checklist. The ship on the pad takes you to the other worlds.';
 
 /** One part of the marker's line: its element, its text node and what that holds. An empty part is hidden. */
 interface Part {
@@ -394,6 +395,7 @@ export function createChecklistChip(options: ChecklistChipOptions): ChecklistChi
  */
 export function checklistRow(): HTMLElement | null {
   if (!isCollegeLink()) return null;
+  const content = visitPortfolio(new URLSearchParams(window.location.search));
   const count = h('span', { class: 'setting-check-count', attrs: { role: 'status' } });
   const left = h('p', 'setting-check-left');
   const row = h(
@@ -407,7 +409,7 @@ export function checklistRow(): HTMLElement | null {
   const refresh = (): void => {
     const line = countLine();
     if (count.textContent !== line) count.textContent = line;
-    const rest = checklist.complete ? furtherLine(CONTENT) : checklist.total > 0 ? `Left: ${leftLine()}` : waitingLine();
+    const rest = checklist.complete ? furtherLine(content) : checklist.total > 0 ? `Left: ${leftLine()}` : waitingLine();
     left.textContent = rest;
     left.hidden = rest === '';
   };

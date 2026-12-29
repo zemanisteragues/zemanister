@@ -59,7 +59,7 @@ const marked = (kicker: string, placeholder: boolean): string => (placeholder ? 
  */
 export function chapterCards(content: PortfolioContent, world: WorldId): CardData[] {
   const chapter = content.chapters[world];
-  const cards: CardData[] = [{ kicker: marked('Chapter', chapter.placeholder), title: chapter.title, body: chapter.intro }];
+  const cards: CardData[] = [{ kicker: marked(chapter.guide ? 'Guide' : 'Chapter', chapter.placeholder), title: chapter.title, body: chapter.intro }];
   for (const card of chapter.cards) {
     cards.push({
       kicker: marked(chapter.title, chapter.placeholder),

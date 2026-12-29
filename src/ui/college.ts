@@ -63,7 +63,7 @@ export interface WelcomeOptions {
 export function createCollegeWelcome(options: WelcomeOptions): CollegeWelcome {
   const { content } = options;
   const { college, owner } = content;
-  const modal = createModal({ id: 'college', kicker: `${content.site.worldName} / application`, title: college.welcome.title });
+  const modal = createModal({ id: 'college', kicker: `${content.site.worldName} / ${college.programme ? 'application' : 'portfolio'}`, title: college.welcome.title });
   let open = false;
   /** It has been shown and left: once is all. */
   let gone = false;
@@ -83,7 +83,7 @@ export function createCollegeWelcome(options: WelcomeOptions): CollegeWelcome {
   const cheats = h('div', 'college-cheats');
   for (const device of DEVICES) cheats.append(bindingList(ESSENTIALS[device], `cheats for-${device}`));
   modal.body.append(
-    h('p', { class: 'college-for', text: `Applying for ${college.programme}` }),
+    college.programme && h('p', { class: 'college-for', text: `Applying for ${college.programme}` }),
     words,
     h(
       'div',
@@ -227,10 +227,10 @@ export function applicationBlock(content: PortfolioContent, print: CardPrinter):
       'p',
       'pg-apply-kicker',
       h('span', { class: 'pg-apply-glyph', html: planetSvg(world.words.glyph), attrs: { 'aria-hidden': true } }),
-      h('span', { text: 'Application' }),
+      h('span', { text: college.programme ? 'Application' : 'Portfolio' }),
     ),
     h('h2', { class: 'pg-apply-h', text: college.welcome.title, attrs: { id: 'pg-apply-title', tabindex: -1 } }),
-    h('p', { class: 'pg-apply-for', text: `Applying for ${college.programme}` }),
+    college.programme && h('p', { class: 'pg-apply-for', text: `Applying for ${college.programme}` }),
     h('p', 'pg-apply-words', college.welcome.placeholder && placeholderTag(), h('span', { text: college.welcome.body })),
     parts.childElementCount > 0 && parts,
   );
