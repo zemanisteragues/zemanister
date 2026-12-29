@@ -236,8 +236,7 @@ export const CONTENT: PortfolioContent = {
     ],
   },
   // Drafted from the public GitHub profile README and repositories — check every blurb before publishing.
-  // `year` is printed as written: a year, or "Ongoing" for work in progress. Give a project a link
-  // only if it has a page of its own: without one, its pad opens the written portfolio instead.
+  // Each project uses its id as a subdomain unless it supplies its own links.
   projects: [
     {
       id: 'dwll',
@@ -258,7 +257,6 @@ export const CONTENT: PortfolioContent = {
         'A native macOS IDE with a SwiftUI and AppKit interface, a TextKit code editor, an interactive terminal, Git tools and an AI assistant, powered by a Rust engine.',
       year: 'Ongoing',
       tags: ['SwiftUI', 'AppKit', 'Rust', 'AI'],
-      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/zippo' }],
       accent: '#ff7a3d',
     },
     {
@@ -269,7 +267,6 @@ export const CONTENT: PortfolioContent = {
         'An experimental programming language for exact arithmetic and safe concurrency. Compile owned functions to native code or WebAssembly, with GPU compute and interactive browser labs.',
       year: 'Ongoing',
       tags: ['Compilers', 'WebAssembly', 'GPU compute'],
-      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/cheeta' }],
       accent: '#ffd166',
     },
     {
@@ -280,18 +277,16 @@ export const CONTENT: PortfolioContent = {
         'A Rust CLI for offline code quality scans, security hygiene, dependency review and CI quality gates, with a browser report viewer and editor integrations.',
       year: 'Ongoing',
       tags: ['Rust', 'Static analysis', 'CI', 'Developer tooling'],
-      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/snake' }],
       accent: '#b48cff',
     },
     {
-      id: 'octopus',
-      title: 'Octopus',
-      kicker: 'Ecommerce store generator',
+      id: 'hive',
+      title: 'Hive',
+      kicker: 'Vector animation editor',
       summary:
-        'Build an ecommerce store in the stack you know. Choose a storefront, backend, database and theme, preview the shop, and export its source through an offline builder, CLI or MCP server.',
+        'Draw vector shapes in a native macOS editor, animate them with keyframes and make them respond to clicks. Export an interactive web page or play the animation in a SwiftUI app.',
       year: 'Ongoing',
-      tags: ['Ecommerce', 'Code generation', 'JavaScript', 'MCP'],
-      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/octopus' }],
+      tags: ['SwiftUI', 'Core Graphics', 'C++20', 'JavaScript'],
       accent: '#ff4d6d',
     },
     {
@@ -302,7 +297,6 @@ export const CONTENT: PortfolioContent = {
         'A local API client for browsers, desktops, editors and the command line. Shared request files, environments and assertions support collection runs, mock servers and CI workflows.',
       year: 'Ongoing',
       tags: ['APIs', 'Testing', 'CLI', 'Developer tooling'],
-      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/goat' }],
       accent: '#9fe8ff',
     },
     {
@@ -313,7 +307,6 @@ export const CONTENT: PortfolioContent = {
         'A request and billing tracker for small agencies: capture client work, assign delivery, compare estimates with recorded invoices, and find overdue requests or unbilled work. Includes optional local AI for drafting requests.',
       year: 'Ongoing',
       tags: ['React', 'TypeScript', 'SQLite', 'Local AI'],
-      links: [{ label: 'Source', href: 'https://github.com/zemanisteragues/relay' }],
       accent: '#80c878',
     },
     {
@@ -324,7 +317,6 @@ export const CONTENT: PortfolioContent = {
         'An issue tracker for software teams with project boards, backlogs, sprints, custom workflows, timelines and reports. Built around a modular API, a React web app and a dedicated project query language.',
       year: 'Ongoing',
       tags: ['React', 'NestJS', 'PostgreSQL', 'TypeScript'],
-      links: [],
       accent: '#f5a9cb',
     },
     {
@@ -335,10 +327,12 @@ export const CONTENT: PortfolioContent = {
         'Provision cloud resources and configure machines through one dependency graph, plan and state. A CLI, web UI and TypeScript SDK share an engine with multi-cloud providers and agentless configuration over SSH.',
       year: 'Ongoing',
       tags: ['TypeScript', 'Infrastructure', 'Multi-cloud', 'Automation'],
-      links: [],
       accent: '#79a8ff',
     },
-  ],
+  ].map((project) => ({
+    ...project,
+    links: project.links ?? [{ label: `Visit ${project.title}`, href: `https://${project.id}.vimanyusharma.com` }],
+  })),
   skills: [
     {
       title: 'Web & Native',
@@ -353,7 +347,7 @@ export const CONTENT: PortfolioContent = {
     {
       title: 'Developer Tools',
       items: ['Static analysis', 'API testing', 'Tree-sitter', 'Code generation', 'CLI tools', 'CI'],
-      example: 'Snake checks code before a merge, Goat tests APIs, and Octopus generates the source for a store.',
+      example: 'Snake checks code before a merge, Goat tests APIs, and Hive exports animations as JavaScript modules.',
     },
     {
       title: 'Backend & Data',

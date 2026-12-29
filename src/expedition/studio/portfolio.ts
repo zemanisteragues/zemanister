@@ -14,7 +14,7 @@ const SCHEMATICS: Record<string, string[]> = {
   zippo: ['SwiftUI', 'Rust engine', 'Git tools'],
   cheeta: ['owned functions', 'WebAssembly', 'interactive browser labs'],
   snake: ['Rust CLI', 'offline code quality scans', 'CI quality gates'],
-  octopus: ['storefront', 'offline builder', 'export its source'],
+  hive: ['vector shapes', 'keyframes', 'interactive web page'],
   goat: ['Shared request files', 'assertions', 'collection runs'],
   relay: ['capture client work', 'assign delivery', 'recorded invoices'],
   platypus: ['React web app', 'modular API', 'PostgreSQL'],
