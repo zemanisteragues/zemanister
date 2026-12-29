@@ -1,15 +1,17 @@
 /**
- * Four same-origin GETs against an explicit deployment. Read the encoded bytes
- * directly since fetch transparently inflates the response. No redirects,
- * cache busting, retries or loading of the other worlds.
+ * --url checks delivery of the production launcher, game and physics files.
+ * Read the encoded bytes directly since fetch transparently inflates the response.
+ * --dist measures local gzip sizes without making any requests.
  */
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 
 const maxBytes = 16 * 1024 * 1024;
 
@@ -67,23 +69,70 @@ export async function checkDelivery(address, { allowFallback = false, read = dow
     return decoded;
   }
 
+  await walkGame(root, check);
+  return files;
+}
+
+/** Follow Vite's hashed references relative to their importer, including subfolder deployments. */
+async function walkGame(root, check) {
   const html = (await check(root, 'html')).toString();
   assert.match(html, /<canvas\b[^>]*\bid=["']scene["']/, 'Expected the game canvas');
   const js = html.match(/<script\b[^>]*\bsrc=["']((?:\.?\/)?assets\/index-[\w-]{6,}\.js)["']/)?.[1];
   const css = html.match(/<link\b[^>]*\bhref=["']((?:\.?\/)?assets\/index-[\w-]{6,}\.css)["']/)?.[1];
   assert.ok(js && css, 'Expected hashed production JS and CSS entry points');
   const entry = new URL(js, root);
-  const source = (await check(entry, 'js')).toString();
-  const physics = source.match(/import\(\s*["'`](\.\/rapier-[\w-]{6,}\.js)["'`]/)?.[1];
-  assert.ok(physics, 'Expected the hashed Rapier import in the entry script');
+  const launcher = (await check(entry, 'js')).toString();
   await check(new URL(css, root), 'css');
-  await check(new URL(physics, entry), 'js');
-  return files;
+  // Earlier deployments keep the game in the entry script.
+  const main = launcher.match(/import\(\s*["'`](\.\/main-[\w-]{6,}\.js)["'`]/)?.[1];
+  const game = main ? new URL(main, entry) : entry;
+  let source = launcher;
+  if (main) {
+    const styles = launcher.match(/["'`](\.\/main-[\w-]{6,}\.css)["'`]/)?.[1];
+    assert.ok(styles, 'Expected a hashed game stylesheet in the launcher');
+    source = (await check(game, 'js')).toString();
+    await check(new URL(styles, entry), 'css');
+  }
+  const physics = source.match(/import\(\s*["'`](\.\/rapier-[\w-]{6,}\.js)["'`]/)?.[1];
+  assert.ok(physics, 'Expected a hashed Rapier import in the game script');
+  await check(new URL(physics, game), 'js');
+}
+
+/** The game previously cost 2.65 MB gzip. Allow modest growth while keeping the written route independent. */
+export async function checkBuild(directory, read = readFile) {
+  const files = [];
+  async function measure(url) {
+    const name = url.pathname.slice(1);
+    const data = await read(join(directory, name));
+    assert.ok(data.length, `${name} was empty`);
+    files.push({ name, gzip: gzipSync(data).length, decoded: data.length });
+    return data;
+  }
+  const root = new URL('https://build.invalid/index.html');
+  await walkGame(root, measure);
+  const sum = (files) => files.reduce((total, file) => total + file.gzip, 0);
+  const launcher = sum(files.filter(({ name }) => /^(assets\/)?index[-.]/.test(name)));
+  const game = sum(files);
+  await measure(new URL('portfolio/index.html', root));
+  const portfolio = files.at(-1).gzip;
+  assert.ok(launcher <= 64_000, `HTML and launcher exceed 64 kB gzip (${launcher} bytes)`);
+  assert.ok(game <= 2_800_000, `Core game files exceed 2.8 MB gzip (${game} bytes)`);
+  assert.ok(portfolio <= 32_000, `Written portfolio exceeds 32 kB gzip (${portfolio} bytes)`);
+  return { files, launcher, game, portfolio };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { values } = parseArgs({ options: { url: { type: 'string' }, 'allow-fallback': { type: 'boolean' } } });
-  const files = await checkDelivery(values.url, { allowFallback: values['allow-fallback'] });
-  console.table(files);
-  console.log(`Verified the four core files. Encoded body bytes (excluding fonts and other chunks) ${files.reduce((sum, f) => sum + f.bytes, 0)}`);
+  const { values } = parseArgs({ options: {
+    url: { type: 'string' }, dist: { type: 'string' }, 'allow-fallback': { type: 'boolean' },
+  } });
+  assert.ok(!!values.url !== !!values.dist, 'Pass either --url https://example.com/ or --dist dist');
+  if (values.dist) {
+    const { files, launcher, game, portfolio } = await checkBuild(values.dist);
+    console.table(files);
+    console.log('Local gzip bytes excluding fonts and other chunks', { launcher, gameIncludingLauncher: game, portfolio });
+  } else {
+    const files = await checkDelivery(values.url, { allowFallback: values['allow-fallback'] });
+    console.table(files);
+    console.log(`Verified ${files.length} core files. Encoded body bytes (excluding fonts and other chunks) ${files.reduce((sum, f) => sum + f.bytes, 0)}`);
+  }
 }
