@@ -2629,6 +2629,7 @@ diagram name for `ROLL` in `src/contract/ring.ts`.
 | `ControlState.brake` | `boolean` | Handbrake held. |
 | `ControlState.boost` | `boolean` | Boost held. |
 | `ControlState.hop` | `boolean` | The hop control is held down. The hop itself is the event `'action:hop'`. |
+| `InputApi.sample(dt)` | `void` | Reads the devices once per running frame before any fixed steps. |
 | `InputApi.state` | `Readonly<ControlState>` | The live axes. Neutral while the game has not started, is paused, `state.inputLocked` is set or a cinematic runs. |
 | `InputApi.lastDevice` | `InputDevice` | `'keyboard'`, `'touch'` or `'gamepad'`: the device that produced the most recent input. |
 | `InputApi.look` | `{ x, y, zoom, keys: { x, y } }` | What steers a view directly: a pad's right stick and triggers (`x`, `y`, `zoom`), and the keyboard's look keys (`keys`). They are kept apart because from the rover's seat they mean different things: the stick is a place to look and springs back, a key turns the gaze and leaves it there. |

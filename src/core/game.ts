@@ -119,6 +119,8 @@ export class Game {
   private lastDraw = -Infinity;
   /** Draw calls and triangles of the last frame drawn, all passes together. */
   private readonly drawn = { calls: 0, triangles: 0 };
+  /** The controls have their own turn before physics, with the usual system fault handling. */
+  private inputEntry: Entry | null = null;
   /** The far-cull's place in `entries`: the one system that keeps its turn in photo mode (see `frame`). */
   private farCull: Entry | null = null;
 
@@ -256,7 +258,9 @@ export class Game {
         const terrain = this.ctx.terrain;
         this.physics.setGround((x, z) => terrain.heightAt(x, z));
       }
-      this.entries.push({ name, system, world, turn: 0, slot: 0 });
+      const entry = { name, system, world, turn: 0, slot: 0 };
+      this.entries.push(entry);
+      if (slot === 'input') this.inputEntry = entry;
     } catch (err) {
       console.error(`[zemanister] "${name}" failed to initialise`, err);
       this.failures.push(name);
@@ -389,6 +393,16 @@ export class Game {
     const stepping = this.stepping;
     this.stepping = null;
     let stepped = false;
+
+    // Sample once even when no fixed step is due. A pad action can pause the game
+    // synchronously, so check again before advancing the simulation.
+    if (!ctx.state.paused && this.inputEntry) {
+      try {
+        ctx.input.sample(dt);
+      } catch (err) {
+        this.fault(this.inputEntry, 'sample', err);
+      }
+    }
 
     if (!ctx.state.paused) {
       const fixed = CONFIG.physics.fixedDt;
@@ -525,7 +539,7 @@ export class Game {
    * on, so the rest of its world goes on. The game's own systems are kept: giving up the
    * rover or the camera would end the visit anyway.
    */
-  private fault(entry: Entry, phase: 'update' | 'fixedUpdate', err: unknown): void {
+  private fault(entry: Entry, phase: 'sample' | 'update' | 'fixedUpdate', err: unknown): void {
     entry.faults = (entry.faults ?? 0) + 1;
     if (entry.faults === 1) {
       console.error(`[zemanister] "${entry.name}" threw in ${phase}`, err);

@@ -882,7 +882,7 @@ are in `src/input/input.ts` and the three device files it folds together
 | --- | --- | --- | --- | --- |
 | b1 | D7 | 1.6 | The systems and whose turn it is | `entries` in `Game`; an entry of a world is stepped while that world is current and updated while it is shown; an entry of a site only while `site.awake` |
 | b2 | D5 | 1.6 | Paused; photo mode | `ctx.state.paused` skips the steps and the update; with `ctx.state.photo` the far-cull alone keeps its turn |
-| b3 | Visitor | 2.1 | What is held now | `keyboard.update(dt, isLive())`, `gamepads.poll()`, `touch.update()` in the input's `update` (`src/input/input.ts`) |
+| b3 | Visitor | 2.1 | What is held now | `keyboard.update(dt, isLive())`, `gamepads.poll()`, `touch.sample()` in the input's `sample` (`src/input/input.ts`) |
 | b4 | 2.1 | 2.2 | Axes per device | `keyboard.axes`, `gamepads.axes`, `touch.axes` |
 | b5 | D5 | 2.2 | Whether driving input counts | `isLive()`; when it does not, the axes are cleared (`clearAxes`) |
 | b6 | 2.2 | D4 | The control state | `compose()` sums and clamps into `state`; a test's `setOverride` wins over everything |
@@ -918,10 +918,10 @@ are in `src/input/input.ts` and the three device files it folds together
 The order inside one frame, from `frame` in `src/core/game.ts`:
 
 1. `stream.tick(now)` and `worlds.frame()`: background building and which sites are awake (see 4.3).
-2. While the clock asks for a step: every system's `fixedUpdate`, in order, then `physics.step`.
+2. Sample the devices with `input.sample(dt)` once per running frame. For each step due, run every system's `fixedUpdate` in order, then `physics.step`.
 3. `physics.sync(alpha)`.
 4. Every system's `update`, in order. The order is the order of installation: activities,
-   passport, interface, input, sky, terrain, water, flight, the worlds' systems, rover, camera
+   passport, interface, input (touch boost display), sky, terrain, water, flight, the worlds' systems, rover, camera
    rig, edge, lean, ring, audio, ghosts, companion, mark, outfit, tour, interactions,
    breakables, far-cull.
 5. An upload draw, if one is due (see 4.3), then the frame's own draw.

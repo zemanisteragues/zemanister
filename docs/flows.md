@@ -206,7 +206,8 @@ The following flowchart shows what one frame does.
 flowchart TD
   raf["requestAnimationFrame calls frame(now)"] --> tick["stream.tick(now): background building inside its budget"]
   tick --> wframe["worlds.frame(): which places are awake, which is built next"]
-  wframe --> paused{"ctx.state.paused?"}
+  wframe --> input["input.sample(dt) if running"]
+  input --> paused{"ctx.state.paused?"}
   paused -->|"no"| steps["fixed steps: every system's fixedUpdate, then physics.step"]
   steps --> sync["physics.sync(alpha): drawn poses between the last two steps"]
   sync --> upd["updateAll(dt): every system's update"]
@@ -350,7 +351,7 @@ sequenceDiagram
   participant Cam as Camera rig
   participant Rest as HUD, audio, companion
   Dev->>Input: key down, the held key is tracked
-  Input->>Input: update ramps the axes and composes ControlState
+  Input->>Input: sample ramps the axes and composes ControlState
   Rover->>Input: fixedUpdate reads ctx.input.state
   Rover->>Phys: steering, engine force and brakes per wheel, pushes
   Rover->>Phys: vehicle.updateVehicle(dt)
@@ -366,7 +367,7 @@ sequenceDiagram
   Bus->>Rest: the hop sound, the companion flips
 ```
 
-**Two kinds of input.** Continuous axes (`ControlState`: `throttle`, `steer`, `brake`, `boost`, `hop`) are sampled once a frame in the input system's `update`. Discrete actions are emitted straight from the DOM event that caused them (the gamepad, which has no events, from its poll), as `'action:hop'`, `'action:reset'`, `'action:interact'`, `'action:ping'`, `'action:mute'`, `'action:pause'`, `'action:photo'` and `'action:view'`.
+**Two kinds of input.** The input system's `sample` reads continuous axes (`throttle`, `steer`, `brake`, `boost`, `hop`) once per running frame before physics. A gamepad press can pause the game at this point, so the loop checks again before stepping. Discrete actions are emitted straight from the DOM event that caused them (the gamepad, which has no events, from its poll), as `'action:hop'`, `'action:reset'`, `'action:interact'`, `'action:ping'`, `'action:mute'`, `'action:pause'`, `'action:photo'` and `'action:view'`.
 
 **Three devices, one state.** `createInput` (`src/input/input.ts`) sums the keyboard's, the gamepad's and the touch controls' axes and clamps them (`compose`). The keyboard maps physical key positions (`HOLD_KEYS` and `ACTION_KEYS` in `src/input/keyboard.ts`) and ramps its axes, so a tap is a nudge and a hold reaches full lock. The gamepad uses the standard layout (`mapGamepad`, `PAD_ACTIONS` in `src/input/gamepad.ts`). The touch controls are a stick and four buttons (`src/input/touch.ts`).
 

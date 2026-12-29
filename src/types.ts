@@ -186,6 +186,8 @@ export interface ControlState {
 export type InputDevice = 'keyboard' | 'touch' | 'gamepad';
 
 export interface InputApi {
+  /** Read devices once per running frame, before any fixed steps use the axes. */
+  sample(dt: number): void;
   /**
    * Live axes, updated every frame. Neutral (all zero/false) while the game has not
    * started, is paused, or `ctx.state.inputLocked` is set.

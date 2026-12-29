@@ -370,8 +370,10 @@ function createButton(
 
 export interface TouchDevice {
   readonly axes: Readonly<ControlState>;
-  /** Per frame: keeps visibility, held buttons and the boost ring in step with the game. */
-  update(): void;
+  /** Read the held buttons before physics. */
+  sample(): void;
+  /** Show the remaining boost after the rover has used or recovered it. */
+  updateEnergy(): void;
   /** Re-evaluate visibility now (for changes that happen while the frame loop is paused). */
   sync(): void;
   dispose(): void;
@@ -530,14 +532,16 @@ export function createTouchControls(ctx: GameContext, host: InputHost): TouchDev
   return {
     axes,
     sync,
-    update() {
+    sample() {
       sync();
       if (!controls || !visible) return;
       axes.brake = controls.brake.held;
       axes.boost = controls.boost.held;
       // The hop itself went out as the finger landed; this is the finger still being there.
       axes.hop = controls.hop.held;
-
+    },
+    updateEnergy() {
+      if (!controls || !visible) return;
       const rover = ctx.rover as RoverSystem | undefined;
       if (rover) {
         const step = Math.round(Math.min(Math.max(rover.boostEnergy, 0), 1) * ENERGY_STEPS);

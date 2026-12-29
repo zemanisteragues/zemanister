@@ -607,7 +607,7 @@ The difference between "current" and "shown" matters during a trip between world
 `Game.frame` does the following on every animation frame. The step-by-step account is in [flows.md](flows.md).
 
 1. Gives the stream its slice of background time (`stream.tick`) and lets the worlds decide which sites are awake and which is built next (`worlds.frame`). Both happen while paused too: a world can load behind a pause.
-2. Unless paused, runs as many fixed steps as the elapsed time asks for, up to `CONFIG.physics.maxSubSteps`. A fixed step is every due system's `fixedUpdate` and then `physics.step`. If the machine cannot keep up the left-over time is dropped.
+2. Unless paused, samples input once and then runs as many fixed steps as the elapsed time asks for, up to `CONFIG.physics.maxSubSteps`. A fixed step is every due system's `fixedUpdate` and then `physics.step`. If the machine cannot keep up the left-over time is dropped.
 3. Copies the interpolated physics transforms to their objects (`physics.sync`) and runs every due system's `update`.
 4. Makes one upload draw if a world or a site being built is waiting for one (see [section 6](#6-worlds-data-packs-loading-and-streaming)).
 5. Draws the frame through the render pipeline, unless the page view has hidden the canvas.

@@ -1,7 +1,7 @@
 /**
  * Keyboard, gamepad and touch folded into one `ControlState`.
  *
- * Continuous axes are sampled once per frame in `update`. Discrete actions are emitted on
+ * Continuous axes are sampled once per frame in `sample`, before physics. Discrete actions are emitted on
  * `ctx.events` straight from the DOM event that caused them (the gamepad, which has no
  * events, from its poll), so a handler may open a link without tripping the pop-up blocker.
  * The hop control is both: 'action:hop' once per press, and `state.hop` for as long as it is
@@ -123,7 +123,7 @@ export function createInput(ctx: GameContext): InputSystem {
     }
   }
 
-  // The frame loop skips `update` while paused, but Start on a gamepad must still be able
+  // The frame loop skips `sample` while paused, but Start on a gamepad must still be able
   // to resume, so the pads get their own poll for as long as the pause lasts.
   function pollWhilePaused(): void {
     pausedPoll = 0;
@@ -141,7 +141,7 @@ export function createInput(ctx: GameContext): InputSystem {
 
   const unsubscribe = [
     ctx.events.on('pause', ({ paused }) => {
-      // No `update` will run to do this: without it a key released during the pause would
+      // No `sample` will run to do this: without it a key released during the pause would
       // resume with its ramp where it froze, nudging the rover.
       settle();
       if (paused && pausedPoll === 0) pausedPoll = requestAnimationFrame(pollWhilePaused);
@@ -170,12 +170,13 @@ export function createInput(ctx: GameContext): InputSystem {
     fixedUpdate() {
       if (!isLive()) compose();
     },
-    update(dt) {
+    sample(dt) {
       keyboard.update(dt, isLive());
       pollPads();
-      touch.update();
+      touch.sample();
       compose();
     },
+    update: touch.updateEnergy,
     dispose() {
       for (const off of unsubscribe) off();
       if (pausedPoll !== 0) cancelAnimationFrame(pausedPoll);
