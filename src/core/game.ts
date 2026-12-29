@@ -474,7 +474,7 @@ export class Game {
     if (measured && this.wasMeasured) {
       const end = performance.now();
       this.history.add(interval, streamed - begin, physicsEnd - streamed, updated - physicsEnd, end - updated);
-      if (this.quality.adaptive && this.quality.resolution.observe(interval, end - begin, this.timer.ms)) {
+      if (this.quality.adaptive && this.quality.resolution.observe(interval, end - begin, this.timer.ms, updated - begin)) {
         this.scaleDue = true;
         this.slowSeconds = 0;
       }

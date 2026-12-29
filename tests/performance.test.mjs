@@ -57,13 +57,38 @@ test('the pixel cap respects native resolution and the area budget of each quali
 });
 
 /** Feed complete decision windows, counting only changes that would cause a resize. */
-function windows(resolution, count, ms, cpu = 4, gpu = null) {
+function windows(resolution, count, ms, cpu = 4, gpu = null, logic = cpu) {
   let changes = 0;
   for (let i = 0; i < count * Math.ceil(1000 / ms); i++) {
-    if (resolution.observe(ms, cpu, gpu)) changes++;
+    if (resolution.observe(ms, cpu, gpu, logic)) changes++;
   }
   return changes;
 }
+
+test('a busy driver can trigger a resolution probe without mistaking it for simulation cost', () => {
+  for (const gpu of [null, 18]) {
+    const r = new Resolution();
+    // Most of the 20 ms is spent submitting the draw.
+    assert.equal(windows(r, 2, 25, 20, gpu, 3), 1);
+    assert.equal(r.scale, 0.88);
+  }
+  const r = new Resolution();
+  // An inexpensive measured GPU frame points to CPU-side submission work.
+  assert.equal(windows(r, 3, 25, 20, 6, 3), 0);
+  assert.equal(windows(r, 3, 25, 20, null, 19), 0);
+});
+
+test('one easier second does not bring expensive effects straight back or cause a resize', () => {
+  const r = new Resolution();
+  for (let i = 0; i < 4; i++) {
+    assert.equal(windows(r, 1, 25), 0);
+    assert.equal(windows(r, 1, 16), 0);
+    assert.ok(r.pressure);
+  }
+  assert.equal(windows(r, 2, 16), 0);
+  assert.ok(!r.pressure);
+  assert.equal(r.scale, 1);
+});
 
 test('isolated hitches and slow CPU frames do not trigger a resize', () => {
   const r = new Resolution();
