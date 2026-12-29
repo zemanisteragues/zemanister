@@ -162,8 +162,16 @@ function mountRoot(): HTMLElement {
 /** This page's URL with the page view switched on or off. */
 function viewUrl(page: boolean): string {
   const url = new URL(window.location.href);
+  // Leave the fragment free for the written page's section links.
+  if (url.hash.toLowerCase() === '#college') {
+    url.searchParams.set('for', 'college');
+    url.hash = '';
+  }
   if (page) url.searchParams.set('view', 'page');
-  else url.searchParams.delete('view');
+  else {
+    url.searchParams.delete('view');
+    if (/^#(?:pg-|now$|projects$|project-|skills$|experience$|stories$|worlds$|contact$)/.test(url.hash)) url.hash = '';
+  }
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -450,15 +458,18 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
 
   /* ------------------------------------------------------------ pieces */
 
+  const college = isCollegeVisit(ctx.params);
+  // A plain Vite server without the site plugin only has the in-game reader.
+  const inGamePage = college || !document.querySelector('.boot-nav');
   const start = createStartScreen({
     content,
     tourFirst: ctx.params.get('for') === 'recruiter',
     isTouch: ctx.isTouch,
     reducedMotion: ctx.reducedMotion,
-    pageHref: viewUrl(true),
+    pageHref: inGamePage ? viewUrl(true) : './portfolio/',
     onStart: requestStart,
     onTour() { requestStart(); openDialog('tools', false, { id: 'route' }); },
-    onPage: () => openPage(),
+    onPage: inGamePage ? () => openPage() : undefined,
   });
   /**
    * The college link (core/college.ts): an admissions reader. Once the world is built the
@@ -466,7 +477,6 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
    * input while it is up, as a dialog does, but the game runs on behind it as behind the start
    * screen. (?autostart skips it, as it skips the start screen.)
    */
-  const college = isCollegeVisit(ctx.params);
   const welcome =
     college && !ctx.params.has('autostart')
       ? createCollegeWelcome({ content, pageHref: viewUrl(true), onStart: requestStart, onPage: () => openPage() })
@@ -623,7 +633,10 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
 
   // The start screen goes first in the document: once it is removed, the next Tab lands on
   // the HUD toolbar instead of running off the end of the page.
-  root.append(start.el, hud.el, cine.el, overlay, live);
+  // Keep the painted heading in place. Reparenting it would trigger a new LCP
+  // candidate when the physics download finishes, long after the first paint.
+  if (start.el.parentElement !== root) root.prepend(start.el);
+  root.append(hud.el, cine.el, overlay, live);
   // The college welcome stands where the start screen does, and goes when the interface does.
   if (welcome) {
     start.el.after(welcome.el);

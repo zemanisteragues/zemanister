@@ -25,7 +25,7 @@ export interface StartOptions {
   reducedMotion: boolean;
   pageHref: string;
   onStart(): void;
-  onPage(): void;
+  onPage?(): void;
   onTour(): void;
 }
 
@@ -34,7 +34,7 @@ const LEAVE_MS = 650;
 /** The same shell index.html ships, for the case where the page was served without it. */
 function buildShell(): HTMLElement {
   return h(
-    'div',
+    'main',
     { class: 'boot', attrs: { id: 'boot', 'data-state': 'loading' } },
     h('div', { class: 'boot-veil', attrs: { 'aria-hidden': true } }),
     h('div', { class: 'boot-frame', attrs: { 'aria-hidden': true } }),
@@ -91,7 +91,9 @@ function buildShell(): HTMLElement {
 
 export function createStartScreen(options: StartOptions): StartScreen {
   const { content } = options;
-  const el = document.getElementById('boot') ?? buildShell();
+  const shell = document.getElementById('boot');
+  const el = shell?.querySelector('#boot-owner') ? shell : buildShell();
+  if (el !== shell) shell?.replaceWith(el);
   const part = <T extends HTMLElement = HTMLElement>(id: string): T | null => el.querySelector<T>(`#${id}`);
 
   const fill = part('boot-fill');
@@ -104,9 +106,10 @@ export function createStartScreen(options: StartOptions): StartScreen {
   let shownPct = -1;
 
   const world = part('boot-world');
-  if (world) world.textContent = content.site.worldName;
+  if (world && world.textContent !== content.site.worldName) world.textContent = content.site.worldName;
 
-  part('boot-owner')?.replaceChildren(
+  const owner = part('boot-owner');
+  if (owner && !owner.childElementCount) owner.replaceChildren(
     h('span', { class: 'badge', text: content.owner.initials, attrs: { 'aria-hidden': true } }),
     h(
       'span',
@@ -116,7 +119,7 @@ export function createStartScreen(options: StartOptions): StartScreen {
     ),
   );
   const tagline = part('boot-tagline');
-  if (tagline) tagline.textContent = content.owner.tagline;
+  if (tagline && !tagline.textContent) tagline.textContent = content.owner.tagline;
 
   part('boot-cheats')?.replaceChildren(bindingList(ESSENTIALS[options.isTouch ? 'touch' : 'keyboard'], 'cheats'));
 
@@ -137,11 +140,12 @@ export function createStartScreen(options: StartOptions): StartScreen {
     link.before(routes);
     routes.append(tour, link);
     link.href = options.pageHref;
-    link.addEventListener('click', (event) => {
+    const onPage = options.onPage;
+    if (onPage) link.addEventListener('click', (event) => {
       // A plain click switches in place; modified clicks keep opening a new tab or window.
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
       event.preventDefault();
-      options.onPage();
+      onPage();
     });
   }
 

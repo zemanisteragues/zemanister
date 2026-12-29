@@ -5,8 +5,8 @@
  *
  * It is headed by the Now block (what has all of the owner's time: the black hole, read
  * without driving), and after the work itself it goes through the worlds outward from the sun:
- * each world's chapter about the owner beside what its places hold. A chapter they have not
- * written yet is printed as what it is, a marked placeholder, and nothing is filled in for them.
+ * each published chapter about the owner beside what its places hold. Unfinished chapters
+ * have a game guide in their place. The development draft preview keeps the labels.
  *
  * On the college link it leads with the application (college.ts), and what is read here counts
  * on the reader's checklist too (checklist.ts: a list under the welcome's words, a "Mark as
@@ -100,6 +100,11 @@ function sectionHead(index: number, id: string, title: string): HTMLElement {
 
 function projectCard(project: Project): HTMLElement {
   const links = h('p', 'pg-links');
+  links.append(h('a', {
+    class: 'pg-link',
+    text: 'Case study',
+    attrs: { href: `./projects/${encodeURIComponent(project.id)}/`, 'aria-label': `Case study for ${project.title}` },
+  }));
   for (const item of project.links) {
     links.append(
       h(
@@ -116,7 +121,7 @@ function projectCard(project: Project): HTMLElement {
 
   const card = h(
     'article',
-    'pg-project',
+    { class: 'pg-project', attrs: { id: `pg-project-${project.id}`, tabindex: -1 } },
     h(
       'p',
       'pg-project-meta',
@@ -126,7 +131,7 @@ function projectCard(project: Project): HTMLElement {
     h('h3', { class: 'pg-h3', text: project.title }),
     h('p', { class: 'pg-summary', text: project.summary }),
     project.tags.length > 0 && tags,
-    project.links.length > 0 && links,
+    links,
   );
   if (HEX.test(project.accent)) card.style.setProperty('--accent-here', project.accent);
   return card;
@@ -206,6 +211,12 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
   /* About, with the Now block beside it at the head of the page. */
   const bio = h('div', 'pg-bio');
   for (const paragraph of owner.bio) bio.append(h('p', { text: paragraph }));
+  const shortcuts = h('div', { class: 'pg-links pg-shortcuts', attrs: { role: 'group', 'aria-label': 'Contact and résumé' } });
+  for (const item of content.contact) {
+    if (item.icon !== 'mail' && item.icon !== 'linkedin' && item.icon !== 'github') continue;
+    shortcuts.append(h('a', { class: 'pg-link', attrs: externalAttrs(item.href) }, item.label, newTabNote(item.href)));
+  }
+  shortcuts.append(h('a', { class: 'pg-link', text: 'Résumé', attrs: { href: './resume/' } }));
   const hero = h(
     'section',
     { class: 'pg-hero', attrs: { 'aria-labelledby': 'pg-name' } },
@@ -215,6 +226,7 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
       h('p', { class: 'pg-kicker', text: [owner.role, owner.location].filter(Boolean).join(' / ') }),
       h('h1', { class: 'pg-h1', text: owner.name, attrs: { id: 'pg-name', tabindex: -1 } }),
       h('p', { class: 'pg-tagline', text: owner.tagline }),
+      shortcuts,
       // The status line says what the Now block's headline says, unless the owner made them differ.
       owner.status &&
         owner.status !== content.now.headline &&
@@ -305,7 +317,7 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
     });
     const story = h(
       'div',
-      { class: 'pg-chapter', attrs: { role: 'group', 'aria-label': `Chapter: ${chapter.title}` } },
+      { class: 'pg-chapter', attrs: { role: 'group', 'aria-label': `${chapter.guide ? 'Guide' : 'Chapter'}: ${chapter.title}` } },
       cards,
     );
     if (chapter.placeholder) story.classList.add('is-placeholder');
@@ -314,7 +326,7 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
       const up = h('a', { class: 'pg-link', attrs: { href: '#pg-now' } }, h('span', { text: 'Read it at the top of this page' }));
       up.addEventListener('click', (event) => {
         const target = document.getElementById('pg-now-title');
-        if (target) jump(event, target);
+        if (target) jump(event, target, 'pg-now');
       });
       story.append(h('p', 'pg-links', up));
     }
@@ -411,9 +423,21 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
   const scroller = h('div', { class: 'page', attrs: { id: 'page', tabindex: -1 } });
   const smooth = !options.reducedMotion && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  /** In-page navigation scrolls the page view itself and never touches the URL. */
-  function jump(event: MouseEvent, target: HTMLElement): void {
+  /** Replace the current entry so a link can be shared and Back still closes the page in one step. */
+  function jump(event: MouseEvent, target: HTMLElement, fragment?: string): void {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
+    if (fragment) {
+      const url = new URL(window.location.href);
+      if (options.college) url.searchParams.set('for', 'college');
+      url.searchParams.set('view', 'page');
+      url.hash = fragment;
+      try {
+        window.history.replaceState(window.history.state, '', url);
+      } catch {
+        // Sandboxed frames may disallow URL changes. Navigation still works.
+      }
+    }
     target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
     target.focus({ preventScroll: true });
   }
@@ -466,7 +490,7 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
     const anchor = h('a', { text: 'Now', attrs: { href: '#pg-now' } });
     anchor.addEventListener('click', (event) => {
       const target = hero.querySelector<HTMLElement>('#pg-now-title');
-      if (target) jump(event, target);
+      if (target) jump(event, target, 'pg-now');
     });
     nav.append(anchor);
   }
@@ -481,7 +505,7 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
       ),
     );
     const anchor = h('a', { text: section.title, attrs: { href: `#pg-${section.id}` } });
-    anchor.addEventListener('click', (event) => jump(event, head));
+    anchor.addEventListener('click', (event) => jump(event, head, `pg-${section.id}`));
     nav.append(anchor);
   });
 
@@ -542,6 +566,18 @@ export function createPageView(content: PortfolioContent, options: PageOptions =
       // Nothing to count where the world was never driven (this page is also the fallback without it).
       passportLine.hidden = passport.count === 0;
       passportLine.textContent = `Passport: ${passport.count} of ${passport.total} worlds stamped in this browser.`;
+      // The page is created after browser fragment navigation. Resolve both portfolio
+      // and in-game section IDs once the scroller and its headings are visible.
+      const fragment = window.location.hash.replace(/^#(?:pg-)?/, '').replace(/^stories$/, 'worlds');
+      if (fragment) {
+        const id = 'pg-' + fragment;
+        const target = document.getElementById(id + '-title') ?? document.getElementById(id);
+        if (target && main.contains(target) && target.hasAttribute('tabindex')) {
+          target.scrollIntoView({ behavior: 'instant', block: 'start' });
+          target.focus({ preventScroll: true });
+          return;
+        }
+      }
       // Asked for a chapter: the page comes up at it, as a link to a heading would.
       if (chapter && showChapter(chapter, false)) return;
       scroller.scrollTop = 0;

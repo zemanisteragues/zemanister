@@ -32,36 +32,7 @@
   }
 }
 
-.boot-owner {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.boot-owner > *,
-.boot-tagline:not(:empty),
-.boot-cheats > * {
-  animation: boot-in 0.6s var(--ease-out) both;
-}
-
-.boot-who {
-  display: grid;
-  gap: 5px;
-}
-
-.boot-name {
-  font-size: 1.25rem;
-  font-weight: 600;
-  line-height: 1.1;
-  letter-spacing: -0.01em;
-}
-
-.boot-role {
-  color: var(--accent-2);
-  font: 600 12px/1.2 var(--font-mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
+.boot-cheats > * { animation: boot-in 0.6s var(--ease-out) both; }
 
 .ui .boot-start {
   position: relative;

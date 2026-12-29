@@ -4,12 +4,14 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "dev:test": "OUTPOST_TEST=1 vite",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview",
+    "dev": "vite --config scripts/site.config.ts",
+    "dev:test": "OUTPOST_TEST=1 vite --config scripts/site.config.ts",
+    "build": "tsc --noEmit && vite build --config scripts/site.config.ts",
+    "preview": "vite preview --config scripts/site.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 --test-reporter=spec tests/*.test.mjs",
+    "check:site": "node scripts/check-site.mjs dist",
+    "check:vitals": "node scripts/vitals.mjs",
     "shot": "node scripts/shot.mjs"
   },
   "dependencies": {
@@ -21,6 +23,7 @@
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
+    "parse5": "^8.1.1",
     "playwright-core": "^1.65.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"

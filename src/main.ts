@@ -39,9 +39,6 @@ import MOON_PACK from './worlds/moon/pack';
 import { FONTS, HOME_WORLD, isZoneId, zoneById } from './config';
 import type { GameContext } from './types';
 
-import '@fontsource-variable/space-grotesk';
-import '@fontsource-variable/jetbrains-mono';
-
 /** In-world text is drawn to canvases, so the fonts must be loaded before the world is built. */
 async function loadFonts(): Promise<void> {
   if (!document.fonts) return;
