@@ -3,7 +3,7 @@
 This folder documents the project from the code: how it is made, what data it holds, how data
 moves through it and how it behaves over time. The project is called **Zemanister**. It is a
 drivable 3D portfolio that runs in the browser (Vite, TypeScript, three.js, Rapier), with
-everything on screen and every sound made in code.
+procedural worlds and sound. The same build publishes a lightweight HTML portfolio and a downloadable résumé.
 
 It began under the name "Outpost". Three environment variables still carry that name
 (`OUTPOST_PORT`, `OUTPOST_TEST`, `OUTPOST_HOSTS`, read by `vite.config.ts`), and "the outpost"
@@ -11,13 +11,14 @@ in comments and in the site's text means the base on the Moon, not the project. 
 visitor's browser saved under the old `outpost.` names are moved to `zemanister.` names on the
 next visit (`src/core/migrate.ts`).
 
-There is no server and no database. Where a document says "entity" or "data store" it means a
+The game saves progress locally. Optional first-party metrics are covered in [hosting.md](hosting.md). Where a document says "entity" or "data store" it means a
 TypeScript type, constant data in the code, or a value kept in the visitor's browser.
 
 ## Where to start
 
 | If you want to | Read |
 | --- | --- |
+| Publish the site, check SEO or measure performance | [hosting.md](hosting.md) |
 | Try the tour, the project demos or a photo mission | [Rover tools](#rover-tools) |
 | Understand how the whole thing is put together | [architecture.md](architecture.md) |
 | See what kinds of thing exist and how they refer to each other (the ER diagrams) | [data-model.md](data-model.md) |
@@ -42,7 +43,7 @@ the view, **N** switches sound on or off and **Esc** pauses the game.
 | Tool | What to try |
 | --- | --- |
 | **90-second portfolio tour** | Start on the Moon and visit two projects, skills, experience and contact details. You can drive at each stop. Choose **Next** to move on early. Opening a demo or pausing the game stops the clock. |
-| **Project demos** | Try all six here or drive up to a bay on Hangar Row and choose **Try demo**. Compare homes, change how they're ranked, route messages, organise tasks, edit code or compare rover hops under different gravity. |
+| **Project demos** | Compare homes and change how they’re ranked in the dwll.ai demo. Find all nine project pads on Hangar Row. |
 | **Travel journal** | Take a photo on any world, turn it into a postcard or [start the photo missions](#photo-missions) on Mercury. |
 | **Rover garage** | Change the wheels, suspension, boost trail, headlights and cockpit. Choose **Drive in cockpit** to try the view from the seat. |
 | **Guitar & vinyl** | Pluck a string, strum or drag the record. Turn on **Write notes** to build a 16-step loop. You can come back to the loop in this browser. |

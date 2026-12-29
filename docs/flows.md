@@ -71,7 +71,7 @@ Most "may this happen now" questions are answered from seven booleans in `ctx.st
 
 ### The order of the work
 
-The following diagram shows the boot from the page's first paint to the Start press.
+The launcher in `src/entry.ts` handles ordinary `?view=page` links before importing the game. The diagram follows a game visit through the Start press.
 
 ```mermaid
 sequenceDiagram
@@ -83,11 +83,12 @@ sequenceDiagram
   Page->>Main: bundle runs, loading card already painted
   Main->>Main: migrate moves what was kept under the old names
   Main->>Main: adoptCollegeLink(params)
+  Main->>Main: begin loadFonts()
   Main->>Game: Game.create(canvas, params)
   Game-->>Main: renderer, scene, physics, services, context
   Main->>UI: createUI(ctx)
   UI->>Page: adopt the loading card
-  Main->>Main: loadFonts()
+  Main->>Main: await fonts
   loop each build step
     Main->>Game: game.install(name, label, factory)
     Game->>UI: load progress (share done, label)

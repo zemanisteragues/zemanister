@@ -62,32 +62,30 @@ There are three ways from one world to another, and a fourth between two of them
 
 Places on the worlds show the owner's portfolio (projects, skills, experience, contact), one chapter about the owner per world, and a college application. Round them are activities with records and medals and the ghosts of the visitor's best runs, a passport with one stamp per world (the stamps earn the rover its paints and fittings), a Grand Tour timed over every world, a generated score under each world's sound, seeds the visitor plants that grow between visits, a photo mode, a view from the rover's own seat, and a companion creature that travels with the rover. Everything the 3D world says is also available as the page view.
 
-Every model, texture and sound is made in code. There is no backend. Dynamic imports bring in world packs as needed and the project demos the first time a visitor opens one. The review labs behind `?lifelab`, `?soundlab` and `?streamlab` load the same way. The browser's `localStorage` keeps progress and preferences (see [data-model.md](data-model.md)), including the rover setup, the visitor's music loop and the photos they choose to keep.
+Every model, texture and sound is made in code. The game runs locally. The optional metrics endpoint is described in [hosting.md](hosting.md). Dynamic imports bring in world packs as needed and the project demos the first time a visitor opens one. The review labs behind `?lifelab`, `?soundlab` and `?streamlab` load the same way. The browser's `localStorage` keeps progress and preferences (see [data-model.md](data-model.md)), including the rover setup, the visitor's music loop and the photos they choose to keep.
 
 ### The stack
 
 | Concern | Choice | Where it shows |
 | --- | --- | --- |
 | Language | TypeScript, `strict`, checked but not emitted (`noEmit`), module resolution `bundler`, target ES2022 | `tsconfig.json` |
-| Build and dev server | Vite | `vite.config.ts`, the scripts in `package.json` |
+| Build and dev server | Vite | `scripts/site.config.ts`, `vite.config.ts`, the scripts in `package.json` |
 | 3D rendering | three.js (the `three` package) on WebGL | `src/core/game.ts`, `src/render` |
 | Physics | Rapier, the `@dimforge/rapier3d-compat` package: its WebAssembly is inlined in a separately cached physics module | `src/core/physics.ts` |
-| Fonts | Two variable fonts bundled through `@fontsource-variable/space-grotesk` and `@fontsource-variable/jetbrains-mono`, so no font is fetched from another host | `src/main.ts`, `FONTS` in `src/config.ts` |
+| Fonts | Two variable fonts bundled through `@fontsource-variable/space-grotesk` and `@fontsource-variable/jetbrains-mono`, so no font is fetched from another host | `src/entry.ts`, `src/main.ts`, `FONTS` in `src/config.ts` |
 | Audio | The Web Audio API; every sound is synthesised, there are no audio files | `src/audio` |
 | Interface | Plain DOM elements and CSS, no framework | `src/ui`, helpers in `src/ui/dom.ts` |
 | Automated checks | Node scripts that drive headless Chrome through `playwright-core` | `scripts/` |
 
-`package.json` defines six scripts: `dev` (Vite's dev server), `dev:test` (the same with `OUTPOST_TEST=1`: an isolated server for automated checks, see below), `build` (`tsc --noEmit` and then `vite build`), `preview`, `typecheck` (`tsc --noEmit`) and `shot` (`node scripts/shot.mjs`). How to use them is in [development.md](development.md).
+The npm commands in [development.md](development.md) use `scripts/site.config.ts` to extend the game configuration. It generates the static portfolio, project pages, résumé, sitemap and game metadata at build time. These pages work without loading the game. See [hosting.md](hosting.md).
 
 `vite.config.ts` does four things worth knowing. It sets a relative `base`, so the built site works from any path. It sets the build target to `es2022`. When `OUTPOST_TEST` is `1` it starts a test server on the port named by `OUTPOST_PORT`, with `strictPort`, its own dependency cache directory and hot reload switched off, so that a file saved elsewhere cannot reload the page in the middle of a scripted run. And it tells the dev and preview servers which host names besides localhost they may answer to (`allowedHosts`); `OUTPOST_HOSTS`, a comma-separated list, adds to them.
 
-`index.html` is the whole static page. It holds:
-
-- a canvas with the id `scene`, which the 3D world is drawn into;
-- an empty element with the id `ui`, the root every interface element is mounted under;
-- an element with the id `boot`, the shell of the start screen with its loading card, styled by an inline `<style>` block so that something paints before the bundle arrives (its colour tokens mirror `PALETTE`; the interface re-applies them from there at boot);
-- a `<noscript>` block that says the site needs JavaScript;
-- the one script, a module script whose source is `/src/main.ts`.
+`index.html` is the game entry point. It includes the canvas `#scene` and interface root `#ui`.
+The interface adopts the existing `#boot` start screen in place so its heading paints once.
+The name, role, tagline and portfolio links are part of the initial HTML. With JavaScript off,
+the loading indicator is hidden and the links still work. `src/entry.ts` handles legacy written
+links before importing `src/main.ts` for visits to the game.
 
 In this document `#scene`, `#ui` and `#boot` mean those three elements.
 
@@ -262,13 +260,13 @@ This section says what is created, and in what order. The timing of it (what the
 
 ### The boot sequence
 
-`index.html` paints the loading shell and loads `src/main.ts`, whose `boot()` function does everything else. The diagram shows its steps in order; an arrow means "then".
+`index.html` paints the start screen and `src/entry.ts` imports `src/main.ts`, whose `boot()` function does everything else. The diagram shows its steps in order; an arrow means "then".
 
 One thing happens before `boot()`: the migration of storage names. The first import of `src/main.ts` is `src/core/migrate.ts`, which runs as it is loaded, before anything has read the browser's storage. It moves every value a visitor's browser saved under the project's old `outpost.` names to the same name beginning with `zemanister.`, which is what the code reads now, unless something is already kept there, and takes the old name away. It goes through `localStorage` and `sessionStorage`, and it never throws: where storage is forbidden nothing is moved, and a value that could not be moved stays under its old name. What is kept under which key is in [data-model.md](data-model.md), section 4.
 
 ```mermaid
 flowchart TD
-  b1["index.html paints the loading shell and loads src/main.ts"]
+  b1["index.html paints the shell and entry.ts imports main.ts"]
   bm["src/core/migrate.ts runs, as the first import"]
   b2["boot() finds the canvas and reads the URL parameters"]
   b3["adoptCollegeLink(params)"]
@@ -2053,7 +2051,7 @@ Two consequences reach other modules. Whatever waits for a free rover cannot go 
 - **Layers that do not own the screen are `inert`.**
 - **Prompts are real buttons**, so mouse, touch and switch users go through the same path as the interact key. The newer features keep to it: a seed is offered through the ordinary prompt, and the rover's own flight begins from one.
 - **A standing readout speaks.** `ui:readout` carries a `say`, one line for a screen reader that changes rarely: a ship's trip changes it once per leg, not with the numbers.
-- **The canvas has an `aria-label`**, the loading card is a `progressbar`, and `index.html` has a `noscript` message.
+- **The canvas has an `aria-label`**, the loading card is a `progressbar`, and the written portfolio links work without scripts.
 - **Keys are physical positions**, so the layout of the keyboard does not matter.
 
 ### Content comes only from `src/content.ts`

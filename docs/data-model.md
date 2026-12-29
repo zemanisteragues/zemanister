@@ -118,6 +118,7 @@ erDiagram
     PortfolioContent ||--|{ Chapter : "chapters, one per WorldId"
     PortfolioContent ||--|| CollegeContent : "college"
     Project ||--o{ LinkItem : "links"
+    Project ||--|{ ProjectMilestone : "milestones"
     NowContent ||--o{ NowCard : "cards"
     NowContent ||--o| LinkItem : "link"
     Chapter ||--o{ ChapterCard : "cards"
@@ -145,6 +146,11 @@ erDiagram
         string year
         string_list tags
         string accent "hex colour"
+    }
+    ProjectMilestone {
+        string date
+        string label
+        string resumeLabel "optional"
     }
     SkillGroup {
         string title
@@ -292,7 +298,8 @@ All of the types in this section are defined in `src/content.ts`.
 | `title` | `string` | The project's name. |
 | `kicker` | `string` | One short line above the title, such as the kind of work. |
 | `summary` | `string` | What it is. |
-| `year` | `string` | When, as written. |
+| `year` | `string` | Confirmed role period or estimated month range of the listed work phases. |
+| `milestones` | `ProjectMilestone[]` | Dated work, earliest first. Each entry has an ISO date, a label and an optional short résumé label. |
 | `tags` | `string[]` | Short labels. |
 | `links` | `LinkItem[]` | Links out. The first is the primary one, opened with the interact key (the control that uses whatever the rover has driven up to). |
 | `accent` | `string` | Hex colour of the project's billboard and beacon. |

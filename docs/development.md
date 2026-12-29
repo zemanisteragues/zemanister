@@ -83,20 +83,19 @@ Diagram notation used in this file:
 | A browser with WebGL | The game draws with three.js on a `<canvas id="scene">`. Without WebGL `Game.create` throws, `boot()` catches it and `showUnsupported` shows the written page view instead | `src/main.ts`, `showUnsupported` in `src/ui/index.ts`, `index.html` |
 | Google Chrome, installed on the machine | The scripts launch it through `playwright-core` with `channel: 'chrome'`. `playwright-core` does not bring a browser of its own | every script under `scripts/` |
 
-There are no asset files to fetch or build: every model, texture and sound is made in code.
-The only static file is `public/favicon.svg`. The two fonts are npm packages
-(`@fontsource-variable/space-grotesk`, `@fontsource-variable/jetbrains-mono`) imported by
-`src/main.ts`, so the font files are bundled and served with the site: no request goes to a
-font service. `loadFonts()` in `src/main.ts` waits for them before the world is built, because
-the text in the world is drawn to canvases.
+Every model, texture and sound in the game is made in code. The files in `public/`
+include the favicon, preview images, résumé PDF, crawler and hosting files and the 404 page.
+`src/entry.ts` imports the fonts from the two local Fontsource packages. `loadFonts()` in
+`src/main.ts` starts loading fonts alongside physics and waits for them before drawing the
+world’s text to canvases.
 
-Runtime dependencies are `three`, `@dimforge/rapier3d-compat` (the physics engine, with its
-WebAssembly inlined) and the two font packages. Development dependencies are `vite`,
-`typescript`, `@types/three` and `playwright-core`.
+Runtime dependencies include `three`, `@dimforge/rapier3d-compat` (physics with inlined
+WebAssembly), the two fonts and the optional `web-vitals` observer. Development uses
+`vite`, `typescript`, `@types/three`, `playwright-core` and `parse5`.
 
 ### Commands
 
-All commands are the `scripts` of `package.json`.
+Run the commands from `package.json`. They pass `--config scripts/site.config.ts` to Vite to include the static portfolio, metadata and sitemap. That config extends `vite.config.ts`.
 
 | Command | What runs | What it is for |
 | --- | --- | --- |
@@ -106,10 +105,10 @@ All commands are the `scripts` of `package.json`.
 | `npm run preview` | `vite preview` | Serves the built `dist/` to check the production build |
 | `npm run typecheck` | `tsc --noEmit` | Type-checks `src/` only (`include` in `tsconfig.json`). Nothing is emitted |
 | `npm test` | Node's built-in test runner | Checks gameplay, world data and exhibits without starting a browser or server |
+| `npm run check:site` | `node scripts/check-site.mjs dist` | Checks the production HTML, metadata, sitemap, crawler access and links |
 | `npm run shot` | `node scripts/shot.mjs` | The screenshot and scripted-drive harness (section 4). Pass its options after `--` |
 
-GitLab runs `npm test` during validation. The production build runs the strict TypeScript
-checker. The game also runs checks of its own (section 5).
+GitLab runs tests, builds the site, checks crawlability and file sizes, and exercises the project pads on desktop and mobile. See [hosting.md](hosting.md) for local checks and deployment settings.
 
 ### What `vite.config.ts` does
 
@@ -205,7 +204,7 @@ back, so the next visit without the parameter is as it was.
 | `mute` | present | Silences this visit without touching the stored preference | `src/audio/audio.ts`, `src/main.ts` |
 | `zone` | a zone id (`ZONE_IDS`) | The visit starts at that zone's spawn. If the zone is on another world, that world is loaded behind the loading card, the place is built and the ground round it is warmed first. An unknown id is ignored with a console warning. Beside the college link, `zone` has the last word | `startAt` in `src/main.ts` |
 | `cam` | `yaw,pitch,distance` (degrees, degrees, metres) | Pins the orbit camera: `ctx.cameraRig.setDebugView` | `src/main.ts` |
-| `view` | `page` | Opens the written page view at load. The UI also writes and removes this parameter itself as the page view is opened and closed | `src/ui/index.ts` |
+| `view` | `page` | An ordinary visit forwards to `/portfolio/` before the game loads. Links with game parameters or `#college` keep the in-game reader. The UI also writes and removes this parameter | `src/entry.ts`, `src/ui/index.ts` |
 | `for` | `recruiter` | Starts the 90-second Moon portfolio tour when driving begins. Each of the five stops gets 18 seconds of driving time. Menus, demos and travel curtains hold the clock | `src/ui/route.ts` |
 | `for` | `college` | The college visit: it starts on Ceres at `COLLEGE_ZONE`, a ship stands on the pad there, and the UI greets with a welcome of its own. `adoptCollegeLink` also sets `rocket` to the full count unless the address gives one, because only a complete lander lets a ship stand on another world. Ceres's pack then also installs the reader's checklist (`ceres:checklist`) | `src/core/college.ts`, `src/main.ts`, `src/core/game.ts`, `src/ui/index.ts`, `src/ui/checklist.ts`, `src/worlds/ceres/pack.ts` |
 | `#college` | the URL fragment | The same as `?for=college`. `adoptCollegeLink` turns it into `for=college` in `ctx.params`, so everything afterwards asks `isCollegeVisit(ctx.params)` | `isCollegeLink` in `src/core/college.ts` |
@@ -217,7 +216,7 @@ back, so the next visit without the parameter is as it was.
 | `ghost` | `0` | The ghosts of best runs are hidden for this visit. Runs are still recorded and kept | `src/core/ghosts/store.ts` |
 | `outfit` | `all` or `stock` | Forces what the rover wears for this visit and keeps nothing: `stock` is the rover as built whatever is earned; `all` wears every fitting and counts every paint as held | `src/core/outfit.ts` |
 | `mark` | `0` | Nothing the visitor planted is stood and no seed is offered; the store is not touched | `src/world/mark.ts` |
-| `checklist` | `drafts` | On the college link, placeholder blocks count on the reader's checklist too | `src/core/checklist.ts` |
+| `checklist` | `drafts` | Development only. Shows draft copy and counts draft blocks on the college checklist | `src/core/portfolio.ts`, `src/core/checklist.ts` |
 | `motion` | `reduced` | Reduced motion, as if the operating system's preference were set (`ctx.reducedMotion`) | `src/core/game.ts`, `src/core/tour.ts`, `src/world/props.ts`, `src/world/rocket/shared.ts` |
 
 ### Quality, rendering and debugging
@@ -914,7 +913,7 @@ They share one shape, which the header of each states in full:
 | `scripts/checklist.mjs` | The reader's checklist on the college link, and that an ordinary visitor sees nothing of it | `systems['ceres:checklist'].debug`, `systems['ceres:checklist-board'].debug` | `--only`: `plain`, `first`, `read`, `pointer`, `whole`, `away`, `calm`, `page`, `budget`, `layouts`, `words` | sets `for=college`, `checklist=drafts`, `motion=reduced`, `view=page` where a group needs them |
 | `scripts/mark.mjs` | The planting: the offer, what is kept and how it grows, when a planted thing gives way, digging up, what it costs | `systems.mark.debug` | `--only`: `offer`, `law`, `firm`, `tender`, `many`, `no`, `dig`, `worlds`, `budget`, `wild`, `carry`, `back`, `store`, `moved`, `calm`, `ui`, `off`, `view`, `ship`, `places`, `spurt`, `others` | sets `companion`; the Moon's bound on draw calls is the tier's |
 | `scripts/exhibits.mjs` | Chapter exhibits, physical contact, HUD and spoken text, sound, page focus and removal | `systems['<world>:exhibit'].debug`, `drive`, `step`, `unload` | `--only mars,earth` selects worlds | `--reduced` requests reduced motion and `--out` saves each HUD view |
-| `scripts/demos.mjs` | Six Hangar Row demos, puzzle completion, project links and menu access | `teleport`, project pads, tool controls | All bays | `--mobile`, `--reduced`, `--out` for screenshots |
+| `scripts/demos.mjs` | All project pads, the dwll.ai demo, project links, menu access and written portfolio shortcuts | `teleport`, project pads, tool controls | All bays | `--mobile`, `--reduced`, `--out` for screenshots |
 | `scripts/travel.mjs` | Mercury's photo missions, framing, failed saves and retries, postcards and travel journal | `systems.album.debug`, photo mode | All | `--out` for pictures and downloads |
 | `scripts/garage.mjs` | Rover customisation, suspension across worlds and saved setup | `systems.garage.debug`, fitted meshes and springs | Garage | `--quality`, `--reduced`, `--out` |
 | `scripts/tools.mjs` | Sound studio, portfolio tour, weather, signal hunt, developer room and damaged save recovery | The `studio`, `route`, `weather`, `hunt` and `moon:lab` systems | `--only route,studio,weather,hunt,saves` | `--recruiter`, `--full`, `--quality`, `--reduced`, `--out` |
@@ -1248,24 +1247,21 @@ All personal text lives in one object, `CONTENT` in `src/content.ts`, of type
 1. Edit `CONTENT` in `src/content.ts`. Its shape:
    - `site`: the title, the description and the name of the world.
    - `owner`: name, initials, role, tagline, location, status and a list of bio paragraphs.
-   - `projects`: a list of `Project` (id, title, kicker, summary, year, tags, links, accent).
+   - `projects` contains the project summaries, milestones, tags, links and accent colours.
+     Use `YYYY-MM` for the approximate work phases, with a short label for each. Reserve
+     `YYYY-MM-DD` for confirmed events. Keep entries in chronological order.
+     Add `resumeLabel` to one milestone to feature it on both résumés. The game, site and
+     résumés share the estimated month range unless a confirmed `year` label overrides it.
    - `skills`: a list of `SkillGroup`; `experience`: a list of `ExperienceItem`;
      `contact`: a list of `ContactLink`.
    - `now`: a `NowContent` (headline, summary, `updated`, cards, `center`, `link`).
    - `chapters`: one `Chapter` per world id (title, intro, cards).
    - `college`: a `CollegeContent`, whose sections are `Section<T>` lists.
-2. Where a block has a `placeholder` flag (`now`, every `Chapter`, every `Section`, the
-   college `welcome`), set it to `false` once the text is the owner's own. While it is `true`
-   every place that shows the block marks it with `PLACEHOLDER_LABEL`
-   (`src/contract/words.ts`). To write a chapter, replace its `unwritten(...)` call with an
-   object `{ title, intro, cards, placeholder: false }`.
-3. Edit the static tags in the `<head>` of `index.html`: the `<title>`, the description and
-   the `og:` and `twitter:` tags. `createUI` rewrites `document.title` and the description
-   from `content.site` at run time, but the other tags are read by link previews without
-   running the page. The picture a preview shows is `public/preview.jpg` (1200 × 630, the
-   start screen); `og:image` and `twitter:image` name it by a path relative to the page,
-   because the site has no address yet. Many services want the whole address there: once
-   the site is hosted, write it in full in those two tags and add an `og:url`.
+2. Keep unfinished material flagged `placeholder: true`. The public views omit drafts or use
+   gameplay directions. Preview draft copy on the dev server with `?for=college&checklist=drafts`.
+   Use `current: true` for active roles so the structured data follows the intended jobs.
+3. The build generates the title, description, canonical URLs, absolute preview tags and
+   structured data. See [hosting.md](hosting.md) for the case studies, résumé and checks.
 4. Do not edit zone blurbs for this. A zone's `blurb` is a `Copy`: a string, or a function of
    the content (`src/worlds/moon/places.ts`), so it follows the content by itself.
 5. Check the length of what you wrote where it is drawn: the world's text is painted on

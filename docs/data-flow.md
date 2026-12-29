@@ -158,7 +158,7 @@ they are memory inside a level 1 process, opened up where a diagram needs them.
 | --- | --- | --- |
 | E1 | Visitor | Drives with a keyboard, a mouse, a touch screen or a gamepad; reads the interface; hears the sound. |
 | E2 | Browser | Drawn as one box with four faces at level 0: `E2_url` (address bar and history), `E2_store` (storage), `E2_audio` (audio output), `E2_gpu` (the GPU behind the WebGL canvas). From level 1 on, its storage is the data store `D6`, because the game is the only reader and writer of those keys. |
-| E3 | Owner | Edits `src/content.ts`: everything the running game, its HUD and its page view say about the owner is generated from that file. One thing is written by hand beside it: the static `<head>` and loading shell of `index.html` (see the notes under the context diagram). |
+| E3 | Owner | Edits `src/content.ts`: everything the running game, its HUD and its page view say about the owner is generated from that file. The build also uses this file for the static portfolio and metadata. |
 | E4 | Static host | Serves the files a build produces. There is no server-side code and no API. |
 
 ### Where to look
@@ -224,7 +224,7 @@ flowchart LR
 | 0.14 | Zemanister | Audio output | Synthesised sound (there are no audio files) | The Web Audio graph (`AudioGraph`, `src/audio/graph.ts`), built on the start gesture by `unlock()` in `src/audio/audio.ts` |
 | 0.15 | Zemanister | GPU | Draw calls, programs, buffers, textures | The `THREE.WebGLRenderer` made in `Game.create` (`src/core/game.ts`); each frame through `RenderPipeline.render` (`src/render/postfx.ts`) or `renderer.render` |
 | 0.16 | Owner | Zemanister | The content | `CONTENT` in `src/content.ts`, typed `PortfolioContent`; bundled at build time. `createUI` also writes the page's title and description from it (`content.site`) |
-| 0.17 | Static host | Zemanister | `index.html`, the main bundle, font files | The module script of `index.html` loads `src/main.ts`; the fonts are imported there from the `@fontsource-variable` packages |
+| 0.17 | Static host | Zemanister | `index.html`, the main bundle, font files | The launcher `src/entry.ts` imports the two fonts from the `@fontsource-variable` packages and loads `src/main.ts` for game visits |
 | 0.18 | Static host | Zemanister | A world's code, on first arrival | The importers in `WORLD_PACKS` (`src/worlds/index.ts`), one dynamic import per world but the home world, called by `fetchPack` in `src/core/worlds.ts` |
 | 0.19 | Zemanister | Browser | A wish to be asked before the page is left | A `beforeunload` listener, set by `setGuard` in `src/core/tour.ts` from the second stop of a Grand Tour until its clock stops (see 4.13) |
 
@@ -264,19 +264,14 @@ on, the outfit, what was planted, the checklist's marks, the settings.
 
 What the context diagram makes plain:
 
-- Nothing leaves the browser. The code under `src/` makes no network request of its own
-  beyond loading its own files: there is no backend, no account and no analytics call.
-  Progress lives in the `localStorage` of that one browser. (A link the visitor opens or
-  copies, and a picture the visitor shares, go where the visitor sends them.)
-- The owner's input to the game is the content file, and it enters at build time. What is
-  not generated from it is the static part of `index.html`: the `<head>` (title, description
-  and the link-preview tags) and the name on the `#boot` shell are written there by hand, so
-  that something is shown before the bundle arrives. Once the code runs it writes the title,
-  the description and the shell again from the content (`createUI` in `src/ui/index.ts`,
-  `createStartScreen` in `src/ui/start.ts`); the link-preview tags it never touches.
-- The static host is asked for the first bundle, and after that only for a world's code, the
-  first time the visitor goes to that world. (Three review aids fetch a module of their own:
-  the parameters `lifelab`, `soundlab` and `streamlab`.)
+- Progress stays in the visitor’s browser. Optional production measurement can send
+  performance values, interaction counts and error counts to the same site. It is disabled by
+  default. See [hosting.md](hosting.md) for the data fields and opt-out behavior.
+- The owner edits `src/content.ts`. At build time the site plugin fills in the home page metadata,
+  preview tags, name and role and generates the static written pages. The game adopts the existing
+  start screen after its own modules load.
+- Visits to the game fetch physics, game files and further modules as needed. Written pages
+  can be read without those downloads.
 - The two arrows between external entities (picture, sound) are not flows of the game. They
   are drawn to show that its output reaches the visitor through the browser.
 
@@ -757,7 +752,7 @@ Files. `boot`, `loadFonts` and `startAt` are in `src/main.ts`; `Game.create`, `a
 
 | # | From | To | Data | Carried by |
 | --- | --- | --- | --- | --- |
-| a1 | Static host | 1.1 | The page, the bundle, the fonts | `index.html` loads `src/main.ts`, whose first import, `src/core/migrate.ts`, moves what an earlier visit saved under the project's first prefix; `loadFonts` there waits for the faces named in `FONTS` (`src/config.ts`), with a timeout |
+| a1 | Static host | 1.1 | The page, the bundle, the fonts | `src/entry.ts` imports `src/main.ts`, whose first import, `src/core/migrate.ts`, moves what an earlier visit saved under the project's first prefix; `loadFonts` there waits for the faces named in `FONTS` (`src/config.ts`), with a timeout |
 | a2 | Address bar | 1.1 | Query string, fragment | `new URLSearchParams(window.location.search)`; `adoptCollegeLink(params)` (`src/core/college.ts`) turns the college link into the parameters `for` and `rocket` |
 | a3 | 1.1 | 1.2 | Canvas and parameters | `Game.create(canvas, params)` (`src/core/game.ts`) |
 | a4 | D6 | 1.2 | Stored tier; worlds landed on; records | `new Quality(events, params, isTouch)`; `readUnlocked` in `createWorlds`; `readStore` in `createActivities` |
