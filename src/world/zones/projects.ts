@@ -89,7 +89,7 @@ function cardFor(project: Project, index: number): CardData {
     title: project.title,
     body: project.summary,
     facts: [
-      { label: 'Year', value: project.year },
+      { label: 'Timeline', value: project.year },
       { label: 'Bay', value: bayNumber(index) },
     ],
     tags: project.tags,

@@ -754,7 +754,7 @@ export function makeGallery(ctx: GameContext, light: THREE.Material): Gallery {
       if (!project) return null;
       return {
         id: `blackhole:tesseract:project:${project.id}`,
-        card: { kicker: project.kicker, title: project.title, body: project.summary, facts: [{ label: 'Year', value: project.year }], tags: project.tags, links: project.links, accent: project.accent },
+        card: { kicker: project.kicker, title: project.title, body: project.summary, facts: [{ label: 'Timeline', value: project.year }], tags: project.tags, links: project.links, accent: project.accent },
         href: project.links[0]?.href,
       };
     }

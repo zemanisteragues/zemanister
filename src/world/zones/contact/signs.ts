@@ -328,7 +328,7 @@ function drawStationSign(g: Ctx2D, W: number, H: number, sign: StationSign, acce
     }
   }
 
-  // Handle: shrink a little, then drop the middle.
+  // Shrink long handles. Email addresses must stay complete so visitors can copy them.
   let handlePx = SIGN.handleMax * u;
   setFont(g, true, 500, handlePx, 0);
   const handleWidth = widthOf(g, sign.handle);
@@ -355,7 +355,8 @@ function drawStationSign(g: Ctx2D, W: number, H: number, sign: StationSign, acce
 
   setFont(g, true, 500, handlePx, 0);
   g.fillStyle = PALETTE.glass;
-  g.fillText(fitMiddle(g, sign.handle, room), Math.round(x0), Math.round(y + handlePx * 0.84));
+  const handle = sign.glyph === 'mail' ? sign.handle : fitMiddle(g, sign.handle, room);
+  g.fillText(handle, Math.round(x0), Math.round(y + handlePx * 0.84), room);
   y += handlePx + 36 * u;
 
   // Call to action.

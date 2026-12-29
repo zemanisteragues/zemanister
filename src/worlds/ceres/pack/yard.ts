@@ -266,7 +266,7 @@ export async function createYard(ctx: GameContext, folk: Beings | null, breath: 
         kicker: project.kicker,
         title: project.title,
         body: project.summary,
-        facts: [{ label: 'Year', value: project.year }],
+        facts: [{ label: 'Timeline', value: project.year }],
         tags: project.tags,
         links: project.links,
         accent,

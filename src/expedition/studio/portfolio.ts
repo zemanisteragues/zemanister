@@ -1,7 +1,7 @@
 /**
  * Interactive exhibits. The component labels below select phrases from project
  * records. If a summary changes, the exhibit falls back to its current tags.
- * Challenges and the date-free timeline use only what's actually in the records.
+ * Challenges and the career timeline use only what's actually in the records.
  */
 import type { GameContext } from '../../types';
 import type { Project } from '../../content';
@@ -110,7 +110,7 @@ export function projectLab(ctx: GameContext, panel: HTMLElement, solved: Set<str
     } else response.textContent = solved.has(p.id) ? 'Connected' : '';
     exhibit.style.setProperty('--arc-color', p.accent);
     exhibit.replaceChildren(
-      h('div', 'arc-row', h('span', 'arc-label', p.kicker), progress),
+      h('div', 'arc-row', h('span', 'arc-label', p.kicker + ' · ' + p.year), progress),
       h('h2', { text: p.title }),
       flow,
       response,

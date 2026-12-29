@@ -9,13 +9,23 @@ export interface LinkItem {
   href: string;
 }
 
+export interface ProjectMilestone {
+  /** ISO date for a recorded event, or YYYY-MM for a month-level timeline. */
+  date: string;
+  label: string;
+  /** A short label selects this milestone for the one-page résumé. */
+  resumeLabel?: string;
+}
+
 export interface Project {
   id: string;
   title: string;
   /** One short line above the title, e.g. the kind of work. */
   kicker: string;
   summary: string;
+  /** Confirmed tenure or approximate period covered by the project work. */
   year: string;
+  milestones: ProjectMilestone[];
   tags: string[];
   /** First link is the primary one (opened with Enter). */
   links: LinkItem[];
@@ -32,6 +42,7 @@ export interface SkillGroup {
 
 export interface ExperienceItem {
   period: string;
+  current?: boolean;
   title: string;
   org: string;
   note: string;
@@ -161,6 +172,8 @@ export interface NowContent {
  * album covers, posters, lyrics or clips.
  */
 export interface Chapter {
+  /** A game guide can occupy an unwritten chapter's boards without becoming part of a personal story or checklist. */
+  guide?: boolean;
   /** A word or two: 'Early life'. On the chapter's first card, in the page view and in the picker. */
   title: string;
   /** One or two sentences that open the chapter. */
@@ -205,7 +218,7 @@ const now: NowContent = {
       body: 'In Cheeta, I can write an image filter once and run it in the browser on the CPU with WebAssembly or on the GPU with WebGPU.',
     },
     {
-      kicker: 'Ongoing',
+      kicker: 'Property technology',
       title: 'dwll.ai',
       body: 'An AI-driven property-tech startup rethinking how people are matched with property. As cofounder and CTO I lead the engineering behind it.',
     },
@@ -215,11 +228,26 @@ const now: NowContent = {
   placeholder: false,
 };
 
+// The owner confirmed the year. These month ranges are estimates of work phases,
+// separate from the December commit dates and any release or employment dates.
+const projectMonths = new Intl.DateTimeFormat('en-GB', {
+  month: 'short', year: 'numeric', timeZone: 'UTC',
+});
+
+function estimatedPeriod(entries: ProjectMilestone[]): string {
+  const start = new Date(entries[0].date);
+  const end = new Date(entries[entries.length - 1].date);
+  return projectMonths.formatRange(start, end).replace(/\s*–\s*/g, '–');
+}
+
+const founderPeriod = 'Dec 2024 – Present';
+const email = 'vimanyusharma.mail@gmail.com';
+
 export const CONTENT: PortfolioContent = {
   site: {
-    title: 'Vimanyu Sharma — a drivable portfolio',
+    title: 'Vimanyu Sharma | Software Developer & CTO at dwll.ai',
     description:
-      'Drive a little rover around a moon outpost, and fly its rocket to twelve more worlds, to explore the work of Vimanyu Sharma, cofounder and CTO at dwll.ai and software developer at NVIDIA.',
+      'Explore Vimanyu Sharma’s work in AI, developer tools and WebAssembly. Read the projects or drive through the 3D portfolio of a dwll.ai cofounder and NVIDIA developer.',
     worldName: 'Zemanister',
   },
   owner: {
@@ -244,7 +272,11 @@ export const CONTENT: PortfolioContent = {
       kicker: 'Startup · Cofounder & CTO',
       summary:
         'An AI-driven property-tech startup rethinking how people are matched with property. As cofounder and CTO I lead the engineering behind it.',
-      year: 'Ongoing',
+      year: founderPeriod,
+      milestones: [
+        { date: '2024-12', label: 'Cofounded dwll.ai as CTO' },
+        { date: '2026-12-14', label: 'Added the home matching demo to the portfolio' },
+      ],
       tags: ['AI', 'Property tech', 'Startup'],
       links: [{ label: 'Visit dwll.ai', href: 'https://dwll.ai' }],
       accent: '#35e0cf',
@@ -255,7 +287,11 @@ export const CONTENT: PortfolioContent = {
       kicker: 'Native macOS IDE',
       summary:
         'A native macOS IDE with a SwiftUI and AppKit interface, a TextKit code editor, an interactive terminal, Git tools and an AI assistant, powered by a Rust engine.',
-      year: 'Ongoing',
+      milestones: [
+        { date: '2026-10', label: 'Native Mac editor with Git and a terminal', resumeLabel: 'Native editor' },
+        { date: '2026-11', label: 'AI assistant and chat history' },
+        { date: '2026-12', label: 'Mac preview and installation guide' },
+      ],
       tags: ['SwiftUI', 'AppKit', 'Rust', 'AI'],
       accent: '#ff7a3d',
     },
@@ -265,7 +301,10 @@ export const CONTENT: PortfolioContent = {
       kicker: 'Programming language',
       summary:
         'An experimental programming language for exact arithmetic and safe concurrency. Compile owned functions to native code or WebAssembly, with GPU compute and interactive browser labs.',
-      year: 'Ongoing',
+      milestones: [
+        { date: '2026-09', label: 'Compiler and WebAssembly backend', resumeLabel: 'Compiler' },
+        { date: '2026-11', label: 'Browser experiments with WebGPU and concurrency' },
+      ],
       tags: ['Compilers', 'WebAssembly', 'GPU compute'],
       accent: '#ffd166',
     },
@@ -275,7 +314,10 @@ export const CONTENT: PortfolioContent = {
       kicker: 'Code quality & security',
       summary:
         'A Rust CLI for offline code quality scans, security hygiene, dependency review and CI quality gates, with a browser report viewer and editor integrations.',
-      year: 'Ongoing',
+      milestones: [
+        { date: '2026-04', label: 'Offline Rust scanner and dependency review' },
+        { date: '2026-05', label: 'CI quality gates and browser reports', resumeLabel: 'CI quality gates' },
+      ],
       tags: ['Rust', 'Static analysis', 'CI', 'Developer tooling'],
       accent: '#b48cff',
     },
@@ -285,8 +327,15 @@ export const CONTENT: PortfolioContent = {
       kicker: 'Vector animation editor',
       summary:
         'Draw vector shapes in a native macOS editor, animate them with keyframes and make them respond to clicks. Export an interactive web page or play the animation in a SwiftUI app.',
-      year: 'Ongoing',
+      milestones: [
+        { date: '2026-08', label: 'SwiftUI editor and keyframe animation engine', resumeLabel: 'Animation engine' },
+        { date: '2026-09', label: 'Interactive web export and SwiftUI playback' },
+      ],
       tags: ['SwiftUI', 'Core Graphics', 'C++20', 'JavaScript'],
+      links: [
+        { label: 'Visit Hive', href: 'https://hive.vimanyusharma.com' },
+        { label: 'Source on GitHub', href: 'https://github.com/zemanisteragues/hive' },
+      ],
       accent: '#ff4d6d',
     },
     {
@@ -295,7 +344,11 @@ export const CONTENT: PortfolioContent = {
       kicker: 'API client & testing',
       summary:
         'A local API client for browsers, desktops, editors and the command line. Shared request files, environments and assertions support collection runs, mock servers and CI workflows.',
-      year: 'Ongoing',
+      milestones: [
+        { date: '2026-02', label: 'HTTP and GraphQL client with shared request files' },
+        { date: '2026-03', label: 'Request assertions and command-line runs' },
+        { date: '2026-04', label: 'Interactive API workspace in the browser' },
+      ],
       tags: ['APIs', 'Testing', 'CLI', 'Developer tooling'],
       accent: '#9fe8ff',
     },
@@ -305,7 +358,10 @@ export const CONTENT: PortfolioContent = {
       kicker: 'Agency operations',
       summary:
         'A request and billing tracker for small agencies: capture client work, assign delivery, compare estimates with recorded invoices, and find overdue requests or unbilled work. Includes optional local AI for drafting requests.',
-      year: 'Ongoing',
+      milestones: [
+        { date: '2026-01', label: 'Client requests and delivery tracking' },
+        { date: '2026-02', label: 'Invoice reconciliation and billing walkthrough' },
+      ],
       tags: ['React', 'TypeScript', 'SQLite', 'Local AI'],
       accent: '#80c878',
     },
@@ -315,7 +371,10 @@ export const CONTENT: PortfolioContent = {
       kicker: 'Issue tracking & planning',
       summary:
         'An issue tracker for software teams with project boards, backlogs, sprints, custom workflows, timelines and reports. Built around a modular API, a React web app and a dedicated project query language.',
-      year: 'Ongoing',
+      milestones: [
+        { date: '2026-05', label: 'Issue tracking with React and PostgreSQL' },
+        { date: '2026-06', label: 'Editable sprint boards and planning workflows' },
+      ],
       tags: ['React', 'NestJS', 'PostgreSQL', 'TypeScript'],
       accent: '#f5a9cb',
     },
@@ -324,13 +383,17 @@ export const CONTENT: PortfolioContent = {
       title: 'Stackwright',
       kicker: 'Infrastructure as code',
       summary:
-        'Provision cloud resources and configure machines through one dependency graph, plan and state. A CLI, web UI and TypeScript SDK share an engine with multi-cloud providers and agentless configuration over SSH.',
-      year: 'Ongoing',
+        'Describe infrastructure and host configuration in one dependency graph with YAML or TypeScript. Stackwright orders tasks from provisioning a server to configuring it over SSH and publishing DNS.',
+      milestones: [
+        { date: '2026-06', label: 'Dependency graph for infrastructure and host setup', resumeLabel: 'Dependency graph' },
+        { date: '2026-08', label: 'Deployment scheduling and interactive walkthrough' },
+      ],
       tags: ['TypeScript', 'Infrastructure', 'Multi-cloud', 'Automation'],
       accent: '#79a8ff',
     },
   ].map((project) => ({
     ...project,
+    year: project.year ?? estimatedPeriod(project.milestones),
     links: project.links ?? [{ label: `Visit ${project.title}`, href: `https://${project.id}.vimanyusharma.com` }],
   })),
   skills: [
@@ -368,12 +431,19 @@ export const CONTENT: PortfolioContent = {
   // Newest first. `period` is printed as written; real years (e.g. "2024 — present") read best.
   experience: [
     {
-      period: 'Present',
+      period: founderPeriod,
+      current: true,
       title: 'Cofounder & CTO',
       org: 'dwll.ai',
       note: 'Leading engineering at an AI-driven property-tech startup that matches people and property with AI.',
     },
-    { period: 'Present', title: 'Software Developer', org: 'NVIDIA', note: 'Contributing to software at NVIDIA.' },
+    {
+      period: 'Dec 2024 – Present',
+      current: true,
+      title: 'Software Developer',
+      org: 'NVIDIA',
+      note: 'Contributing to software at NVIDIA.',
+    },
     {
       period: 'Before software',
       title: 'International Athlete',
@@ -382,7 +452,7 @@ export const CONTENT: PortfolioContent = {
     },
   ],
   contact: [
-    { id: 'email', label: 'Email', handle: 'vimanyu@dwll.ai', href: 'mailto:vimanyu@dwll.ai', icon: 'mail' },
+    { id: 'email', label: 'Email', handle: email, href: `mailto:${email}`, icon: 'mail' },
     {
       id: 'linkedin',
       label: 'LinkedIn',

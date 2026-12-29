@@ -193,8 +193,14 @@ export function drawBayPanel(g: Ctx2D, W: number, H: number, project: Project, i
       if (measure(g, number, -0.03 * px) <= block - 64 * u) break;
     }
     g.fillText(number, Math.round(32 * u), Math.round(H / 2 + px * CAP * 0.5));
-    setFont(g, 'mono', 700, 36 * u, 0.08);
-    g.fillText(fit(g, project.year, block - 64 * u, 0.08 * 36 * u), Math.round(36 * u), Math.round(H - 42 * u));
+    // Keep the whole range readable in the narrow bay-number column.
+    const width = block - 64 * u;
+    setFont(g, 'mono', 700, 32 * u, 0.02);
+    const lines = wrap(g, project.year, width, 0.02 * 32 * u);
+    for (let i = 0; i < lines.length; i++) {
+      const y = H - (42 + (lines.length - i - 1) * 38) * u;
+      g.fillText(lines[i], Math.round(36 * u), Math.round(y), width);
+    }
     x0 = block + margin;
   } else {
     // Tall panel: the block becomes a band across the top.
@@ -208,11 +214,12 @@ export function drawBayPanel(g: Ctx2D, W: number, H: number, project: Project, i
     const numberWidth = measure(g, number, -0.03 * px);
     setFont(g, 'mono', 700, 30 * u, 0.24);
     g.fillText('BAY', Math.round(30 * u + numberWidth + 26 * u), Math.round(band / 2 - 10 * u));
-    setFont(g, 'mono', 700, 38 * u, 0.08);
+    setFont(g, 'mono', 700, 32 * u, 0.02);
     g.fillText(
-      fit(g, project.year, W - numberWidth - 90 * u, 0.08 * 38 * u),
+      project.year,
       Math.round(30 * u + numberWidth + 26 * u),
-      Math.round(band / 2 + 14 * u + 38 * u * CAP),
+      Math.round(band / 2 + 14 * u + 32 * u * CAP),
+      W - numberWidth - 90 * u,
     );
     top = band + 30 * u;
   }
