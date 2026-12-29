@@ -49,10 +49,25 @@ test('a sampled load reports one bounded summary and nothing from the browser or
   const [path, { body, ...options }] = calls[0];
   assert.equal(path, '/api/vitals');
   assert.deepEqual(options, {
-    method: 'POST', mode: 'same-origin', credentials: 'omit', referrerPolicy: 'no-referrer',
+    method: 'POST', mode: 'same-origin', credentials: 'omit', referrer: '', referrerPolicy: 'strict-origin',
     keepalive: true, redirect: 'error', headers: { 'Content-Type': 'application/json' },
   });
   assert.deepEqual(JSON.parse(body), { readyMs: 1544, samples: 300, tier: 'high', fps: 59.9, low1: 47.2, p95Ms: 17.2 });
+});
+
+test('pad activations record only their category and respect changes to opt-out', t => {
+  const { ctx, calls } = visit(t);
+  sampleVitals(ctx, 1);
+  const activate = id => ctx.events.emit('interact:activate', { item: { id, href: 'mailto:private@example.com' } });
+  activate('projects-dwll');
+  activate('other');
+  activate('contact-email');
+  window.navigator.globalPrivacyControl = true;
+  activate('contact-email');
+  assert.deepEqual(calls.map(([, options]) => JSON.parse(options.body)), [
+    { section: 'world', name: 'project', value: 1 },
+    { section: 'world', name: 'contact', value: 1 },
+  ]);
 });
 
 test('a short visit flushes once on hide when there are enough active frames', async t => {

@@ -8,7 +8,7 @@ import type { GameContext } from '../types';
 const REPORT_AFTER_MS = 20_000;
 const EARLY_FRAMES = 30;
 
-function optedOut(): boolean {
+export function optedOut(): boolean {
   const nav = window.navigator as Navigator & { globalPrivacyControl?: boolean };
   return nav.globalPrivacyControl === true || nav.doNotTrack === '1' || nav.doNotTrack === 'yes';
 }
@@ -19,6 +19,12 @@ function rounded(value: number, max: number): number {
 
 export function sampleVitals(ctx: GameContext, rate: number): void {
   if (!(rate > 0 && rate <= 1) || optedOut() || Math.random() >= rate) return;
+
+  // Pad activations from the keyboard, gamepad and HUD do not click an anchor.
+  ctx.events.on('interact:activate', ({ item }) => {
+    const name = item.id.startsWith('projects-') ? 'project' : item.id.startsWith('contact-') ? 'contact' : '';
+    if (name && !optedOut()) void postVitals({ section: 'world', name, value: 1 });
+  });
 
   ctx.events.once('ready', () => {
     // The window performance clock starts at navigation, before JS and physics load.
@@ -42,21 +48,24 @@ export function sampleVitals(ctx: GameContext, rate: number): void {
       document.removeEventListener('visibilitychange', visibility);
       if (optedOut()) return;
       // Explicit allowlist. No location, browser details, identifiers or progress.
-      const body = JSON.stringify({
+      await postVitals({
         readyMs, samples, tier: ctx.quality.settings.tier,
         fps: samples ? rounded(fps, 1000) : 0,
         low1: samples ? rounded(low1, 1000) : 0,
         p95Ms: samples ? rounded(p95Ms, 60_000) : 0,
       });
-      try {
-        await window.fetch('/api/vitals', {
-          method: 'POST', body, headers: { 'Content-Type': 'application/json' },
-          mode: 'same-origin', credentials: 'omit', referrerPolicy: 'no-referrer',
-          redirect: 'error', keepalive: true,
-        });
-      } catch {
-        // No retries. Offline play and blocked requests need no UI.
-      }
     }
   });
+}
+
+export async function postVitals(summary: Record<string, string | number>): Promise<void> {
+  try {
+    await window.fetch('/api/vitals', {
+      method: 'POST', body: JSON.stringify(summary), headers: { 'Content-Type': 'application/json' },
+      mode: 'same-origin', credentials: 'omit', referrer: '', referrerPolicy: 'strict-origin',
+      redirect: 'error', keepalive: true,
+    });
+  } catch {
+    // No retries. Offline play and blocked requests need no UI.
+  }
 }
