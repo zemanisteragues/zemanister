@@ -117,6 +117,8 @@ export class Game {
   private wasMeasured = false;
   private scaleDue = false;
   private lastDraw = -Infinity;
+  /** Give the Start or menu controls one paint with the existing canvas underneath. */
+  private paintUiFirst = false;
   /** Draw calls and triangles of the last frame drawn, all passes together. */
   private readonly drawn = { calls: 0, triangles: 0 };
   /** The controls have their own turn before physics, with the usual system fault handling. */
@@ -442,18 +444,21 @@ export class Game {
     }
 
     const updated = performance.now();
-    const measured = this.ready && !this.contextLost && ctx.state.started && !ctx.state.paused && !ctx.state.inspecting &&
-      !this.worlds.settling && !document.hidden && ctx.canvas.style.visibility !== 'hidden';
     // The UI hides the canvas while the page view is open; drawing the world behind it would
     // only burn battery. The first frames are drawn regardless: they compile the shaders, and
     // `ready` waits for them.
     // What a world or a place being built wants on the GPU before it shows: a few objects a frame.
     const upload = this.worlds.drawDue;
     if (upload) this.stream.step('upload', this.beforeDraw);
-    // A stationary view under a modal can reuse the last presented frame. Keep
-    // the UI, streaming, photo orbit, testing steps and world uploads responsive.
-    const idle = ctx.state.paused && !ctx.state.photo && !ctx.state.transit && !stepping &&
-      !upload && !this.worlds.loading && now - this.lastDraw < 250;
+    // Let the new HUD or dialog paint without a full WebGL pass on the same refresh.
+    // Controls, simulation and streaming above still run on time. A resize, scene
+    // change or explicit redraw invalidates the previous picture (lastDraw = -Infinity).
+    const reuse = this.paintUiFirst && this.lastDraw !== -Infinity;
+    this.paintUiFirst = false;
+    const idle = (reuse || (ctx.state.paused && now - this.lastDraw < 250)) &&
+      !ctx.state.photo && !ctx.state.transit && !stepping && !upload && !this.worlds.loading;
+    const measured = this.ready && !idle && !this.contextLost && ctx.state.started && !ctx.state.paused && !ctx.state.inspecting &&
+      !this.worlds.settling && !document.hidden && ctx.canvas.style.visibility !== 'hidden';
     if (!this.ready || (!idle && ctx.canvas.style.visibility !== 'hidden')) {
       this.lastDraw = now;
       const info = ctx.renderer.info;
@@ -584,9 +589,11 @@ export class Game {
     const { events, state, renderer } = this.ctx;
 
     events.on('start', () => {
+      if (this.ready && !state.started && !this.ctx.params.has('autostart')) this.paintUiFirst = true;
       state.started = true;
     });
     events.on('pause', ({ paused }) => {
+      if (this.ready && paused !== state.paused) this.paintUiFirst = paused && state.inputLocked;
       state.paused = paused;
     });
     events.on('expedition:scene', () => {

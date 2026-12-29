@@ -26,21 +26,67 @@ async function setup(t) {
   }
   const state = { started: true, paused: false };
   const events = new EventBus();
-  events.on('pause', ({ paused }) => { state.paused = paused; });
   events.on('action:pause', () => events.emit('pause', { paused: true }));
   const worlds = { current: { id: 'moon' }, frame() {} };
-  const ctx = { events, state, worlds, canvas: { style: { visibility: 'hidden' } } };
+  const canvas = Object.assign(new EventTarget(), { style: { visibility: 'hidden' } });
+  const renderer = { render: t.mock.fn(), info: { reset() {}, render: { calls: 1, triangles: 1 } } };
+  const ctx = { events, state, worlds, canvas, renderer, params: new URLSearchParams() };
   const steps = [];
   const physics = { step() { steps.push(ctx.input.state.throttle); }, sync() {} };
-  const game = new Game(ctx, physics, null, null, null, null, { tick() {} }, worlds);
+  const timer = { begin() {}, end() {}, reset() {} };
+  const quality = { resolution: { interrupt() {} } };
+  const game = new Game(ctx, physics, quality, null, null, null, { tick() {} }, worlds, null, timer);
+  game.bind();
   game.ready = game.running = true;
   game.paint = async () => {};
   const input = await game.install('input', 'Controls', createInput, 'input');
   assert.ok(input);
   // One initial pad discovery during installation.
   read.mock.resetCalls();
-  return { pad, read, steps, game, input, state };
+  return { pad, read, steps, game, input, state, ctx };
 }
+
+test('manual Start reuses one canvas frame while controls and physics keep running', async t => {
+  const { game, ctx, state, pad, steps } = await setup(t);
+  state.started = false;
+  ctx.canvas.style.visibility = '';
+  game.frame(20);
+  ctx.events.emit('start');
+  pad.buttons[7] = { pressed: true, value: 1 };
+  game.frame(40);
+  assert.deepEqual(steps, [0, 1]);
+  assert.equal(ctx.renderer.render.mock.callCount(), 1);
+  game.frame(60);
+  assert.equal(ctx.renderer.render.mock.callCount(), 2);
+});
+
+test('a newly opened menu can paint before a due background redraw', async t => {
+  const { game, ctx, state } = await setup(t);
+  ctx.canvas.style.visibility = '';
+  game.lastDraw = 0;
+  state.inputLocked = true;
+  ctx.events.emit('pause', { paused: true });
+  game.frame(260);
+  assert.equal(ctx.renderer.render.mock.callCount(), 0);
+  game.frame(280);
+  assert.equal(ctx.renderer.render.mock.callCount(), 1);
+});
+
+test('autostart and an invalidated canvas still draw immediately', async t => {
+  const { game, ctx, state } = await setup(t);
+  ctx.canvas.style.visibility = '';
+  game.lastDraw = 0;
+  state.started = false;
+  ctx.params.set('autostart', '1');
+  ctx.events.emit('start');
+  game.frame(20);
+  assert.equal(ctx.renderer.render.mock.callCount(), 1);
+  state.inputLocked = true;
+  ctx.events.emit('pause', { paused: true });
+  game.lastDraw = -Infinity;
+  game.frame(40);
+  assert.equal(ctx.renderer.render.mock.callCount(), 2);
+});
 
 test('all physics steps use the current frame’s controls, sampled once even on a short frame', async t => {
   const { pad, read, steps, game, input } = await setup(t);

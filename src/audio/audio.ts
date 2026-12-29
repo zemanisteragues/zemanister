@@ -439,6 +439,8 @@ export function createAudio(ctx: GameContext): ZemanisterAudio {
   let unsupported = false;
 
   let audioCtx: AudioContext | null = null;
+  let startFrame = 0;
+  let startTask = 0;
   let graph: AudioGraph | null = null;
   let engine: EngineSound | null = null;
   let ambience: Ambience | null = null;
@@ -560,8 +562,8 @@ export function createAudio(ctx: GameContext): ZemanisterAudio {
     if (sfx && canPlay() && !ctx.state.paused) sfx.thunder(size, pan, 1, far);
   };
 
-  function build(): boolean {
-    if (graph) return true;
+  function openContext(): boolean {
+    if (audioCtx) return true;
     if (unsupported) return false;
     const Context =
       window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -571,6 +573,18 @@ export function createAudio(ctx: GameContext): ZemanisterAudio {
     }
     try {
       audioCtx = new Context({ latencyHint: 'interactive' });
+      return true;
+    } catch (err) {
+      console.warn('[zemanister] audio is unavailable', err);
+      unsupported = true;
+      return false;
+    }
+  }
+
+  function build(): boolean {
+    if (graph) return true;
+    if (!openContext() || !audioCtx) return false;
+    try {
       detail = ctx.quality.settings.detail;
       graph = new AudioGraph(audioCtx, detail);
       // Wherever the rover is by now: the bed starts as that world's, or as the hush of a flight.
@@ -606,6 +620,9 @@ export function createAudio(ctx: GameContext): ZemanisterAudio {
   }
 
   function teardown(): void {
+    window.cancelAnimationFrame(startFrame);
+    window.clearTimeout(startTask);
+    startFrame = startTask = 0;
     window.clearTimeout(suspendTimer);
     suspendTimer = 0;
     score?.dispose();
@@ -645,6 +662,9 @@ export function createAudio(ctx: GameContext): ZemanisterAudio {
       suspendTimer = 0;
       resume();
       graph.fadeMaster(1, FADE_IN);
+    } else if (audioCtx && !graph) {
+      // Hidden or muted before the deferred graph could be built.
+      void audioCtx.suspend().catch(ignore);
     } else if (graph) {
       graph.fadeMaster(0, FADE_OUT);
       // Notes scheduled ahead would otherwise sit in the frozen context and sound on return.
@@ -1035,13 +1055,25 @@ export function createAudio(ctx: GameContext): ZemanisterAudio {
     hitScore.fill(0);
   }
 
+  function startSound(): void {
+    startTask = 0;
+    apply();
+    if (sfx && canPlay()) sfx.chime(chimeOf(ctx.state.zone), 0.6, 1, WELCOME_DELAY);
+    restScore(START_REST, true, START_RISE);
+  }
+
   const unsubscribe = [
     events.on('start', () => {
-      api.unlock();
-      // A soft arrival chime for wherever the visit begins, once the pad has faded in a little.
-      if (sfx && canPlay()) sfx.chime(chimeOf(ctx.state.zone), 0.6, 1, WELCOME_DELAY);
-      // The score's held notes come up after it, slowly.
-      restScore(START_REST, true, START_RISE);
+      unlocked = true;
+      if (!wantSound() || graph || ctx.params.has('autostart')) return startSound();
+      if (startFrame || startTask || !openContext()) return;
+      // Resume inside the trusted gesture. Generate noise, reverb and voices in
+      // a separate task after the HUD has had a chance to paint.
+      resume();
+      startFrame = window.requestAnimationFrame(() => {
+        startFrame = 0;
+        startTask = window.setTimeout(startSound, 0);
+      });
     }),
     // Listeners that only follow the event learn about a muted start (URL or stored preference) here.
     events.on('ready', () => {

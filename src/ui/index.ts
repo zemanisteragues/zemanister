@@ -61,6 +61,7 @@ import type {
   CameraView,
   FlightWay,
   GameContext,
+  GameEvents,
   InputDevice,
   InputSystem,
   Interactable,
@@ -456,7 +457,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
     reducedMotion: ctx.reducedMotion,
     pageHref: viewUrl(true),
     onStart: requestStart,
-    onTour() { requestStart(); showTools('route'); },
+    onTour() { requestStart(); openDialog('tools', false, { id: 'route' }); },
     onPage: () => openPage(),
   });
   /**
@@ -532,16 +533,13 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
 
   const tools = createTools(ctx, { close: closeDialog, announce, photo() { closeDialog(); photo.open(); } });
   d.add(tools.dispose);
-  function showTools(id = '', detail = '') {
-    if (openDialog('tools') && id) tools.show(id, detail);
-  }
 
   const pause = createPauseMenu({
     worldName: content.site.worldName,
     pageHref: viewUrl(true),
     activities: ctx.activities,
     onResume: closeDialog,
-    onTools: () => showTools(),
+    onTools: () => openDialog('tools'),
     onMute: toggleMute,
     onMusic: setMusic,
     // The View row: the view named (the rig keeps the choice and answers with 'view:change').
@@ -683,10 +681,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
   /** `opening` also resets what the dialog shows by default (e.g. controls for the device in use). */
   function refreshDialog(name: DialogName, opening = false): void {
     const world = ctx.worlds.current.id;
-    if (name === 'tools') {
-      if (opening) tools.show();
-      return;
-    }
+    if (name === 'tools') return;
     if (name === 'pause') {
       const nofx = ctx.params.get('nofx');
       pause.sync({
@@ -770,8 +765,11 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
    * `back`: this is a step back to a dialog under the one on show, not a new one on top.
    * False when the dialog could not open.
    */
-  function openDialog(name: DialogName, back = false): boolean {
-    if (flags.dialog === name) return true;
+  function openDialog(name: DialogName, back = false, tool?: GameEvents['ui:tool']): boolean {
+    if (flags.dialog === name) {
+      if (name === 'tools' && tool?.id) tools.show(tool.id, tool.detail);
+      return true;
+    }
     // Not during a cinematic: a dialog pauses the game, and with it the clock its director runs on.
     // (A played trip between worlds is no cinematic: a dialog pauses it like the rest of the game.)
     // Not behind a quick trip's curtain either, and not over photo mode: that is left first.
@@ -796,10 +794,13 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
     overlay.classList.add('is-on');
     modals[name].show();
     syncBlocking();
-    refreshDialog(name, true);
+    // A shortcut opens its tool directly. Building and focusing the menu first would
+    // force a layout for tiles that disappear again in the same click.
+    if (name === 'tools') tools.show(tool?.id, tool?.detail);
+    else refreshDialog(name, true);
     // Stepping back lands on the control the visitor left by, when it is still there.
     if (focus && focus.isConnected && focus.getClientRects().length > 0) focus.focus({ preventScroll: true });
-    else focusDialog(name);
+    else if (name !== 'tools') focusDialog(name); // tools.show already sets focus.
     sfx(back ? 'ui-close' : 'ui-open');
     // The chooser was stepped out of for good (to a dialog it had been opened over): that is a no.
     if (name !== 'chooser' && !trail.some((entry) => entry.name === 'chooser')) answerChoice(null);
@@ -1427,7 +1428,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
         (event.target.isContentEditable || event.target.matches('input, textarea, select'))) return;
     if (tap && code === 'KeyT' && !flags.dialog && !photo.on && flags.started && !flags.page) {
       claim(event);
-      showTools();
+      openDialog('tools');
       return;
     }
     // M is the map and N the sound, wherever the visitor is. Both presses end here: the
@@ -1711,7 +1712,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
       if (!restart) runEndedAt = frame;
     }),
   );
-  d.add(events.on('ui:tool', ({ id, detail }) => showTools(id, detail)));
+  d.add(events.on('ui:tool', (tool) => openDialog('tools', false, tool)));
   d.add(events.on('ui:page', () => openPage()));
   d.add(events.on('ui:chapter', ({ world }) => openPage('visitor', world)));
   d.add(events.on('ui:travel', ({ id }) => travel(id)));
