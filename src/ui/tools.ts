@@ -27,6 +27,8 @@ export interface Tool {
 const menus = new WeakMap<GameContext, Map<string, Tool>>();
 const icons: Record<string, IconName> = {
   demos: 'world',
+  expedition: 'rocket',
+  archive: 'camera',
   garage: 'rocket',
   album: 'camera',
   music: 'soundOn',

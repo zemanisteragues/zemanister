@@ -1,0 +1,110 @@
+.field-brief {
+  display: grid;
+  gap: 13px;
+}
+.field-head {
+  margin: 8px 0 0;
+  color: var(--ink);
+  font-size: 18px;
+}
+.field-ledger,
+.field-actions,
+.field-engine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.field-ledger span {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raise);
+  font: 600 12px var(--font-mono);
+  color: var(--accent-2);
+}
+.brief-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.brief-grid.missions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ui .brief-card {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  text-align: left;
+  padding: 16px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent-2) 9%, transparent), var(--raise));
+}
+.ui .brief-card:is(:hover, :focus-visible) {
+  border-color: var(--accent-2);
+  background: var(--raise-2);
+}
+.brief-card strong {
+  font-size: 16px;
+}
+.brief-card small,
+.field-note,
+.field-engine {
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+}
+.field-engine input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+.field-actions button:disabled {
+  opacity: 0.55;
+}
+.field-banner {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 9px 12px;
+  pointer-events: auto;
+  min-width: min(296px, 85vw);
+}
+.field-banner strong {
+  color: var(--accent-2);
+  font: 600 12px var(--font-mono);
+  text-transform: uppercase;
+}
+.field-banner span {
+  display: block;
+  font-size: 13px;
+  margin-top: 3px;
+}
+.field-banner .btn {
+  margin-left: auto;
+  min-height: 40px;
+  padding: 8px 12px;
+}
+.field-out :is(.hud-tel, .hud-hints, .hud-mark),
+.field-inside :is(.hud-map, .toast, .hud-photo, .hud-view) {
+  visibility: hidden;
+}
+@media (max-width: 600px) {
+  .brief-grid,
+  .brief-grid.missions {
+    grid-template-columns: 1fr;
+  }
+  .field-actions .btn {
+    font-size: 13px;
+  }
+  .field-banner {
+    min-width: 0;
+    width: min(92vw, 360px);
+  }
+}

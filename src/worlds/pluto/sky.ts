@@ -14,6 +14,11 @@ import type { WorldSkyDef } from '../../contract/sky';
 const CHARON = [-20, 17] as const;
 
 export const SKY: WorldSkyDef = {
+  atmosphere: {
+    molecular: [0.00008, 0.00024, 0.00065], aerosol: [0.00008, 0.00018, 0.0004],
+    forward: 0.72, sunlight: 1.08, amount: 0.17,
+  },
+  grade: { exposure: 0.07, contrast: 0.15, saturation: 0.95, temperature: -0.017 },
   top: '#010206',
   mid: '#03050c',
   horizon: '#0c1424',

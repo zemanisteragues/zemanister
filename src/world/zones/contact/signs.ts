@@ -7,6 +7,7 @@
  * speech bubble): they say what kind of channel a station is without borrowing anybody's logo.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS, PALETTE } from '../../../config';
 import { makeTextMaterial } from '../../text';
 
@@ -237,16 +238,6 @@ export function drawGlyph(g: Ctx2D, glyph: Glyph, cx: number, cy: number, size: 
   g.restore();
 }
 
-function toTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  return texture;
-}
-
 function canvasOf(width: number, height: number): { canvas: HTMLCanvasElement; g: Ctx2D } {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(2, Math.round(width));
@@ -406,7 +397,7 @@ export function makeStationSigns(signs: readonly StationSign[], width: number, h
   return signs.map((sign) => {
     const { canvas, g } = canvasOf(resolution, (resolution * height) / width);
     drawStationSign(g, canvas.width, canvas.height, sign, accent, shared);
-    const texture = toTexture(canvas);
+    const texture = new InkTexture(canvas);
     const material = makeTextMaterial(texture, { transparent: false, decal: true });
     const geometry = screenPlane(width, height);
     const mesh = new THREE.Mesh(geometry, material);
@@ -456,7 +447,7 @@ export function makeNameBoard(name: string, subtitle: string, width: number, hei
   g.fillStyle = accent;
   g.fillText(fitEnd(g, subtitle.toUpperCase(), room + 0.2 * subPx), Math.round(x0), Math.round(top + titlePx * CAP_HEIGHT + gap + subPx * CAP_HEIGHT));
 
-  const texture = toTexture(canvas);
+  const texture = new InkTexture(canvas);
   const material = makeTextMaterial(texture, { transparent: false, decal: true });
   const front = screenPlane(width, height);
   front.translate(0, 0, -depth / 2);

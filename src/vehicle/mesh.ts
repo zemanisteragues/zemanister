@@ -2,10 +2,11 @@
  * The rover's procedural model. Everything is built from a handful of merged, vertex-coloured
  * geometries so the whole vehicle costs a few dozen draw calls and no texture memory.
  *
- * Every vertex is tagged with which of the rover's three paints its colour stands for, and the
+ * Every solid vertex is tagged with which of the rover's three paints its colour stands for, and the
  * gain it was baked with (`geometry.userData.paint`, contract/outfit.ts): an outfit repaints by
  * tag, and draws its pennant, lamps and lights inside the geometries built here (./outfit.ts),
- * so what the rover wears adds no mesh and no draw call.
+ * so what the rover wears adds no mesh and no draw call. The finish stays with the part
+ * (./finish.ts). The two plasma banks are instanced separately (./plasma.ts).
  *
  * Frame: origin at the chassis centre, forward -Z, right +X, up +Y (ground is at -rideHeight).
  */
@@ -15,9 +16,11 @@ import { PAINT, type PaintRole, type PaintTags } from '../contract/outfit';
 import { SEAT } from '../contract/seat';
 import { BEND_PARS, BEND_UNIFORM } from '../render/bend';
 import type { RoverSetup } from '../types';
-import { glow, holo, mat } from '../world/materials';
+import { glow } from '../world/materials';
+import { finishOf, PART, reflectJets, roverMaterial } from './finish';
 import { EXHAUST, HEADLIGHTS, WHEEL_KITS } from './garage';
 import { fitOutfit, type RigOutfit } from './outfit';
+import { Plasma } from './plasma';
 import { TUNING, WHEELS, WHEEL_REST_Y } from './tuning';
 
 const P = PALETTE;
@@ -48,6 +51,8 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 class Sculpt {
   private readonly positions: number[] = [];
   private readonly colors: number[] = [];
+  /** Roughness, metalness and two bytes reserved for spill from the jets (./finish). */
+  private readonly finishes: number[] = [];
   /** Per vertex: which paint its colour stands for and the gain it was baked with (`PaintTags`, left on the geometry by `build`). */
   private readonly roles: number[] = [];
   private readonly gains: number[] = [];
@@ -58,11 +63,13 @@ class Sculpt {
     const position = flat.getAttribute('position');
     _color.set(color).multiplyScalar(gain);
     const role = ROLE[color] ?? PAINT.fixed;
+    const [rough, metal] = finishOf(color);
     for (let i = 0; i < position.count; i++) {
       _vert.fromBufferAttribute(position, i);
       if (matrix) _vert.applyMatrix4(matrix);
       this.positions.push(_vert.x, _vert.y, _vert.z);
       this.colors.push(_color.r, _color.g, _color.b);
+      this.finishes.push(rough * 255, metal * 255, 0, 0);
       this.roles.push(role);
       this.gains.push(gain);
     }
@@ -151,16 +158,19 @@ class Sculpt {
       _vert.set(other.positions[i], other.positions[i + 1], other.positions[i + 2]).applyMatrix4(matrix);
       this.positions.push(_vert.x, _vert.y, _vert.z);
       this.colors.push(other.colors[i], other.colors[i + 1], other.colors[i + 2]);
+      const j = (i / 3) * 4;
+      this.finishes.push(other.finishes[j], other.finishes[j + 1], 0, 0);
       this.roles.push(other.roles[i / 3]);
       this.gains.push(other.gains[i / 3]);
     }
     return this;
   }
 
-  build(): THREE.BufferGeometry {
+  build(lit = true): THREE.BufferGeometry {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
+    if (lit) geometry.setAttribute('aFinish', new THREE.Uint8BufferAttribute(this.finishes, 4, true));
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
     geometry.userData.paint = { roles: Uint8Array.from(this.roles), gains: Float32Array.from(this.gains) } satisfies PaintTags;
@@ -170,9 +180,11 @@ class Sculpt {
   private tri(a: Point, az: number, b: Point, bz: number, c: Point, cz: number, color: string): void {
     _color.set(color);
     const role = ROLE[color] ?? PAINT.fixed;
+    const [rough, metal] = finishOf(color);
     this.positions.push(a[0], a[1], az, b[0], b[1], bz, c[0], c[1], cz);
     for (let i = 0; i < 3; i++) {
       this.colors.push(_color.r, _color.g, _color.b);
+      this.finishes.push(rough * 255, metal * 255, 0, 0);
       this.roles.push(role);
       this.gains.push(1);
     }
@@ -264,6 +276,20 @@ const ARM_PIVOT = { x: 0.27, y: -0.33 };
 const ARM_HUB = { x: 0.56, drop: 0.06 };
 const SHOCK_MOUNT = { front: 0.41, rear: 0.445, y: 0.17 };
 
+/** One barrel in its own frame. Turn the loft back into the mouth to cut the throat. */
+function nozzleBell(): Sculpt {
+  const profile: Point[] = [
+    [-0.15, 0.066], [-0.085, 0.07], [-0.026, 0.1], [-0.018, 0.108],
+    [0, 0.108], [0, 0.085], [-0.07, 0.044],
+  ];
+  return new Sculpt().loft(
+    profile.map(([z, radius]) => ({ z, points: circle(radius, 12) })),
+    PART.graphite,
+    PART.throat,
+    [PART.graphite, P.trimLight, PART.steel, PART.graphite, PART.steel, PART.graphite],
+  );
+}
+
 function buildHull(): THREE.BufferGeometry {
   const s = new Sculpt();
   const T = P.trim;
@@ -275,6 +301,7 @@ function buildHull(): THREE.BufferGeometry {
   );
   // Nose: grille and a dark chin.
   s.box(0.3, 0.07, 0.03, 0, -0.01, -1.225, T);
+  for (let i = -2; i <= 2; i++) s.box(0.016, 0.065, 0.015, i * 0.052, -0.01, -1.241, PART.steel);
   s.box(0.2, 0.03, 0.03, 0, -0.1, -1.225, P.trimLight);
 
   // Bull bar and rear bumper sit at the height the physics hull pushes things with.
@@ -291,27 +318,50 @@ function buildHull(): THREE.BufferGeometry {
   for (const side of [-1, 1]) {
     s.cyl(0.088, 0.105, 0.17, 8, side * 0.36, -0.02, -1.05, T, Math.PI / 2);
     s.box(0.16, 0.07, 0.12, side * 0.28, -0.02, -1.0, T);
-    // Tail-light housings and boost nozzles.
+    // Lens bezels, tail-light housings and the tow points on the rear bumper.
+    s.cyl(0.1, 0.1, 0.02, 8, side * 0.36, -0.02, -1.133, PART.steel, Math.PI / 2);
     s.box(0.2, 0.085, 0.05, side * 0.15, 0.1, 1.2, T);
-    s.cyl(0.085, 0.05, 0.16, 8, side * BOOSTERS[1][0], BOOSTERS[1][1], 1.22, T, Math.PI / 2);
-    // Sponson hatch.
-    s.box(0.012, 0.1, 0.26, side * 0.524, 0.17, 0.01, P.hullShade, 0, 0, side * 0.165);
+    s.box(0.095, 0.086, 0.045, side * 0.333, -0.37, 1.313, P.accent);
+    s.cyl(0.024, 0.024, 0.022, 6, side * 0.333, -0.37, 1.336, PART.steel, Math.PI / 2);
+    // Recessed vents in the two hatches, set at the slope of the flank.
+    const hatch = new Sculpt();
+    hatch.box(0.022, 0.12, 0.33, 0, 0, 0, P.hullShade);
+    hatch.box(0.012, 0.078, 0.25, side * 0.012, 0, 0, PART.throat);
+    for (let i = -2; i <= 2; i++) {
+      hatch.box(0.025, 0.08, 0.018, side * 0.018, 0, i * 0.045, PART.graphite, 0, side * 0.42);
+    }
+    s.merge(hatch, place(side * 0.524, 0.18, 0.01, 0, 0, side * 0.165));
   }
 
   // Camera mast.
   s.cyl(0.085, 0.105, 0.08, 8, MAST.x, 0.27, MAST.z, T);
-  s.cyl(0.036, 0.046, 0.6, 6, MAST.x, 0.58, MAST.z, P.hullShade);
+  s.cyl(0.036, 0.046, 0.6, 8, MAST.x, 0.58, MAST.z, PART.steel);
+  for (const y of [0.39, 0.78]) s.cyl(0.058, 0.058, 0.035, 8, MAST.x, y, MAST.z, P.accent);
+  s.box(0.025, 0.56, 0.024, MAST.x, 0.585, MAST.z + 0.044, PART.graphite);
   s.cyl(0.068, 0.068, 0.07, 8, MAST.x, MAST.top - 0.035, MAST.z, T);
 
   // Straps over the foil box, and the instrument on top of it.
   for (const z of [-0.33, -0.09]) s.box(0.67, 0.345, 0.045, 0, DECK_Y + 0.168, z, T);
   s.box(0.26, 0.05, 0.18, 0.12, DECK_Y + 0.36, -0.21, T);
 
-  // Solar deck: frame and legs. The cells are a separate, glossier mesh.
+  // Solar deck frame and legs. The glass cells are fitted with the equipment below.
   const frame = new Sculpt();
   frame.box(SOLAR.width, 0.04, SOLAR.length, 0, 0, 0, P.hullShade);
   frame.box(SOLAR.width + 0.03, 0.05, 0.035, 0, 0, SOLAR.length / 2, T);
   frame.box(SOLAR.width + 0.03, 0.05, 0.035, 0, 0, -SOLAR.length / 2, T);
+  for (const side of [-1, 1]) {
+    const x = side * SOLAR.width / 2;
+    frame.box(0.026, 0.06, SOLAR.length, x, 0, 0, PART.steel);
+    // From the low chase view the array shows its underside and folding struts.
+    frame.beam(side * 0.31, -0.035, 0.26, side * 0.51, -0.035, 0.38, 0.031, 0.032, PART.graphite);
+    frame.cyl(0.035, 0.035, 0.092, 8, side * 0.3, -0.036, 0.29, PART.steel, 0, 0, Math.PI / 2);
+    for (const z of [-0.35, 0.35]) {
+      frame.box(0.068, 0.079, 0.087, x, 0, z, P.accent);
+      frame.cyl(0.019, 0.019, 0.01, 6, x, 0.042, z, PART.graphite);
+    }
+  }
+  frame.box(0.435, 0.032, 0.124, 0, -0.03, 0.27, PART.graphite);
+  for (let i = -2; i <= 2; i++) frame.box(0.05, 0.021, 0.076, i * 0.077, -0.05, 0.27, PART.contact);
   s.merge(frame, place(0, SOLAR.y, SOLAR.z, SOLAR.tilt));
   for (const side of [-1, 1]) {
     s.beam(side * 0.27, DECK_Y - 0.02, 0.3, side * 0.3, 0.535, 0.26, 0.05, 0.05, T);
@@ -322,8 +372,10 @@ function buildHull(): THREE.BufferGeometry {
   // Antenna socket.
   s.cyl(0.04, 0.055, 0.1, 6, ANTENNA_BASE.x, ANTENNA_BASE.y - 0.05, ANTENNA_BASE.z, T);
 
-  // Hop thruster bells under the belly.
-  for (const [x, y, z] of THRUSTERS) s.cyl(0.055, 0.095, 0.12, 8, x, y + 0.06, z, T);
+  // Both banks are built about the same nozzle mouths the jet instances use.
+  const bell = nozzleBell();
+  for (const [x, y, z] of BOOSTERS) s.merge(bell, place(x, y, z));
+  for (const [x, y, z] of THRUSTERS) s.merge(bell, place(x, y, z, Math.PI / 2));
 
   // Suspension pick-ups: lower pivot rails and shock towers.
   for (const wheel of WHEELS) {
@@ -331,16 +383,15 @@ function buildHull(): THREE.BufferGeometry {
     s.box(0.1, 0.09, 0.44, wheel.side * ARM_PIVOT.x, ARM_PIVOT.y - 0.01, wheel.z, T);
     s.box(0.13, 0.12, 0.13, wheel.side * (mount - 0.05), SHOCK_MOUNT.y, wheel.z, T);
   }
+  addEquipment(s);
   return s.build();
 }
 
 /**
- * The two glossy things on deck, in one mesh: the foil-wrapped equipment box and the solar cells.
+ * The equipment box, finned heat sink and glazed solar cells share the hull's draw.
  * The foil is a subdivided box with its facets nudged so each one catches the sun differently.
  */
-function buildGloss(): THREE.BufferGeometry {
-  const s = new Sculpt();
-
+function addEquipment(s: Sculpt): void {
   const box = new THREE.BoxGeometry(0.64, 0.33, 0.44, 4, 2, 3);
   const position = box.getAttribute('position');
   for (let i = 0; i < position.count; i++) {
@@ -353,6 +404,13 @@ function buildGloss(): THREE.BufferGeometry {
   }
   s.add(box, P.foil, place(0, DECK_Y + 0.165, -0.21));
 
+  // Heat sink under the back of the array, with a jacketed lead running into the deck.
+  s.box(0.315, 0.15, 0.12, 0.08, 0.345, 1.012, PART.graphite);
+  for (let i = -3; i <= 3; i++) s.box(0.017, 0.163, 0.16, 0.08 + i * 0.042, 0.36, 1.033, PART.steel);
+  s.beam(-0.068, 0.38, 1.03, -0.131, 0.38, 1.073, 0.032, 0.032, P.accent);
+  s.beam(-0.131, 0.38, 1.073, -0.13, 0.24, 1.112, 0.032, 0.032, P.accent);
+  s.cyl(0.034, 0.039, 0.06, 8, -0.13, 0.25, 1.112, PART.graphite);
+
   const cells = new Sculpt();
   const columns = 3;
   const rows = 2;
@@ -361,10 +419,17 @@ function buildGloss(): THREE.BufferGeometry {
   const d = (SOLAR.length - 0.07 - gap * (rows + 1)) / rows;
   for (let c = 0; c < columns; c++) {
     for (let r = 0; r < rows; r++) {
-      cells.box(w, 0.016, d, (c - (columns - 1) / 2) * (w + gap), 0.026, (r - (rows - 1) / 2) * (d + gap), P.trim);
+      const x = (c - (columns - 1) / 2) * (w + gap);
+      const z = (r - (rows - 1) / 2) * (d + gap);
+      cells.box(w, 0.016, d, x, 0.026, z, PART.cell);
+      // Each contact strip is a pair of triangles. Only its upper face is ever exposed.
+      for (const offset of [-0.25, 0, 0.25]) {
+        cells.add(new THREE.PlaneGeometry(w, 0.009), PART.contact, place(x, 0.036, z + offset * d, -Math.PI / 2));
+      }
+      cells.add(new THREE.PlaneGeometry(0.009, d), PART.contact, place(x, 0.037, z, -Math.PI / 2));
     }
   }
-  return s.merge(cells, place(0, SOLAR.y, SOLAR.z, SOLAR.tilt)).build();
+  s.merge(cells, place(0, SOLAR.y, SOLAR.z, SOLAR.tilt));
 }
 
 /** Unlit lamps fixed to the hull: headlights, status LEDs, running lights. Colours are HDR. */
@@ -376,13 +441,13 @@ function buildLamps(): THREE.BufferGeometry {
   }
   s.add(new THREE.BoxGeometry(0.05, 0.03, 0.05), P.accent2, place(0.19, DECK_Y + 0.385, -0.25), 2.2);
   s.add(new THREE.BoxGeometry(0.05, 0.03, 0.05), P.accent, place(0.06, DECK_Y + 0.385, -0.25), 2);
-  return s.build();
+  return s.build(false);
 }
 
 function buildTailLights(): THREE.BufferGeometry {
   const s = new Sculpt();
   for (const side of [-1, 1]) s.box(0.16, 0.05, 0.03, side * 0.15, 0.1, 1.228, '#ffffff');
-  return s.build();
+  return s.build(false);
 }
 
 /* ---------------------------------------------------------------------------------- head */
@@ -426,12 +491,18 @@ function buildHead(): THREE.BufferGeometry {
   // Face plate, eye sockets, pupils.
   s.box(0.46, 0.13, 0.02, 0, EYE.y, -0.156, P.trim);
   for (const side of [-1, 1]) {
+    s.cyl(0.098, 0.098, 0.014, 10, side * EYE.x, EYE.y, EYE.z, PART.steel, Math.PI / 2);
     s.cyl(0.09, 0.09, 0.05, 10, side * EYE.x, EYE.y, EYE.z, P.trim, Math.PI / 2);
     s.cyl(0.026, 0.026, 0.02, 6, side * EYE.x, EYE.y, EYE.z - 0.032, P.trim, Math.PI / 2);
     s.box(0.035, 0.11, 0.15, side * 0.305, EYE.y, 0, P.accent);
   }
-  // Visor.
-  s.box(0.62, 0.03, 0.17, 0, 0.262, -0.09, P.trim, -0.1);
+  // Camera service panel. The port and cooling slots face the chase camera.
+  s.box(0.365, 0.113, 0.018, 0, EYE.y, 0.152, PART.graphite);
+  for (let i = -1; i <= 1; i++) s.box(0.17, 0.016, 0.013, 0.052, EYE.y + 0.032 * i, 0.164, PART.steel);
+  s.cyl(0.044, 0.044, 0.028, 8, -0.112, EYE.y, 0.163, P.accent, Math.PI / 2);
+  s.cyl(0.029, 0.029, 0.013, 8, -0.112, EYE.y, 0.179, PART.throat, Math.PI / 2);
+  // The tipped visor's forward corners must stay inside SEAT.skull.
+  s.box(0.62, 0.03, 0.166, 0, 0.262, -0.09, P.trim, -0.1);
   // Little range-finder on the roof.
   s.cyl(0.018, 0.018, 0.1, 5, 0.18, 0.31, 0.05, P.trim);
   s.box(0.05, 0.035, 0.05, 0.18, 0.37, 0.05, P.accent);
@@ -442,7 +513,7 @@ function buildHead(): THREE.BufferGeometry {
 function buildEyes(): THREE.BufferGeometry {
   const s = new Sculpt();
   for (const side of [-1, 1]) s.cyl(0.062, 0.062, 0.02, 10, side * EYE.x, 0, EYE.z - 0.021, '#ffffff', Math.PI / 2);
-  return s.build();
+  return s.build(false);
 }
 
 /* -------------------------------------------------------------------------------- wheels */
@@ -471,7 +542,7 @@ function buildWheel(shape: RoverSetup['wheels'] = 'classic'): THREE.BufferGeomet
     [half - 0.03, 0.1],
     [half - 0.03, 0.001],
   ];
-  const tyre = P.trim;
+  const tyre = PART.rubber;
   const rows = [
     P.accent,
     P.accent,
@@ -499,7 +570,7 @@ function buildWheel(shape: RoverSetup['wheels'] = 'classic'): THREE.BufferGeomet
     const angle = ((i + 0.5) / WHEEL_SIDES) * Math.PI * 2;
     const offset = (i % 2 === 0 ? -1 : 1) * (half - kit.tread / 2 - 0.01);
     const r = tread * Math.cos(Math.PI / WHEEL_SIDES) + 0.012;
-    s.box(0.05, kit.pad, kit.tread, Math.cos(angle) * r, Math.sin(angle) * r, offset, P.trimLight, 0, 0, angle);
+    s.box(0.05, kit.pad, kit.tread, Math.cos(angle) * r, Math.sin(angle) * r, offset, PART.tread, 0, 0, angle);
   }
   // Spokes on both faces so the spin reads from any side.
   for (let i = 0; i < 5; i++) {
@@ -508,6 +579,10 @@ function buildWheel(shape: RoverSetup['wheels'] = 'classic'): THREE.BufferGeomet
       s.box(0.13, kit.width, 0.02, Math.cos(angle) * 0.19, Math.sin(angle) * 0.19, face * (half - 0.085), kit.spoke, 0, 0, angle + kit.sweep);
     }
   }
+  for (const face of [-1, 1]) {
+    s.cyl(0.064, 0.064, 0.017, 10, 0, 0, face * (half - 0.026), PART.graphite, Math.PI / 2);
+    s.cyl(0.043, 0.043, 0.024, 6, 0, 0, face * (half - 0.014), PART.steel, Math.PI / 2);
+  }
   // The loft runs along Z; the axle is X.
   return new Sculpt().merge(s, place(0, 0, 0, 0, Math.PI / 2, 0)).build();
 }
@@ -515,7 +590,7 @@ function buildWheel(shape: RoverSetup['wheels'] = 'classic'): THREE.BufferGeomet
 /** Keep the buffers the outfit paints. Only the pads and spokes differ between kits. */
 function fitWheels(target: THREE.BufferGeometry, shape: RoverSetup['wheels']): void {
   const source = buildWheel(shape);
-  for (const name of ['position', 'normal']) {
+  for (const name of ['position', 'normal', 'aFinish']) {
     const attribute = target.getAttribute(name);
     attribute.array.set(source.getAttribute(name).array);
     attribute.needsUpdate = true;
@@ -574,31 +649,9 @@ function buildArm(): THREE.BufferGeometry {
 /** Coil-over strut of unit length hanging from its origin. */
 function buildShock(): THREE.BufferGeometry {
   const s = new Sculpt();
-  s.cyl(0.036, 0.036, 0.5, 6, 0, -0.25, 0, P.trim);
+  s.cyl(0.036, 0.036, 0.5, 6, 0, -0.25, 0, PART.steel);
   s.cyl(0.058, 0.058, 0.56, 6, 0, -0.7, 0, P.accent);
-  return s.build();
-}
-
-/* -------------------------------------------------------------------------------- flames */
-
-/** Cones of unit length growing from the nozzle mouths along `axis`; the mesh is scaled along it. */
-function buildFlares(nozzles: readonly (readonly [number, number, number])[], axis: 'down' | 'back'): THREE.BufferGeometry {
-  const s = new Sculpt();
-  const origin = nozzles[0];
-  for (const [x, y, z] of nozzles) {
-    const dx = x - origin[0];
-    const dy = y - origin[1];
-    const dz = z - origin[2];
-    for (const [radius, length, color, gain] of [
-      [0.1, 1, P.accent2, 0.8],
-      [0.05, 0.62, P.glass, 1.2],
-    ] as const) {
-      const cone = new THREE.ConeGeometry(radius, length, 7, 1, true);
-      const matrix =
-        axis === 'down' ? place(dx, dy - length / 2, dz, Math.PI) : place(dx, dy, dz + length / 2, Math.PI / 2);
-      s.add(cone, color, matrix, gain);
-    }
-  }
+  for (const y of [-0.44, -0.93]) s.cyl(0.064, 0.064, 0.08, 6, 0, y, 0, PART.graphite);
   return s.build();
 }
 
@@ -608,7 +661,7 @@ function buildWhip(tip: boolean): THREE.BufferGeometry {
   const half = ANTENNA_SEGMENT_LENGTH / 2;
   s.cyl(0.011, 0.016, ANTENNA_SEGMENT_LENGTH, 5, 0, half, 0, P.hullShade, 0, 0, 0, 0.85);
   if (tip) s.add(new THREE.OctahedronGeometry(0.05), P.accent, place(0, ANTENNA_SEGMENT_LENGTH + 0.02, 0), 2);
-  return s.build();
+  return s.build(false);
 }
 
 /* ----------------------------------------------------------------------------------- rig */
@@ -625,9 +678,9 @@ export interface RoverRig {
   eyes: THREE.Mesh;
   /** Antenna joints, base first. */
   antenna: THREE.Group[];
-  /** Scale Y / Z from 0 to fire; hidden at 0. */
-  thrusterFlare: THREE.Mesh;
-  boostFlare: THREE.Mesh;
+  /** Downward lift and rear propulsion, one instanced volume per nozzle. */
+  thrusterFlare: Plasma;
+  boostFlare: Plasma;
   /** Rover-owned material: set its colour to dim or brighten the tail lights. */
   tailLight: THREE.MeshBasicMaterial;
   /** What the passport's stamps earn (vehicle/outfit.ts): paint, pennant, lamps, lights, all inside geometries built here. */
@@ -652,13 +705,11 @@ export function buildRoverRig(): RoverRig {
     return resource;
   };
 
-  // Vertex-coloured materials, cloned so the shared ones stay untouched: one matt paint for
-  // nearly everything lit, a glossier one for foil and glass, one for lamps, one for flames.
-  const paint = keep(mat('#ffffff', { roughness: 0.66 }).clone());
-  const gloss = keep(mat('#ffffff', { roughness: 0.3, metalness: 0.15 }).clone());
+  const thrusterFlare = keep(new Plasma(THRUSTERS, 'hop'));
+  const boostFlare = keep(new Plasma(BOOSTERS, 'boost'));
+  const paint = keep(roverMaterial(boostFlare, thrusterFlare));
   const lamp = keep(glow('#ffffff', 1).clone());
-  const flame = keep(holo('#ffffff', 0.65).clone());
-  for (const material of [paint, gloss, lamp, flame]) material.vertexColors = true;
+  lamp.vertexColors = true;
   const tailLight = keep(glow(P.danger, 1).clone());
   const lens = glow(P.accent2, 2.1);
 
@@ -674,12 +725,14 @@ export function buildRoverRig(): RoverRig {
   const body = new THREE.Group();
   root.add(body);
   const hullGeo = buildHull();
+  reflectJets(hullGeo, BOOSTERS, 'boost');
+  reflectJets(hullGeo, THRUSTERS, 'hop');
   const lampsGeo = buildLamps();
   const hull = mesh(hullGeo, paint, true);
   hull.name = 'rover-hull';
   const lamps = mesh(lampsGeo, lamp, false);
   lamps.name = 'rover-lamps';
-  body.add(hull, mesh(buildGloss(), gloss, true), lamps, mesh(buildTailLights(), tailLight, false));
+  body.add(hull, lamps, mesh(buildTailLights(), tailLight, false), thrusterFlare.mesh, boostFlare.mesh);
 
   // Head.
   const head = new THREE.Group();
@@ -708,16 +761,6 @@ export function buildRoverRig(): RoverRig {
     parent = joint;
   }
 
-  // Flames.
-  const thrusterFlare = mesh(buildFlares(THRUSTERS, 'down'), flame, false);
-  thrusterFlare.position.set(...THRUSTERS[0]);
-  const boostFlare = mesh(buildFlares(BOOSTERS, 'back'), flame, false);
-  boostFlare.position.set(...BOOSTERS[0]);
-  for (const flare of [thrusterFlare, boostFlare]) {
-    flare.visible = false;
-    body.add(flare);
-  }
-
   // Running gear: four of everything, so four instanced meshes instead of sixteen draw calls.
   const instanced = (geometry: THREE.BufferGeometry, shadows: boolean): THREE.InstancedMesh => {
     const parts = new THREE.InstancedMesh(keep(geometry), paint, WHEELS.length);
@@ -733,7 +776,6 @@ export function buildRoverRig(): RoverRig {
   const wheelGeo = buildWheel();
   const wheels = instanced(wheelGeo, true);
   wheels.name = 'rover-wheels';
-  boostFlare.name = 'rover-boost-flare';
   let wheelKit: RoverSetup['wheels'] = 'classic';
   const carrierGeo = buildCarrier();
   const carriers = instanced(carrierGeo, false);
@@ -808,13 +850,8 @@ export function buildRoverRig(): RoverRig {
       }
       lensColors.needsUpdate = true;
       const exhaust = EXHAUST[setup.exhaust];
-      const cones = boostFlare.geometry.getAttribute('color');
-      const { gains } = boostFlare.geometry.userData.paint as PaintTags;
-      for (let i = 0; i < cones.count; i++) {
-        _color.set(gains[i] > 1 ? exhaust.core : exhaust.colour).multiplyScalar(gains[i]);
-        cones.setXYZ(i, _color.r, _color.g, _color.b);
-      }
-      cones.needsUpdate = true;
+      boostFlare.setFuel(exhaust);
+      thrusterFlare.setFuel(exhaust);
     },
     body,
     head,
@@ -853,7 +890,6 @@ export function buildGhostGeometry(): THREE.BufferGeometry {
     geometry.dispose();
   };
   append(buildHull(), null);
-  append(buildGloss(), null);
   append(buildHead(), place(MAST.x, MAST.top, MAST.z));
   const wheel = buildWheel();
   const carrier = buildCarrier();
@@ -885,7 +921,6 @@ export function buildSelfPositions(): { body: Float32Array; head: Float32Array }
     geometry.dispose();
   };
   append(body, buildHull(), 0);
-  append(body, buildGloss(), 0);
   append(body, buildLamps(), 0);
   append(head, buildHead(), 0);
   // (The eyes' mesh hangs at eye height in the head: see `buildRoverRig`.)

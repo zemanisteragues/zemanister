@@ -9,6 +9,7 @@
  *                                     pull up past the line and look back
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS, PALETTE } from '../../../config';
 import type { Medal } from '../../../types';
 
@@ -97,9 +98,7 @@ export function makeLapBoard(accent: string): LapBoard {
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   let shown = '';
 
   const draw = (data: LapBoardData): void => {
@@ -193,9 +192,7 @@ export function makeLapReadout(accent: string): LapReadout {
   canvas.width = READOUT_W;
   canvas.height = READOUT_H;
   const g = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   let shown = '';
 
   const draw = (result: LapResult): void => {

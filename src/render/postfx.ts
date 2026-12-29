@@ -1,17 +1,17 @@
 /**
- * Post-processing: render pass → bloom → composite to the canvas.
+ * Post-processing: scene → depth effects → bloom → composite → optional temporal resolve.
  *
  * The scene is rendered into a floating-point buffer that is display-encoded exactly like
  * the canvas: materials tone-map and convert to sRGB in their own shaders, fog and blending
  * happen in the same space, MSAA resolves the same values. The only differences are that
  * nothing is clamped at white and there is more precision. That has two consequences:
  *
- *  - With bloom off (low quality, ?nofx=1) the plain `renderer.render()` path produces the
- *    same image minus the glow. There is no second colour pipeline to keep in sync. A place
+ *  - With bloom off (low quality, ?nofx=1) the plain `renderer.render()` path bypasses the
+ *    glow and the final colour grade. A place
  *    may ask for that path while the chain stands built (`claimPostAside`: the workshop on
  *    Ceres shows what the chain adds); `postDrawnBy` says which way the last frame went.
- *  - glow()/holo() are `toneMapped: false`, so they are the only things above white in the
- *    buffer, and "brighter than white" is all the bloom has to look for.
+ *  - Lamps, plasma and reflected glints keep their energy above white. The bloom filter
+ *    extracts highlights in linear light before the composite compresses them for display.
  *
  * three renders "like the canvas" into a target only when it is flagged as an XR target,
  * which is an internal convention. `probeDisplayEncoding` checks that the flag still does
@@ -24,6 +24,7 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import type { GameContext, RenderPipeline, WorldId } from '../types';
 import { BloomPass, CompositePass } from './bloom';
+import { CinemaPass } from './cinema';
 import { prewarmRoot, setSceneTarget } from './prewarm';
 
 type DisplayEncodedTarget = THREE.WebGLRenderTarget & { isXRRenderTarget?: boolean };
@@ -94,9 +95,8 @@ function probeDisplayEncoding(renderer: THREE.WebGLRenderer): boolean {
  * Multisampling a float target is the best-looking option but it is not cheap: on Apple
  * GPUs (measured: M4 through ANGLE/Metal) a 4x half-float buffer at Retina size doubles the
  * whole frame's GPU time, where the same buffer without MSAA costs nothing measurable. So
- * MSAA is kept for the high tier at ordinary pixel counts, and everything else (Retina,
- * 4K, the medium tier, any device that proves too slow) is smoothed with FXAA inside the
- * composite pass instead.
+ * the adaptive path smooths edges in the composite. With adaptive graphics off,
+ * MSAA is available on high at ordinary pixel counts.
  */
 type AntiAlias = 'msaa' | 'fxaa';
 
@@ -114,6 +114,7 @@ const WATCHDOG_AFTER_LOAD = 2;
 interface Chain {
   readonly composer: EffectComposer;
   readonly bloom: BloomPass;
+  readonly cinema: CinemaPass;
   /** The buffer the scene is drawn into. */
   readonly sceneBuffer: THREE.WebGLRenderTarget;
   setAntiAlias(mode: AntiAlias): void;
@@ -127,8 +128,7 @@ interface Chain {
 
 function buildChain(ctx: GameContext): Chain {
   const { renderer, scene, camera } = ctx;
-  // Depth is only needed while the scene is drawn, so it is never resolved out of a multisampled buffer.
-  const target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, resolveDepthBuffer: false });
+  const target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType });
   target.texture.name = 'Zemanister.scene';
 
   const composer = new EffectComposer(renderer, target);
@@ -137,12 +137,17 @@ function buildChain(ctx: GameContext): Chain {
   const buffers = [composer.renderTarget1, composer.renderTarget2];
   for (const buffer of buffers) {
     markDisplayEncoded(buffer, renderer);
-    buffer.resolveDepthBuffer = false;
   }
+  // Transparent water leaves the solid geometry in this depth texture. The
+  // same depth drives AO, shafts, exposure time and the reflection history.
+  composer.readBuffer.depthTexture = new THREE.DepthTexture(2, 2);
+  composer.readBuffer.depthTexture.name = 'Zemanister.depth';
 
-  const bloom = new BloomPass();
-  const composite = new CompositePass(bloom);
+  const bloom = new BloomPass(renderer.extensions.has('EXT_color_buffer_float'));
+  const cinema = new CinemaPass(ctx);
+  const composite = new CompositePass(bloom, cinema);
   composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(cinema);
   composer.addPass(bloom);
   composer.addPass(composite);
   // The chain is built behind the loading card (or in the frame of a change of tier). The
@@ -156,6 +161,7 @@ function buildChain(ctx: GameContext): Chain {
   return {
     composer,
     bloom,
+    cinema,
     // The render pass draws into the composer's read buffer; no pass ever swaps the two.
     sceneBuffer: composer.readBuffer,
     setAntiAlias(requested) {
@@ -175,9 +181,11 @@ function buildChain(ctx: GameContext): Chain {
       // Only the GPU side goes: three allocates a target again the next time it is drawn into.
       for (const buffer of buffers) buffer.dispose();
       bloom.release();
+      cinema.release();
     },
     dispose() {
       bloom.dispose();
+      cinema.dispose();
       composite.dispose();
       composer.dispose();
     },
@@ -192,6 +200,9 @@ let current: RenderPipeline | null = null;
 export function currentPipeline(): RenderPipeline | null {
   return current;
 }
+
+/** Live readings while a post chain exists. */
+export let cinemaDebug: CinemaPass['debug'] | undefined;
 
 /**
  * A place that shows what the chain adds (the workshop on Ceres) may ask for the scene to be
@@ -259,6 +270,7 @@ function createDirect(ctx: GameContext): RenderPipeline {
 }
 
 export function createPostFX(ctx: GameContext): RenderPipeline {
+  cinemaDebug = undefined;
   const { renderer, scene, camera, events, quality } = ctx;
   const nofx = ctx.params.get('nofx');
   if (nofx !== null && nofx !== '0') {
@@ -279,21 +291,30 @@ export function createPostFX(ctx: GameContext): RenderPipeline {
   let slowSeconds = 0;
   let startedSeconds = 0;
   let wasLoading = false;
+  let photo = false;
 
   const bufferWidth = (): number => Math.max(1, Math.floor(width * pixelRatio));
   const bufferHeight = (): number => Math.max(1, Math.floor(height * pixelRatio));
 
   const pickAntiAlias = (): AntiAlias => {
     if (forcedMode) return forcedMode;
+    if (quality.adaptive) return 'fxaa';
     const affordable = quality.settings.tier === 'high' && bufferWidth() * bufferHeight() <= MSAA_MAX_PIXELS;
     return affordable && !msaaTooSlow ? 'msaa' : 'fxaa';
   };
 
   const configure = (target: Chain): void => {
-    target.setAntiAlias(pickAntiAlias());
+    const aa = pickAntiAlias();
+    target.setAntiAlias(aa);
+    photo = ctx.state.photo;
+    const temporal = aa === 'fxaa' && forcedMode === null && quality.settings.tier === 'high' && !ctx.reducedMotion && !photo;
+    target.cinema.configure(bufferWidth(), bufferHeight(), temporal);
+    // Two saved blur passes pay for the depth and history draws.
+    target.bloom.levelCount = quality.adaptive ? 4 : 5;
     // Glow is low-frequency: size it from CSS pixels so a high-DPI screen does not pay four times for it.
-    target.bloom.resolutionScale = 0.5 / Math.max(1, pixelRatio);
-    // Whole buffer pixels, the same rounding the renderer uses for the canvas.
+    target.bloom.resolutionScale = (quality.adaptive ? 0.4 : 0.5) / Math.max(1, pixelRatio);
+    // Quality.viewport already accounts for both GPU pressure and the pixel
+    // budget. Keep scene, depth, history and canvas pixels aligned.
     target.composer.setSize(bufferWidth(), bufferHeight());
   };
 
@@ -306,6 +327,7 @@ export function createPostFX(ctx: GameContext): RenderPipeline {
       /* already half torn down */
     }
     chain = null;
+    cinemaDebug = undefined;
     renderer.setRenderTarget(null);
     renderer.autoClear = true;
   };
@@ -321,6 +343,7 @@ export function createPostFX(ctx: GameContext): RenderPipeline {
         return null;
       }
       chain = buildChain(ctx);
+      cinemaDebug = chain.cinema.debug;
       // The composer would multiply by the renderer's pixel ratio; we hand it buffer pixels ourselves.
       chain.composer.setPixelRatio(1);
       configure(chain);
@@ -371,6 +394,7 @@ export function createPostFX(ctx: GameContext): RenderPipeline {
       fail('changing quality', err);
     }
   });
+  const offExpedition = events.on('expedition:scene', () => chain?.cinema.invalidate());
 
   // With the chain on, the scene is drawn into its buffer; without it (the low tier, a
   // renderer that cannot do it), straight to the canvas.
@@ -400,7 +424,13 @@ export function createPostFX(ctx: GameContext): RenderPipeline {
         const active = stood ? null : ensureChain();
         if (active) {
           try {
-            active.composer.render(dt);
+            if (photo !== ctx.state.photo) configure(active);
+            active.cinema.begin(dt, active.sceneBuffer);
+            try {
+              active.composer.render(dt);
+            } finally {
+              active.cinema.finish();
+            }
             watchFrameTime(dt);
             drawnBy = 'chain';
             return;
@@ -410,6 +440,7 @@ export function createPostFX(ctx: GameContext): RenderPipeline {
         }
         drawnBy = stood && chain ? 'aside' : 'none';
       } else drawnBy = 'none';
+      chain?.cinema.invalidate();
       renderer.render(scene, camera);
     },
     prewarm,
@@ -427,8 +458,10 @@ export function createPostFX(ctx: GameContext): RenderPipeline {
     },
     dispose() {
       offQuality();
+      offExpedition();
       warmer.dispose();
       chain?.dispose();
+      cinemaDebug = undefined;
       chain = null;
       setSceneTarget(null);
     },

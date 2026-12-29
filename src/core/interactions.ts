@@ -3,6 +3,7 @@ import type { GameContext, Interactable, InteractionApi, System, ZoneId } from '
 
 /** A focused item stays focused until the rover is this much further than its radius. */
 const HYSTERESIS = 1.12;
+const NO_ITEMS: readonly Interactable[] = [];
 
 /**
  * Decides which interactable the rover is "at" and which zone it is in.
@@ -64,7 +65,7 @@ export class Interactions implements InteractionApi, System {
   activate(): void {
     const ctx = this.ctx;
     const item = this.current;
-    if (!ctx || !item || !ctx.state.started || ctx.state.cinematic) return;
+    if (!ctx || !item || !ctx.state.started || ctx.state.cinematic || ctx.expedition?.active) return;
     ctx.events.emit('interact:activate', { item });
     if (item.onActivate) item.onActivate();
     else if (item.href) openLink(item.href);
@@ -101,7 +102,7 @@ export class Interactions implements InteractionApi, System {
     const aboard = flight?.aboard != null;
     const solo = flight?.way === 'rover';
     // Nor during a cinematic: the rover is put away, and the pad it boarded from is behind it.
-    for (const item of ctx.state.cinematic || under ? [] : this.items) {
+    for (const item of ctx.state.cinematic || under || ctx.expedition?.active ? NO_ITEMS : this.items) {
       if (solo || aboard !== (item.aboard === true)) continue;
       const dx = item.position.x - x;
       const dz = item.position.z - z;

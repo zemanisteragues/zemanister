@@ -11,6 +11,7 @@
 import type { WorldSkyDef } from '../../contract/sky';
 
 export const SKY: WorldSkyDef = {
+  grade: { exposure: -0.075, contrast: 0.22, saturation: 0.94, temperature: 0.017 },
   top: '#020203',
   mid: '#040404',
   horizon: '#16120e',

@@ -16,9 +16,10 @@
 import * as THREE from 'three';
 import { WORLDS } from '../../../config';
 import { makeRock, type PropMeta, type PropSet } from '../../props';
+import { rockMaterial } from '../../rockSurface';
 import { createNoise2D } from '../../terrain/noise';
 import type { DynamicHandle, GameContext } from '../../../types';
-import type { NearKind, Sectors } from '../../scatter/sectors';
+import { createRubble } from '../../scatter/rubble';
 import { Bin, TAU, ZONE_MARGIN, createRandom, groundQuaternion, instanced, meshesOf, range, settlementGap, type Random, type Site } from '../../scatter/shared';
 import { PILE_REACH, type Stones } from '../../scatter/stones';
 import { sampleTrack, type Track } from '../../scatter/wayfinding';
@@ -110,7 +111,7 @@ export interface MarsRocks {
   /** Pebbles laid, and loose stones standing. */
   readonly pebbles: number;
   readonly loose: readonly { x: number; z: number }[];
-  /** Copy the loose stones that moved into their instances. */
+  /** Thin the rubble by distance and copy the loose stones that moved into their instances. */
   update(): void;
   dispose(): void;
 }
@@ -123,13 +124,13 @@ export function createMarsRocks(
   ctx: GameContext,
   site: Site,
   fence: Fence,
-  sectors: Sectors,
   stones: Stones,
   props: PropSet,
   tracks: readonly Track[],
   parent: THREE.Object3D,
 ): MarsRocks {
   const bin = new Bin();
+  const paint = bin.own(rockMaterial());
   const terrain = ctx.terrain;
   const world = WORLDS.mars;
   const [cx, cz] = world.center;
@@ -299,6 +300,7 @@ export function createMarsRocks(
     bed: boolean;
   }
   const bits: Bit[] = [];
+  let rubble: ReturnType<typeof createRubble>;
   {
     const random = createRandom(SEED + 2);
     // Counted with the bits, never built: the ones the fence took.
@@ -374,21 +376,15 @@ export function createMarsRocks(
       if (random() > share + 0.12) continue;
       put(x, z, sizeOf(random));
     }
-    // Shuffled, so a lower tier that draws only the first part of each batch thins evenly.
+    // Shuffle once so thinning by the original rank at lower tiers remains even.
     for (let i = bits.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
       const swap = bits[i];
       bits[i] = bits[j];
       bits[j] = swap;
     }
-    const rubble: NearKind = {
-      name: 'mars-rubble',
-      geometry: bin.own(pebbleGeometry(1)),
-      material: sectors.paint,
-      range: 120,
-      receive: true,
-      share: (detail) => Math.min(1, 0.3 + 0.7 * detail),
-    };
+    rubble = bin.own(createRubble('mars-rubble', pebbleGeometry(1), bits.length));
+    parent.add(rubble.mesh);
     const rock = new THREE.Color(GROUND.rock);
     const dust = new THREE.Color(GROUND.groundLight);
     const bed = new THREE.Color(GROUND.bed ?? GROUND.groundLight);
@@ -402,7 +398,7 @@ export function createMarsRocks(
       // The smaller the stone, the more of it is dust.
       if (bit.bed) tint.copy(bed).multiplyScalar(range(random, 0.78, 1.02));
       else tint.copy(rock).lerp(dust, range(random, 0.1, 0.45)).multiplyScalar(range(random, 0.85, 1.12));
-      sectors.near(rubble, bit.x, bit.z, matrix.compose(position, quaternion, scale), tint);
+      rubble.add(matrix.compose(position, quaternion, scale), tint);
     }
   }
 
@@ -462,7 +458,7 @@ export function createMarsRocks(
       tints.push(gain);
     }
   }
-  const looseMesh = instanced(looseShape, sectors.paint, loose.length, { cast: true, receive: true, name: 'mars-loose-rocks' });
+  const looseMesh = instanced(looseShape, paint, loose.length, { cast: true, receive: true, name: 'mars-loose-rocks' });
   looseMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   loose.forEach(({ handle, width, tall }, i) => {
     looseMesh.setMatrixAt(i, matrix.compose(handle.object.position, handle.object.quaternion, scale.set(width, tall, width)));
@@ -484,6 +480,7 @@ export function createMarsRocks(
     update() {
       const camera = ctx.camera;
       const eye = camera.position;
+      rubble.update(eye, ctx.quality.settings.detail);
       viewFrustum.setFromProjectionMatrix(viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       let seen = false;
       let shadowed = false;

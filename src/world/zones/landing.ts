@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { CONFIG, PALETTE, ZONES } from '../../config';
+import { fadeAsSheet } from '../../render/lettering';
 import { carveBreakable, type CarveDef } from '../breakage';
 import { mat } from '../materials';
 import {
@@ -33,6 +34,7 @@ import {
   makeSolarArray,
   makeSupplyPod,
   makeTank,
+  paintMaterial as hardware,
 } from '../props';
 import type { BreakableHandle, CardData, GameContext, InputDevice, System } from '../../types';
 import { DESK_ZONES, deskHull, deskText, sculptDesk } from './landing/activities';
@@ -43,6 +45,7 @@ import { LIMIT, PAD, SPAWN, SPOTS, findLanes, headingOf, mouthLights, onLane, si
 import { LANE, paintCompass, paintRim, paintThreshold, paintTouchdown } from './landing/markings';
 import { Sculpt, TAU, hdr, type V3 } from './landing/sculpt';
 import { LabelBatch, TextAtlas, boxForCap, paintTextMaterial, signMaterial } from './landing/signage';
+import { makeWelcomeTexture } from './landing/welcome';
 
 /**
  * Exit sign: a slab on two feet with the destination on both faces. Built facing -Z. Rammed,
@@ -305,7 +308,7 @@ export function createLandingZone(ctx: GameContext): System {
       // Front (-Z): the reader's left is +X. Back: mirrored.
       const left = -face * (textWidth / 2);
       const right = at.dir(face, 0);
-      signs.add(where, { at: at.point(left, 1.84, z), right, up: [0, 1, 0], height: Math.min(boxForCap(0.155), textWidth / where.aspect), color: hdr(zone.color, 1.2), anchor: 'left' });
+      signs.add(where, { at: at.point(left, 1.84, z), right, up: [0, 1, 0], height: Math.min(boxForCap(0.20), textWidth / where.aspect), color: hdr(zone.color, 1.2), anchor: 'left' });
       signs.add(what, { at: at.point(left, 1.2, z), right, up: [0, 1, 0], height: Math.min(boxForCap(0.47), textWidth / what.aspect), color: '#ffffff', anchor: 'left' });
     }
 
@@ -416,9 +419,8 @@ export function createLandingZone(ctx: GameContext): System {
   owned.push(howTo);
 
   /* ----------------------------------------------------- merged meshes */
-  const hullMaterial = mat('#ffffff').clone();
-  hullMaterial.vertexColors = true;
-  const paintMaterial = hullMaterial.clone();
+  const paintMaterial = mat('#ffffff').clone();
+  paintMaterial.vertexColors = true;
   paintMaterial.polygonOffset = true;
   paintMaterial.polygonOffsetFactor = -1;
   paintMaterial.polygonOffsetUnits = -2;
@@ -432,7 +434,7 @@ export function createLandingZone(ctx: GameContext): System {
   const paintGeometry = paint.build();
   const signGeometry = signs.build();
   const wordGeometry = words.build();
-  const structures = new THREE.Mesh(solidGeometry, hullMaterial);
+  const structures = new THREE.Mesh(solidGeometry, hardware());
   structures.name = 'landing-structures';
   structures.castShadow = true;
   structures.receiveShadow = true;
@@ -452,7 +454,7 @@ export function createLandingZone(ctx: GameContext): System {
   // Paint is drawn before the other transparent things standing on it.
   groundWords.renderOrder = -1;
   props.group.add(markings, groundWords, structures, lights, lettering);
-  owned.push(solidGeometry, lampGeometry, paintGeometry, signGeometry, wordGeometry, hullMaterial, paintMaterial, lampMaterial, signsMaterial, wordsMaterial, atlas);
+  owned.push(solidGeometry, lampGeometry, paintGeometry, signGeometry, wordGeometry, paintMaterial, lampMaterial, signsMaterial, wordsMaterial, atlas);
 
   // The street furniture, now that the meshes it is part of exist.
   for (const { name, ...def } of breaks) {
@@ -535,24 +537,21 @@ export function createLandingZone(ctx: GameContext): System {
     ].filter((fact) => fact.value.trim().length > 0),
     accent: color,
   };
+  const welcomeTexture = makeWelcomeTexture(owner);
+  owned.push(welcomeTexture);
   const screen = props.place(
     makeHoloScreen({
       width: 3,
       height: 1.7,
       elevation: 1.15,
       color: teal,
-      card: {
-        kicker: owner.role,
-        title: owner.name,
-        body: owner.tagline.trim() || undefined,
-        facts: [
-          { label: 'Based', value: owner.location },
-          { label: 'Status', value: owner.status },
-        ].filter((fact) => fact.value.trim().length > 0),
-      },
+      steady: true,
+      texture: welcomeTexture,
     }),
     { ...SPOTS.welcomeScreen, heading: headingTo(SPOTS.welcomeScreen.x, SPOTS.welcomeScreen.z, SPOTS.welcomePad.x, SPOTS.welcomePad.z) },
   );
+  screen.screen.name = 'welcome-screen';
+  fadeAsSheet(screen.screen.material);
   props.beacon(
     {
       id: 'landing-welcome',
@@ -569,7 +568,7 @@ export function createLandingZone(ctx: GameContext): System {
         ctx.audio?.play('ping');
       },
     },
-    { color },
+    { color, markerHeight: 0.78 },
   );
 
   const use = ctx.isTouch ? 'tap Use' : 'press Enter';
@@ -609,7 +608,7 @@ export function createLandingZone(ctx: GameContext): System {
         helpTimer = window.setTimeout(() => ctx.events.emit('action:pause'), 0);
       },
     },
-    { color: teal },
+    { color: teal, markerHeight: 0.78 },
   );
 
   /* ------------------------------------------------------------- loose toys */

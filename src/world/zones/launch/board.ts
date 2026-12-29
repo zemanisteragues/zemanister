@@ -8,6 +8,7 @@
  * top a dome under a flat deck. Reckoned, not driven.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS, PALETTE, ROCKET } from '../../../config';
 import { makeTextMaterial } from '../../text';
 
@@ -94,9 +95,7 @@ export function makeStatusBoard(width: number, height: number, accent: string): 
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   const material = makeTextMaterial(texture, { transparent: false, decal: true });
   const geometry = new THREE.PlaneGeometry(width, height);
   const object = new THREE.Mesh(geometry, material);

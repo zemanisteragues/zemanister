@@ -166,7 +166,7 @@ export function createWeather(ctx: GameContext) {
         const go = h('button', { class: 'btn btn-ghost', text: here ? 'Resume' : 'Visit ' + world.name });
         go.onclick = () => (here ? options.close() : ctx.events.emit('ui:travel', { id: world.port }));
         row.append(...choices);
-        if (here || (ctx.worlds.unlocked(key) && !ctx.flight?.busy)) row.append(go);
+        if (here || (ctx.worlds.canQuickTravel(key) && !ctx.flight?.busy)) row.append(go);
         else row.append(h('small', { text: 'Reach by flight' }));
         body.append(row);
       }

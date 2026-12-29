@@ -4,6 +4,7 @@
  * way is still down. Everything draws with the kit's paint, glow and text.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { FONTS, PALETTE } from '../../../config';
 import type { GameContext } from '../../../types';
@@ -153,12 +154,7 @@ function printSigns(signs: readonly SideSign[], scale: number): { texture: THREE
     cells.push({ u0: x / canvas.width, v0: 1 - (y + h) / canvas.height, u1: (x + w) / canvas.width, v1: 1 - y / canvas.height });
     y += h + GUTTER;
   });
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
+  const texture = new InkTexture(canvas);
   return { texture, cells };
 }
 

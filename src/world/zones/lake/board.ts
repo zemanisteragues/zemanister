@@ -5,6 +5,7 @@
  * second while a clock or a distance runs, never otherwise).
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS, PALETTE } from '../../../config';
 import type { Medal } from '../../../types';
 
@@ -48,9 +49,7 @@ export function makeBoard(place: string, accent: string): Board {
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   let shown = '';
 
   const type = (weight: number, px: number, family: string, tracking: number): void => {

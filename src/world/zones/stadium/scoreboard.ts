@@ -4,6 +4,7 @@
  * one lamp per shot, the count, the shot clock. It is redrawn only when something changes.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS, PALETTE } from '../../../config';
 
 export type ShotResult = 'goal' | 'saved' | 'missed' | 'time';
@@ -52,9 +53,7 @@ export function makeScoreboard(title: string): Scoreboard {
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   const accent = PALETTE.turf;
   let shown = '';
 

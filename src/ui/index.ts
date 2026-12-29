@@ -376,7 +376,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
   const inCine = (): boolean => flags.cine || ctx.state.cinematic;
   /** A ship's trip is on, from its doors closing to touchdown: no way out of it by the map. (The rover's own flight is left by the map: the trip ends it.) */
   const shipTrip = (): boolean => ctx.flight?.phase != null;
-  /** Its places are quick-trip stops: the visitor has landed there, or the world is open to all. */
+  /** Real progression also drives the records and visited badges during local testing. */
   const unlocked = (id: WorldId): boolean => ctx.worlds.unlocked(id);
   /** The visitor has stood on it. (An open world is unlocked before that: this is what tells it "new".) */
   const visited = (id: WorldId): boolean => unlocked(id) && (!WORLDS[id].open || seen.has(id));
@@ -549,6 +549,9 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
     onCompanion: toggleCompanion,
     onGhosts: toggleGhosts,
     onQuality: setTier,
+    onSharpness: level => ctx.quality.setSharpness(level),
+    onAdaptive: on => ctx.quality.setAdaptive(on),
+    onStats: on => { ctx.performance.visible = on; },
     onTravel: travel,
     onRecall: () => {
       closeDialog();
@@ -617,8 +620,8 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
   });
 
   let page: PageView | null = null;
-  const debug = ctx.debug ? createDebugReadout(ctx) : null;
-  if (debug) hud.el.append(debug.el);
+  const debug = createDebugReadout(ctx);
+  hud.stack.append(debug.el);
 
   // The start screen goes first in the document: once it is removed, the next Tab lands on
   // the HUD toolbar instead of running off the end of the page.
@@ -641,7 +644,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
     readout.dispose();
     checklistChip?.dispose();
     tourHud.dispose();
-    debug?.dispose();
+    debug.dispose();
     window.clearTimeout(approach.timer);
   });
 
@@ -685,11 +688,15 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
       return;
     }
     if (name === 'pause') {
+      const nofx = ctx.params.get('nofx');
       pause.sync({
         muted,
         music: musicLevel,
         view: roverView,
         tier: ctx.quality.settings.tier,
+        sharpness: ctx.quality.settings.bloom && (nofx === null || nofx === '0') ? ctx.quality.sharpness : null,
+        adaptive: ctx.quality.adaptive,
+        stats: ctx.performance.visible,
         zone: ctx.state.zone,
         world,
         waking: wakingOf(world),
@@ -728,7 +735,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
     mapDialog.refresh({
       zone: ctx.state.zone,
       world,
-      unlocked,
+      unlocked: ctx.worlds.canQuickTravel,
       visited,
       rocket: flight ? { built: flight.built, at: flight.at } : null,
       loadState,
@@ -963,7 +970,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
     // ends that), no second trip behind a curtain, and no way to a world the visitor may not
     // travel to yet.
     const flying = shipTrip() || (ctx.worlds.travelling && ctx.flight?.way !== 'rover');
-    if (!flags.started || inCine() || flying || flags.transit || ctx.state.transit || photo.on || !unlocked(zone.world)) return;
+    if (!flags.started || inCine() || flying || flags.transit || ctx.state.transit || photo.on || !ctx.worlds.canQuickTravel(zone.world)) return;
     // A Grand Tour is flown and driven, never tapped: while its clock runs the map takes the rover nowhere.
     if (tour.running) {
       closeDialog();
@@ -1863,7 +1870,7 @@ export function createUI(ctx: GameContext): System & { readonly debug: { readonl
       tourHud.tick();
       readout.tick(dt);
       checklistChip?.tick(dt);
-      debug?.tick(dt);
+      debug.tick(dt);
 
       frame++;
       if (respawnNote.wait > 0 && --respawnNote.wait === 0) {

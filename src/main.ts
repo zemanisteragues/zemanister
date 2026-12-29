@@ -9,6 +9,7 @@ import { createLean } from './core/lean';
 import { createOutfit } from './core/outfit';
 import { createRing } from './core/ring';
 import { createTour } from './core/tour';
+import { sampleVitals } from './core/vitals';
 import { createInput } from './input/input';
 import { createAudio } from './audio/audio';
 import { createPostFX } from './render/postfx';
@@ -18,6 +19,7 @@ import { createHunt } from './ui/hunt';
 import { createProjectDemos } from './ui/projectDemos';
 import { createStudio } from './ui/studio';
 import { createAlbum } from './ui/album';
+import { createExpedition } from './expedition';
 import { createWeather } from './world/weather';
 import { createUI, showUnsupported } from './ui';
 import { createRover } from './vehicle/rover';
@@ -61,6 +63,8 @@ async function boot(): Promise<void> {
   // Ceres with the Mars ship standing there (core/college). Before the game is made: it reads these.
   const college = adoptCollegeLink(params);
 
+  // Font downloads can overlap the physics module and its WebAssembly startup.
+  const fonts = loadFonts();
   let game: Game;
   try {
     game = await Game.create(canvas, params);
@@ -73,7 +77,7 @@ async function boot(): Promise<void> {
 
   // The UI goes first so it can show loading progress while the world is built.
   game.add('ui', createUI(ctx));
-  await loadFonts();
+  await fonts;
 
   // The systems every world shares, then the home world's pack, then the rover and what follows
   // it. Every other world's code is fetched and built when the visitor first goes there
@@ -115,6 +119,7 @@ async function boot(): Promise<void> {
   await game.install('tour', 'Winding the tour clock', createTour);
   // Tool registration is cheap. Screens, photo exports and the storm cloud are built on demand.
   game.add('route', createRoute(ctx));
+  game.add('expedition', createExpedition(ctx));
   game.add('demos', createProjectDemos(ctx));
   game.add('album', createAlbum(ctx));
   game.add('garage', createGarage(ctx));
@@ -178,6 +183,9 @@ async function boot(): Promise<void> {
   }
   if (params.has('mute') && ctx.audio) ctx.audio.setMuted(true);
 
+  if (import.meta.env.PROD && import.meta.env.VITE_VITALS_SAMPLE_RATE) {
+    sampleVitals(ctx, Number(import.meta.env.VITE_VITALS_SAMPLE_RATE));
+  }
   game.start();
 }
 

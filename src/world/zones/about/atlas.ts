@@ -7,6 +7,7 @@
  * The plates are opaque, like the kit's plated labels, and unlit, so they read in sun and shade.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS } from '../../../config';
 import { makeTextMaterial } from '../../text';
 import type { V3 } from './sculpt';
@@ -147,12 +148,7 @@ export class TextAtlas {
 
   /** The mesh carrying every plate, and what releases it. */
   build(): { mesh: THREE.Mesh; dispose(): void } {
-    const texture = new THREE.CanvasTexture(this.canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 8;
-    texture.generateMipmaps = true;
-    texture.minFilter = THREE.LinearMipmapLinearFilter;
-    texture.magFilter = THREE.LinearFilter;
+    const texture = new InkTexture(this.canvas);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));

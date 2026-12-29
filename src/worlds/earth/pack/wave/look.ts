@@ -20,9 +20,9 @@
  * the sea's own surface.
  *
  * WHAT IT LOOKS LIKE. The sea's own colours (its body's look, through the same `waterShade`
- * the sea's sheet is given), deeper where the wall stands taller; flat facets from the
- * surface as displaced; a white cap on the crest that runs down the face and back over the
- * shoulder as the wave breaks.
+ * the sea's sheet is given), deeper where the wall stands taller. The same ripples
+ * as on open water are carried over the crest. Light comes through its thin lip,
+ * and the cap runs down the face and over the shoulder as it breaks.
  *
  * THE CREST THAT IS DRAWN is advanced every frame at the crest's speed and pulled to the
  * physics' own (which moves a fixed step at a time) at 8 a second: smooth, and never a
@@ -49,6 +49,7 @@ import { BEND_PARS, BEND_UNIFORM } from '../../../../render/bend';
 import type { GameContext, QualityTier, WaterBodyDef } from '../../../../types';
 import { waterFx } from '../../../../world/water';
 import { waterShade } from '../../../../world/water/look';
+import { RIPPLE_GLSL } from '../../../../world/water/ripples';
 import { swellClock } from '../../../../world/water/swell';
 import { FROM, WAVE, WAVE_GLSL, acrossOf, pointAt, waveShare, type WaveState } from './form';
 
@@ -58,7 +59,7 @@ const GRID: Readonly<Record<QualityTier, readonly [number, number]>> = { high: [
 const AHEAD = 10.5;
 /** The lip: the rows within `span` metres of `at` metres ahead of the crest are drawn up to `reach` metres further ahead, where the wall stands between `from` and `full` metres tall. */
 const LIP = { reach: 1.2, at: 0.6, span: 2.6, from: 1, full: 3 } as const;
-/** Height of the shimmer that breaks the wall into facets that move, metres (the sea's own chop is 0.028 on a sheet that lies flat). */
+/** Height of the shimmer that breaks the wall into facets that move, metres. */
 const CHOP = 0.07;
 /** The drawn crest is pulled to the physics' at this rate, 1/s. */
 const FOLLOW = 8;
@@ -120,30 +121,44 @@ const FRAGMENT = /* glsl */ `
   varying float vAhead;
   flat varying float vFacet;
   #include <fog_pars_fragment>
+  ${RIPPLE_GLSL}
   void main() {
-    // One normal per triangle, from the surface as displaced: the facets.
+    // The short waves ride with the crest. Count distance down its sloping
+    // face as well as across it, so near-vertical water still has texture.
+    vec2 flow = vec2(vNear.x, vAhead - 0.6 * vHeight);
+    vec4 detail = waterDetail(flow, uWave.w);
     vec3 n = cross(dFdx(vNear), dFdy(vNear));
     n = normalize(n.y < 0.0 ? -n : n);
+    n = normalize(n - vec3(detail.x, 0.0, -detail.y) * 1.3);
     // (vWorld is the point as it stands in its world: the eye is taken the same way.)
     vec3 view = normalize(cameraPosition - zemanisterSunk - vWorld);
 
     // The taller the wall, the more water the light has to cross: the sea's deep colour.
     float body = 1.0 - exp(-vHeight * 0.55);
     vec3 color = mix(uShallow, uDeep, body);
-    float alpha = mix(uAlpha.x, uAlpha.y, body);
+    // A long path through the foot of the wall obscures the flat water behind it.
+    float absorption = 1.0 - exp(-vHeight * 1.15);
+    float alpha = mix(uAlpha.x, mix(uAlpha.y, 1.0, 0.75), absorption);
     color *= 0.78 + 0.44 * max(dot(n, uSunDir), 0.0);
-    float graze = pow(1.0 - abs(dot(n, view)), 3.0);
-    color = mix(color, uSheen, graze * 0.5);
+    float lipLight = 1.0 - smoothstep(0.0, 5.0, abs(vAhead));
+    color += uShallow * lipLight * (0.18 + 0.42 * detail.b);
+    float graze = pow(1.0 - min(1.0, abs(dot(n, view))), 3.0);
+    color = mix(color, waterReflection(n, view), 0.035 + 0.74 * graze);
     alpha = mix(alpha, uAlpha.z, graze * 0.75);
 
     // The cap: white on the crest, running down the face and back over the shoulder as the
     // wave breaks, each facet a little further or less far than its neighbour.
-    float ragged = 0.7 + 0.6 * vFacet;
-    float down = mix(1.1, ${f(WAVE.face)}, uWave.z) * ragged;
+    float ragged = 0.52 + 0.19 * vFacet + 0.65 * detail.b + 0.24 * detail.a;
+    float down = mix(2.1, ${f(WAVE.face)}, uWave.z) * ragged;
     float behind = mix(0.7, 11.0, uWave.z) * ragged;
     float cap = vAhead >= 0.0 ? 1.0 - smoothstep(0.35 * down, down, vAhead) : 1.0 - smoothstep(0.35 * behind, behind, -vAhead);
     // Thin water is all foam, and under 0.3 m it thins to nothing.
     float foam = max(cap * smoothstep(0.4, 1.2, vHeight), 1.0 - smoothstep(0.3, 1.1, vHeight));
+    // Wind pulls strands of foam down the face before the whole wave breaks.
+    float lace = smoothstep(0.44, 0.76, detail.a + 0.39 * detail.b);
+    foam = max(foam, 0.74 * lace * lipLight * smoothstep(1.1, 3.4, vHeight));
+    foam *= smoothstep(0.0, 0.8, foam + detail.a * 0.65 + detail.b * 0.55);
+    foam *= 0.78 + 0.22 * smoothstep(0.12, 0.54, detail.a);
     color = mix(color, uFoam, foam);
     alpha = mix(alpha, uAlpha.w, foam) * smoothstep(0.0, 0.3, vHeight);
     if (alpha < 0.004) discard;
@@ -151,7 +166,7 @@ const FRAGMENT = /* glsl */ `
     gl_FragColor = vec4(color, alpha);
     #include <tonemapping_fragment>
     // The sun's glint goes in after the tone curve, as on the sea, and not on foam.
-    float sun = pow(max(dot(n, normalize(uSunDir + view)), 0.0), 300.0);
+    float sun = waterGlint(n, view);
     gl_FragColor.rgb += uSunGlint * sun * (1.0 - foam);
     #include <colorspace_fragment>
     #include <fog_fragment>
@@ -232,6 +247,7 @@ export interface WaveLook {
 export function createWaveLook(ctx: GameContext, body: WaterBodyDef): WaveLook {
   const world = WORLDS.earth;
   const shade = waterShade(body, world);
+  const fx = waterFx(ctx.water);
   const level = body.level;
   const wave = new THREE.Vector4(0, 0, 0, 0);
   const material = new THREE.ShaderMaterial({
@@ -243,6 +259,8 @@ export function createWaveLook(ctx: GameContext, body: WaterBodyDef): WaveLook {
         uShallow: { value: shade.shallow },
         uDeep: { value: shade.deep },
         uSheen: { value: shade.sheen },
+        uSkyTop: { value: shade.skyTop },
+        uDetail: { value: ctx.quality.settings.detail },
         uFoam: { value: shade.foam },
         uAlpha: { value: shade.alpha },
         uSunDir: { value: shade.sunDirection },
@@ -264,6 +282,7 @@ export function createWaveLook(ctx: GameContext, body: WaterBodyDef): WaveLook {
   // frame, and the bend's uniform is the one every program shares, as is the vector a sunk world
   // is drawn off its place by.
   material.uniforms.uWave = { value: wave };
+  material.uniforms.uRipples = { value: fx?.ripples ?? null };
   material.uniforms.zemanisterBend = BEND_UNIFORM;
   material.uniforms.zemanisterSunk = SUNK_UNIFORM;
 
@@ -284,6 +303,7 @@ export function createWaveLook(ctx: GameContext, body: WaterBodyDef): WaveLook {
   ctx.scene.add(mesh);
 
   const offQuality = ctx.events.on('quality:change', ({ settings }) => {
+    material.uniforms.uDetail.value = settings.detail;
     if (settings.tier === tier) return;
     tier = settings.tier;
     geometry.dispose();
@@ -291,7 +311,6 @@ export function createWaveLook(ctx: GameContext, body: WaterBodyDef): WaveLook {
     mesh.geometry = geometry;
   });
 
-  const fx = waterFx(ctx.water);
   const calm = ctx.reducedMotion ? SPRAY.calm : 1;
   const spot = { x: 0, z: 0 };
   let drawn = 0;

@@ -220,8 +220,8 @@
 
 .rv-why {
   color: var(--muted);
-  font: 500 9.5px/1.35 var(--font-mono);
-  letter-spacing: 0.06em;
+  font: 600 10px/1.35 var(--font-mono);
+  letter-spacing: 0.03em;
   text-transform: uppercase;
 }
 

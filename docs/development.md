@@ -140,7 +140,7 @@ Settings that hold in every mode:
 - `base: './'`: the built site uses relative paths, so it works from any folder of a host.
 - `build.target: 'es2022'`.
 - `build.chunkSizeWarningLimit` is raised because the physics package ships its WebAssembly
-  inlined as base64 (the comment in `vite.config.ts` gives the sizes).
+  inlined as base64. The game loads that module separately after creating the WebGL renderer.
 
 Two facts about the build that come from the source, not from `vite.config.ts`:
 
@@ -224,10 +224,13 @@ back, so the next visit without the parameter is as it was.
 
 | Parameter | Values | What it does | Where it is read |
 | --- | --- | --- | --- |
-| `q` | `low`, `medium` or `high` | Pins the quality tier. A pinned tier switches automatic tuning off (`Quality.pinned`) | `src/core/quality.ts` |
+| `q` | `low`, `medium` or `high` | Pins the tier and its stream reach. Adaptive rendering can still resize the canvas | `src/core/quality.ts` |
+| `adaptive` | `1` or `0` | Overrides the saved Adaptive graphics switch for this visit. On by default. Use `?q=high&adaptive=0` to check the original high settings | `src/core/quality.ts` |
+| `unlock` | `all` or `0` | Temporarily allow map travel to every world on loopback hosts. Enabled by default on the local development server at port 5173. Use `?unlock=0` for normal locks. Actual trips still save visits | `src/core/worlds.ts` |
+| `stats` | `1` | Shows the frame and rendering panel with normal quality tuning | `src/ui/debug.ts` |
 | `nofx` | present and not `0` | Draws without the post-processing chain (`createDirect`). Photo mode then offers no filter that needs the glow pass | `src/render/postfx.ts`, `src/ui/photo.ts` |
 | `aa` | `msaa` or `fxaa` | Pins the anti-aliasing mode of the post chain | `src/render/postfx.ts` |
-| `debug` | present | Sets `ctx.debug`. The UI shows one readout line (cells, sites, background milliseconds, draw calls, triangles: `src/ui/debug.ts`); the world data is checked at boot in a built site too; the stream warns in the console about a background step longer than `STREAM.maxStep`; the automatic step-down of the quality tier is off; a few modules log placement warnings | `src/core/game.ts`, `src/ui/index.ts`, `src/core/stream.ts`, `src/world/zones/bughunt/plan.ts`, `src/world/scatter/discoveries.ts`, `src/world/mars/base.ts`, `src/world/mars/colony.ts` |
+| `debug` | present | Sets `ctx.debug`. The UI adds streaming data to the performance panel; the world data is checked at boot in a built site too; the stream warns in the console about a background step longer than `STREAM.maxStep`; the automatic step-down of the quality tier is off; a few modules log placement warnings | `src/core/game.ts`, `src/ui/index.ts`, `src/core/stream.ts`, `src/world/zones/bughunt/plan.ts`, `src/world/scatter/discoveries.ts`, `src/world/mars/base.ts`, `src/world/mars/colony.ts` |
 | `physdebug` | present | Draws every collider as a wireframe (`Physics.enableDebugDraw`) | `src/core/game.ts`, `src/core/physics.ts` |
 | `skip` | install names, comma-separated, for example `zone:gym,mars:canyon` or `tour,ghosts` | Those systems are not built. Two groups cannot be skipped: a system that fills a context slot (`input`, `sky`, `terrain`, `water`, `flight`, `rover`, `camera`, `audio`), because others lean on it; and a system that is added without an install step (`ui`, `activities`, `passport`, `interactions`, `breakables`, `farcull`). The scripts use it to measure what a feature costs: the same view with and without `outfit`, `blackhole:dock` or `moon:meteors`; `scripts/ghost.mjs` also runs once with `skip=ghosts` | `Game.install` in `src/core/game.ts`, `install` in `src/core/worlds.ts` |
 
@@ -416,7 +419,7 @@ interface), and most headers repeat it under `DEBUG`.
 | `flight` (`debug.space`) | `src/world/space/index.ts` | Open space and the hand-over between ground and globe (`SpaceDebug` in `src/contract/space.ts`): `on`, `world`, `altitude`, `ground`, `blend`, `veil`, `globes` (a new list at every read), `convoy`, `moved`, `sunk`, `share` |
 | `flight` (`debug.ships.lander`, `debug.ships.liner`) | `src/world/rocket/rocket.ts`, `src/world/liner/liner.ts` | Each ship (`ShipDebug` in `src/contract/ship.ts`): `built`, `solid`, `parked`, `parts`, `lifts`, `loose`, `counts`, `spotOn(deck)`. The lander adds `glass()`; the Mars ship adds `shown`, `glass`, `steel` and `setSteel(way)`, `merged` and `setMerged(on)`, `pose`, `weight`, and `boards` (what each board says, as words) |
 | `flight` (`debug.dock`, `debug.portview`) | `src/world/flight/dock.ts`, `src/world/flight/portview.ts` | The two ships docked (`DockDebug`): `docked`, `crossed`, `drawing`, `tether`. The view's rest by a parked ship (`PortViewDebug`): `on`, `fov`, `pitch`, `lift` |
-| `sky` | `src/world/sky.ts` | `train` (the string of satellites: `TrainDebug` in `src/world/sky/train.ts`), `fixtures()` (what hangs in the sky on show, with its bearing, elevation and radius), `turn` (a sky that wheels: its angle and rate) |
+| `sky` | `src/world/sky.ts` | `atmosphere` (scattering strength and cached profiles), `clouds` (cover, steps and drift), `grade` (current colour controls), `lighting` (probe and shadows), `nebula` (volume cache), `train` (satellites), `fixtures()` (bodies, bearings, elevations and radii), `turn` (angle and rate) |
 | `camera` | `src/core/camera.ts` | `view` (what placed the camera last), `cuts`, `reach`, `full`, `zoom`, `rest` (the resting view a place has asked for), `raise`, `guarded`, and `seat` (next row) |
 | `camera` (`debug.seat`) | `src/core/camera/seat.ts` | The view from the rover's seat (`SeatDebug`): `view`, `seated`, `why`, `set(view, opts?)`, `gaze`, `look(yaw, pitch)`, `lens`, `fov`, `near`, `ball`, `zoom(lens)`, `tilt`, `eye`, `head`, `neck`, `sweeps`, `lift`, `crest`, `clearance()`, `selfInView(lens?)`, `blend`, `stored`, `counts` |
 | `lean` | `src/core/lean.ts` | `state`, `strength`, `world`, `uniform`, `at(x, y, z)`, `reach(x, y, z, radius)`, `widened`, `claim(world, source)` |
@@ -714,6 +717,61 @@ node scripts/shot.mjs \
   --out /tmp/zemanister/lake.png
 ```
 
+### Checking the renderer with `scripts/render.mjs`
+
+Run against the separate test server. The check changes quality tiers, inspects the sky
+texture, reflection probe and shadow settings, then drives the rover, fires both sets of
+jets and visits daylight on Earth and the asteroid belt on Ceres. It checks the cloud
+volume, sea and wave textures, motion clocks and persistent asteroid instance buffer.
+Shader errors and failed assertions fail the run.
+
+```sh
+node scripts/render.mjs --url http://localhost:5191/ --all --out /tmp/zemanister/frames
+```
+
+Use the port of your test server. Omit `--all` to skip visits to the remaining worlds.
+With `--all` the check also verifies which worlds have clouds and atmospheric scattering.
+Omit `--out` to skip screenshots and the forced wave. Use `?motion=reduced` on the URL
+to check that the wind and surface ripples hold still. For the wave's shape, physics and
+cost across tiers run `node scripts/wave.mjs --url http://localhost:5191/ --only 2,10`.
+
+### Expeditions and Archive
+
+Press **F** while driving or choose **Expeditions** under **Tools**. Use **G** to fire or release the grapple and **Q** to return, release or land. The HUD offers the same return control. A suit or drone stays within 55 m of the rover. Hover jets work on field terrain with a 12 m ceiling. Hold Hop to climb, Boost to descend or choose Land for automatic touchdown. The surface scanner gives the terrain, local mineral and nearest zone.
+
+Recover three cores from **Broken Keel**, collect three samples in **Glow cavern** and visit the three berths at **Orbital yard**. Each installation costs one core and one sample. Solve **The observatory** to open **Beyond the fold**. In zero gravity, use throttle and steering to move forward, back and sideways, Hop to rise, Brake to descend and Boost for extra thrust. In **Station museum**, approach a display and choose Inspect. The field kit and expedition progress use the local storage keys `zemanister.fieldKit.v1` and `zemanister.expeditions.v1`.
+
+Open **T → Archive** to scrub a rover run, save a highlight, record up to 12 seconds of live video, try a project diagram or browse the career timeline. Capture is silent and depends on browser recording support. The guide looks up existing portfolio and expedition entries locally. An already-installed browser model can select an entry while the guide is open. The game never asks to download a model.
+
+Run these checks one at a time on the isolated test server.
+
+```sh
+node scripts/pilots.mjs --url http://localhost:5191/ --out /tmp/pilots
+node scripts/expedition.mjs --url http://localhost:5191/ --out /tmp/expedition
+node scripts/expedition.mjs --url 'http://localhost:5191/?gpu=1&q=low&motion=reduced' --out /tmp/expedition-low
+node scripts/archive.mjs --url http://localhost:5191/ --out /tmp/archive
+node scripts/cinema.mjs --url http://localhost:5191/ --out /tmp/cinema
+node scripts/residency.mjs --url http://localhost:5191/
+```
+
+`?gpu=1` requests WebGPU for expedition interiors on a supported device. Check the reported backend for fallback to WebGL. Use `?occlusion=0` to compare the same driving view with terrain occlusion disabled.
+
+### Measuring frame pacing and asset use
+
+Open **Pause → Settings → Performance stats** or add `?stats=1` to the game URL. The panel reports the rolling average FPS, frame interval and 1% low. The low is 1000 divided by the mean duration in milliseconds of the slowest 1% of samples, rounded up to a whole sample count. The panel also shows CPU and GPU times, the drawing buffer size and peak calls and triangles since its last update.
+
+In the console, `window.__zemanister.performance()` includes the 95th and 99th percentiles, missed frames, CPU phases, scale, tier and resource counts. The limiter is an estimate. CPU time includes driver submission. A dash or `null` means GPU timing is unavailable. Browser timings cannot identify thermal throttling. Compare sustained runs on the intended hardware and use a device profiler for temperatures and clocks.
+
+```sh
+node scripts/adaptive.mjs --url http://localhost:5191/ --shot /tmp/stats.png
+node scripts/assets.mjs --url http://localhost:5191/ --worlds moon,earth,ceres --out /tmp/assets.json
+node scripts/preview-trips.mjs --url http://localhost:5191/ --out /tmp/preview-trips
+```
+
+Run each command separately against the isolated test server. The first checks high-DPI caps, the pause switches and **Settings → Sharpness**, then simulates slow animation intervals to verify scaling. The second uses `window.__zemanister.assets()` to check the current view against draw and triangle budgets and the GPU texture limits. It lists the largest geometry and texture allocations. Scene estimates count shared buffers once, include mipmaps and previously visited worlds, and exclude driver overhead, multisampling and off-scene postprocessing targets. Large textures produce advisories.
+
+The third checks all 13 destinations in **M → Worlds**, takes a trip to Mars, and reloads with normal locks on a phone-sized viewport. It verifies that previewing the map leaves progress unchanged and that the trip registers as a visit.
+
 ### `scripts/perf.mjs`: the performance lap
 
 For: driving every world at boost through its open ground, sampling every frame, and FAILING
@@ -729,11 +787,12 @@ carry at the north end.
 | `--worlds <a,b>` | every world id | Worlds to drive. A world named here that cannot be loaded is a failure |
 | `--quality <tier>` | `high` | `high`, `medium`, `low` or `all` |
 | `--seconds <n>` | `40` | Length of the lap on each world |
+| `--dpr <n>` | `1` | Device pixels per CSS pixel. Use `2` to exercise the high-DPI pixel budget |
 | `--out <json>` | not written | Where to write the numbers and the whole frame log |
 | `--lap <x,z;x,z;...>` | worked out from the world's data | Drive these scene points instead; only with one world |
 | `--timeout <ms>` | `90000` | How long to wait for the page and for a world to load |
 
-What it prints, per world and tier: a block with the rows `frame ms`, `js frame ms`,
+Each lap reports the average frame interval, p99, 1% low FPS and a rolling CPU/GPU profile before the spawn checks. The report includes `frame ms`, `js frame ms`,
 `background ms`, `worst step ms`, `draw calls`, `triangles`, `cells`, `ground`, `lap` and
 `views`; a row for each slow frame with the systems that took the time, and for each shader
 program linked during the drive; then `ok` or one `FAIL` line per broken rule. A world that

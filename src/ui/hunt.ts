@@ -74,7 +74,7 @@ export function createHunt(ctx: GameContext) {
         );
         go.textContent = 'Reveal destination';
         go.onclick = () => {
-          if (!ctx.worlds.unlocked(clue[0]) || ctx.flight?.busy) {
+          if (!ctx.worlds.canQuickTravel(clue[0]) || ctx.flight?.busy) {
             const text =
               world.name + ' · Use the launch plate beside the landing pad to fly there. Quick trips unlock after your first visit.';
             body.append(h('p', { class: 'hunt-hint', text }));

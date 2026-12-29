@@ -189,14 +189,14 @@ export function rebuildCard(): CardData {
 export function glowCard(available: boolean): CardData {
   const facts = [
     { label: 'Edges', value: 'by the chain when on, by the canvas when off' },
-    { label: 'Glows above', value: String(GLOW.threshold) },
+    { label: 'Bloom midpoint', value: String(GLOW.threshold) },
     { label: 'On the low tier', value: 'none' },
   ];
   if (!available) facts.push({ label: 'Here', value: 'no glow on this tier: nothing to switch off' });
   return {
     kicker: KICKER,
     title: 'The glow pass',
-    body: 'The scene is drawn into a buffer that keeps what is brighter than white. That excess is blurred and added back. Off, the picture is the same without it; the edges are then smoothed by the canvas instead.',
+    body: 'The scene keeps light brighter than white. The brightest parts blur into a halo, then the colour grade cools the shadows and warms the highlights. Switch this off to see the scene without the glow or the grade. The canvas smooths the edges.',
     facts,
     accent: COPPER,
   };

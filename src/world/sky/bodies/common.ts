@@ -80,11 +80,21 @@ float limbGlow( vec3 ray ) {
 	float along = - ray.z;
 	if ( along <= 0.0 ) return 0.0;
 	float off = sqrt( max( 1.0 - along * along, 0.0 ) ) / uSin;
-	float depth = clamp( 1.0 - ( off - 1.0 ) / uReach, 0.0, 1.0 );
+	float altitude = clamp( ( off - 1.0 ) / max( uReach, 1e-5 ), 0.0, 1.0 );
 	vec2 outward = ray.xy / max( length( ray.xy ), 1e-5 );
-	float sun = smoothstep( - 0.45, 0.5, dot( outward, uSunDirection.xy ) );
+	float sun = smoothstep( - 0.32, 0.45, dot( outward, uSunDirection.xy ) );
 	float clear = mix( 1.0, smoothstep( - 0.02, 0.16, normalize( vWorld ).y ), min( uSink * 2.0, 1.0 ) );
-	return depth * depth * depth * ( 0.06 + 0.94 * sun ) * clear;
+	// A dense lower layer hugs the limb, with a broader, tenuous veil above it.
+	float density = 0.62 * exp( -12.0 * altitude ) + 0.38 * exp( -3.4 * altitude );
+	return density * ( 1.0 - smoothstep( 0.64, 1.0, altitude ) ) * ( 0.12 + 0.88 * sun ) * clear;
+}
+
+// Distance to the top of a spherical atmosphere from the surface (in planet radii).
+// Subtract the vertical path, already included in the body's face-on palette.
+float slantDepth( float facing ) {
+	const float h = 0.012;
+	float path = sqrt( facing * facing + h * ( 2.0 + h ) ) - facing;
+	return 1.0 - exp( -14.0 * max( path - h, 0.0 ) );
 }
 
 /* The lower part of a body low in the sky sinks into the horizon haze. */

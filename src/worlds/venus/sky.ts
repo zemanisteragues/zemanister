@@ -5,14 +5,19 @@
  *
  * The cloud's two tones are kept close: further apart the ceiling read as three-tone blotches.
  *
- * Its two neighbours, the Earth and Mercury, are seen through the cloud: the layer stands
- * still (no `cloudDrift`), and a layer that stands still parts round every body of its sky
+ * Its two neighbours, the Earth and Mercury, are seen through the cloud. The layer
+ * drifts slowly enough to part round every body of its sky
  * (sky/clouds.ts), so each hangs in a ragged clearing of its own, some 25 degrees across, on
  * the amber of the sky behind. As in any day sky only their lit sides show.
  */
 import type { WorldSkyDef } from '../../contract/sky';
 
 export const SKY: WorldSkyDef = {
+  atmosphere: {
+    molecular: [0.32, 0.19, 0.036], aerosol: [0.32, 0.18, 0.05],
+    forward: 0.36, sunlight: 2.05, amount: 0.33,
+  },
+  grade: { exposure: -0.065, contrast: 0.17, saturation: 0.96, temperature: 0.019 },
   top: '#9c7a2a',
   mid: '#c39a3a',
   horizon: '#dcc06a',
@@ -40,6 +45,7 @@ export const SKY: WorldSkyDef = {
   cloudCover: 0.6,
   cloudLit: '#d6b862',
   cloudShade: '#bb9a48',
+  cloudDrift: [0.42, -0.2],
   // Silent: nobody answers 'sky:flash' with thunder here.
   lightning: true,
   bloomStrength: 0.6,

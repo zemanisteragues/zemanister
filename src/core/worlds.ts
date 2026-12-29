@@ -18,6 +18,7 @@
  * leaving: see FAR_SIDE_SECONDS). Once built, a place's systems are stepped only while the
  * rover is near it (see contract/stream.ts).
  */
+import { WorldTextures } from '../render/residency';
 import * as THREE from 'three';
 import { HOME_WORLD, STREAM, WORLDS, WORLD_LIST, WORLD_PACKS, isZoneId, worldAt, zoneById, type WorldDef } from '../config';
 import { EDGE, edgeFall, edgeImage } from '../contract/edge';
@@ -75,6 +76,18 @@ const DONE = Promise.resolve();
 const NO_SITES: readonly SiteHandle[] = Object.freeze([]);
 /** Test aid (?bare=1): what a world nobody has written yet loads as. */
 const BARE: WorldPack = { steps: 0, build: () => DONE };
+
+/** Temporary map access for local testing. Only the interactive dev preview
+ * gets it by default. Isolated test servers run on other ports, and Vite can
+ * still inject import.meta.hot there even with hot reload disabled.
+ */
+function previewTrips(params: URLSearchParams): boolean {
+  const { hostname, port } = window.location;
+  if (hostname !== 'localhost' && hostname !== '127.0.0.1' && hostname !== '[::1]') return false;
+  const unlock = params.get('unlock');
+  if (unlock !== null) return unlock === 'all';
+  return import.meta.env.DEV && port === '5173';
+}
 
 function readUnlocked(): Set<WorldId> {
   const unlocked = new Set<WorldId>([HOME_WORLD]);
@@ -284,6 +297,7 @@ function isDrawable(object: THREE.Object3D): boolean {
 
 export function createWorlds(scene: THREE.Scene, events: EventBus<GameEvents>, params: URLSearchParams): WorldsSystem {
   const unlocked = readUnlocked();
+  const preview = previewTrips(params);
   const records = new Map<WorldId, WorldRecord>();
   for (const world of WORLD_LIST) {
     const root = new THREE.Group();
@@ -337,6 +351,7 @@ export function createWorlds(scene: THREE.Scene, events: EventBus<GameEvents>, p
   let ctx: GameContext | null = null;
   let engine: Engine | null = null;
   let current: WorldDef = WORLDS[HOME_WORLD];
+  let textures: WorldTextures | undefined;
   let shown: WorldId | null = HOME_WORLD;
   let lastUnload: UnloadReport | null = null;
 
@@ -372,6 +387,7 @@ export function createWorlds(scene: THREE.Scene, events: EventBus<GameEvents>, p
    */
   const show = (id: WorldId | null): void => {
     shown = id;
+    if(id) textures?.shown(id);
     for (const rec of all) rec.root.visible = rec.def.id === id;
   };
 
@@ -1131,6 +1147,8 @@ export function createWorlds(scene: THREE.Scene, events: EventBus<GameEvents>, p
     attach(context, host) {
       ctx = context;
       engine = host;
+      textures = new WorldTextures(context);
+      textures.shown(HOME_WORLD);
       // The post chain is rebuilt on a change of quality: its old buffer is no place to draw into.
       context.events.on('quality:change', () => {
         sceneTarget = null;
@@ -1149,6 +1167,7 @@ export function createWorlds(scene: THREE.Scene, events: EventBus<GameEvents>, p
     },
     at: worldAt,
     unlocked: (id) => unlocked.has(id) || (WORLDS[id] as WorldDef).open === true,
+    canQuickTravel: (id) => preview || api.unlocked(id),
 
     enter(id, opts) {
       // Carried there in a ship, or flown there (RoverApi.shift): the rover was not placed. The
@@ -1188,7 +1207,7 @@ export function createWorlds(scene: THREE.Scene, events: EventBus<GameEvents>, p
 
     load(id, opts) {
       const rec = record(id);
-      if (rec.state === 'ready') return TRUE;
+      if (rec.state === 'ready') return textures?.restore(id) ?? TRUE;
       if (!ctx || !engine) return FALSE;
       if (opts?.onProgress) rec.watchers.push(opts.onProgress);
       rec.loading ??= run(rec);
@@ -1229,6 +1248,7 @@ export function createWorlds(scene: THREE.Scene, events: EventBus<GameEvents>, p
       } catch (err) {
         console.error(`[zemanister] the cells of "${id}" could not be released`, err);
       }
+      textures?.forget(id);
       const systems = teardown(rec);
       let released = false;
       const terrain = ctx?.terrain as Partial<TerrainSystem> | undefined;

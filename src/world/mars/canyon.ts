@@ -35,7 +35,7 @@ import {
   type Placement,
   type PropLike,
 } from '../props';
-import { makeLabel } from '../text';
+import { makeLabel, makeTextMaterial } from '../text';
 import type {
   ActivityDef,
   AudioSystem,
@@ -230,7 +230,7 @@ export function createCanyon(ctx: GameContext): System {
   poseAt(AT.gantry + 2.4, 9.4, pose);
   const boardFrame = boardStand(site, AT.gantry, pose.x, pose.z, headingTo(pose.x, pose.z, mark.x + 2.5, mark.z + 0.5), boardHeight);
   const screenGeometry = new THREE.PlaneGeometry(BOARD.width, boardHeight);
-  const screenMaterial = new THREE.MeshBasicMaterial({ map: board.texture, toneMapped: false });
+  const screenMaterial = makeTextMaterial(board.texture, { transparent: false });
   const screen = new THREE.Mesh(screenGeometry, screenMaterial);
   screen.name = 'canyon-run-board';
   inFrame(boardFrame, 0, BOARD.bottom + boardHeight / 2, -0.03, screen.position);

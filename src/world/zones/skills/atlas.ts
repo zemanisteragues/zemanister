@@ -7,6 +7,7 @@
  * same colour has no visible edge and neighbouring labels cannot bleed into each other.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS } from '../../../config';
 import { makeTextMaterial } from '../../text';
 import type { MeshBuilder, V3 } from './build';
@@ -159,12 +160,7 @@ export function makeTextAtlas(entries: readonly AtlasText[], background: string,
     };
   });
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
+  const texture = new InkTexture(canvas);
   const material = makeTextMaterial(texture, { transparent: false, decal: false, intensity });
 
   return {

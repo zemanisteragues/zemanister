@@ -3,6 +3,7 @@
  * and the best so far. A canvas texture for a kit billboard, redrawn only when something changes.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS, PALETTE } from '../../../config';
 
 export interface BoardState {
@@ -40,9 +41,7 @@ export function makeEchoBoard(title: string, accent: string): EchoBoard {
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   let shown = '';
 
   const tracking = (em: number, px: number): void => {

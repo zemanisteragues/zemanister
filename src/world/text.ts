@@ -13,14 +13,15 @@
  *    standing on its -Z side, so `object.rotation.y = heading` turns it to face `forward(heading)`.
  *    To lay one flat on the ground (text top towards +Z) set `object.rotation.x = Math.PI / 2`.
  *  - Everything is unlit (MeshBasicMaterial, not tone-mapped): legible in full sun and in shadow.
- *  - Textures are sRGB, mip-mapped, anisotropic and use PREMULTIPLIED alpha (see `makeTextMaterial`),
- *    which is what keeps light text free of dark fringes when it is minified.
+ *  - Textures are mip-mapped and anisotropic. Opaque screen art is decoded from sRGB after
+ *    filtering. Transparent text uses premultiplied alpha to keep light strokes free of dark fringes.
  *  - Everything returned has `dispose()`; nothing here is cached or shared. Call it from your
  *    system's `dispose` (a PropSet from props.ts does it for you).
  *  - The bundled fonts must be loaded before any of this runs (main.ts guarantees it).
  */
 import * as THREE from 'three';
 import { FONTS, PALETTE } from '../config';
+import { InkTexture, LetteringMaterial } from '../render/lettering';
 import type { CardData } from '../types';
 
 export type TextFont = 'display' | 'mono';
@@ -367,7 +368,7 @@ export function makeTextMaterial(
   opts: { transparent?: boolean; intensity?: number; decal?: boolean } = {},
 ): THREE.MeshBasicMaterial {
   const transparent = opts.transparent ?? true;
-  const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+  const material = new LetteringMaterial({ map: texture, toneMapped: false });
   if (opts.intensity !== undefined && opts.intensity !== 1) material.color.setScalar(opts.intensity);
   if (transparent) {
     material.transparent = true;
@@ -737,7 +738,7 @@ export function makeTextPanelTexture(card: CardData, opts: TextPanelTextureOptio
   const { canvas, g } = createCanvas(width, height);
   drawPanel(g, canvas.width, canvas.height, card, opts);
   const transparent = (opts.theme ?? 'dark') === 'holo';
-  const texture = toTexture(canvas, transparent);
+  const texture = transparent ? toTexture(canvas, true) : new InkTexture(canvas);
   return {
     texture,
     width: canvas.width,
@@ -801,7 +802,7 @@ export function makeTextPanelAtlas(cells: readonly PanelAtlasCell[], opts: { cel
     drawPanel(g, at.w, at.h, cell.card, cell.style ?? {});
     g.restore();
   });
-  const texture = toTexture(canvas, false);
+  const texture = new InkTexture(canvas);
   return {
     texture,
     width: canvas.width,

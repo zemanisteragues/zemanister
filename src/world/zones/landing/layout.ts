@@ -180,7 +180,8 @@ export const SPOTS = {
   tankB: { x: -9.9, z: -11.6 },
   dish: { x: -16.2, z: -11.2 },
   welcomePad: { x: -4.6, z: 0.6 },
-  welcomeScreen: { x: -7, z: -2.7 },
+  // Leave a gap between the hologram and the Projects sign from the starting camera.
+  welcomeScreen: { x: -7.45, z: -2.7 },
   guidePad: { x: 4.6, z: 0.6 },
   guideBoard: { x: 6.3, z: -3.2 },
   solar: { x: 20.9, z: 0 },

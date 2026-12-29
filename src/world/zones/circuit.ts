@@ -33,7 +33,7 @@ import {
   makeRamp,
   makeSignpost,
 } from '../props';
-import { makeLabel } from '../text';
+import { makeLabel, makeTextMaterial } from '../text';
 import type { ActivityDef, AudioSystem, BreakableHandle, CardData, GameContext, Medal, RoverSystem, SfxName, System } from '../../types';
 import { ARRIVALS, WALL, WALL_SIDE } from './circuit/arrivals';
 import { makeLapBoard, makeLapReadout, type LapResult } from './circuit/board';
@@ -267,7 +267,7 @@ export function createCircuitZone(ctx: GameContext): System {
   // The same face shows the lap just driven: it is what a visitor sees who pulls up past the line.
   const readout = makeLapReadout(color);
   const readoutGeometry = new THREE.PlaneGeometry(1.02 * readout.aspect, 1.02);
-  const readoutMaterial = new THREE.MeshBasicMaterial({ map: readout.texture, toneMapped: false });
+  const readoutMaterial = makeTextMaterial(readout.texture, { transparent: false });
   const readoutMesh = new THREE.Mesh(readoutGeometry, readoutMaterial);
   readoutMesh.name = 'circuit-lap-readout';
   onGantry(0, GANTRY.clearance + 0.75, 0.47, readoutMesh.position);
@@ -319,7 +319,7 @@ export function createCircuitZone(ctx: GameContext): System {
 
   const board = makeLapBoard(color);
   const screenGeometry = new THREE.PlaneGeometry(TOWER.boardWidth, TOWER.boardHeight);
-  const screenMaterial = new THREE.MeshBasicMaterial({ map: board.texture, toneMapped: false });
+  const screenMaterial = makeTextMaterial(board.texture, { transparent: false });
   for (const face of [-1, 1]) {
     const screen = new THREE.Mesh(screenGeometry, screenMaterial);
     screen.name = 'circuit-lap-board';

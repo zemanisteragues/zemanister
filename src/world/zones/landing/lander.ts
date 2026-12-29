@@ -80,6 +80,27 @@ export function sculptLander(solid: Sculpt, lamps: Sculpt, color: string, detail
   solid.cyl(0.56, 0.56, 0.2, sides, C.trim, { p: [0, 9.76, 0] });
   solid.cyl(0.36, 0.42, 0.14, sides, C.hullShade, { p: [0, 9.93, 0] });
 
+  if (rich) {
+    // Service spines follow the cabin seams. Keep the hatch, windows and stencil clear.
+    for (let i = 0; i < sides; i++) {
+      const angle = ((i + 0.5) * TAU) / sides;
+      solid.push({ r: [0, angle, 0] });
+      solid.box(0.1, 2.3, 0.09, C.trimLight, { p: [0, 5.19, Rc] });
+      for (const y of [4.21, 5.81, 6.23]) {
+        solid.box(0.18, 0.1, 0.13, C.hullShade, { p: [0, y, Rc + 0.008] });
+      }
+      // Paired fuel pipes with a union at the shoulder, terminating below the nose.
+      if (i % 2 === 0) {
+        for (const x of [-0.09, 0.09]) {
+          solid.beam([x, 6.95, 1.78], [x, 7.91, 1.17], 0.085, 0.085, C.trimLight);
+          solid.cyl(0.05, 0.05, 0.81, 6, C.foil, { p: [x, 8.35, 1.17] });
+        }
+        solid.box(0.36, 0.16, 0.18, C.trim, { p: [0, 8.14, 1.17] });
+      }
+      solid.pop();
+    }
+  }
+
   // Antenna mast with a cross-arm; the beacon itself is a separate, animated mesh.
   solid.cyl(0.045, 0.08, 2.1, 6, C.trimLight, { p: [0, 11.02, 0] });
   solid.box(1.1, 0.05, 0.05, C.trimLight, { p: [0, 10.9, 0] });

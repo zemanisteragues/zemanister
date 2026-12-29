@@ -1,7 +1,6 @@
 /**
- * The "how to drive" board: a tilted screen on two posts showing the controls for the device
- * in use, and in small print what else a visitor should know (street furniture breaks). The
- * bindings come from the UI's own table, so the board cannot drift from the real keys.
+ * The "how to drive" board shows the active device's controls and two driving tips.
+ * The bindings come from the same table as the HUD.
  *
  * Built in its own space: origin on the ground between the posts, screen facing -Z.
  */
@@ -11,6 +10,7 @@ import { ESSENTIALS, INTERACT_CAP, type Binding } from '../../../ui/controls';
 import { makeTextMaterial } from '../../text';
 import type { InputDevice } from '../../../types';
 import { hdr, type Sculpt } from './sculpt';
+import { InkTexture } from '../../../render/lettering';
 
 export const BOARD = {
   /** Screen size, metres. */
@@ -62,22 +62,19 @@ function setFont(g: G, family: 'display' | 'mono', weight: number, px: number, t
 
 /** A key cap with its legend centred; returns the cap's width. */
 function keyCap(g: G, label: string, x: number, y: number, height: number, minWidth = height): number {
-  const px = Math.round(height * (label.length > 1 ? 0.36 : 0.48));
-  setFont(g, 'mono', 700, px, label.length > 1 ? 0.04 : 0);
+  const px = Math.round(height * (label.length > 1 ? 0.62 : 0.68));
+  setFont(g, 'mono', 700, px);
   const text = label.toUpperCase();
   const textWidth = g.measureText(text).width;
-  const width = Math.max(minWidth, textWidth + height * 0.56);
-  g.fillStyle = '#04040f';
-  roundRect(g, x, y + 5, width, height, height * 0.2);
+  const width = Math.max(minWidth, textWidth + height * 0.45);
+  // Broad light faces keep the dark legends distinct even when the key edges shrink away.
+  g.fillStyle = PALETTE.uiMuted;
+  roundRect(g, x, y + 4, width, height, height * 0.16);
   g.fill();
-  g.fillStyle = '#23244a';
-  roundRect(g, x, y, width, height, height * 0.2);
-  g.fill();
-  g.lineWidth = 2.5;
-  g.strokeStyle = PALETTE.uiMuted;
-  roundRect(g, x + 1.25, y + 1.25, width - 2.5, height - 2.5, height * 0.2 - 1);
-  g.stroke();
   g.fillStyle = PALETTE.uiInk;
+  roundRect(g, x, y, width, height, height * 0.16);
+  g.fill();
+  g.fillStyle = PALETTE.uiBg;
   g.fillText(text, Math.round(x + (width - textWidth) / 2), Math.round(y + height / 2 + px * 0.36));
   return width;
 }
@@ -105,11 +102,13 @@ export function makeHowToScreen(device: InputDevice, accent: string): HowToScree
   g.fillStyle = wash;
   g.fillRect(0, 0, W, H);
 
-  const pad = 40;
-  setFont(g, 'mono', 700, 30, 0.16);
+  const pad = 32;
+  setFont(g, 'mono', 700, 46, 0.1);
   g.fillStyle = accent;
-  g.fillText('HOW TO DRIVE', pad, 64);
-  g.fillRect(pad, 84, W - 2 * pad, 3);
+  g.textAlign = 'center';
+  g.fillText('HOW TO DRIVE', W / 2, 55);
+  g.textAlign = 'left';
+  g.fillRect(pad, 72, W - 2 * pad, 3);
 
   const bindings: Binding[] = [...ESSENTIALS[device]];
   if (!bindings.some((binding) => /use|interact/i.test(binding.action))) {
@@ -118,47 +117,59 @@ export function makeHowToScreen(device: InputDevice, accent: string): HowToScree
   const first = bindings[0];
   const cluster = first !== undefined && first.caps.length === 4 && first.caps.every((cap) => cap.length === 1);
   const rows = cluster ? bindings.slice(1) : bindings;
-  let rowsX = pad;
+  const top = 84;
+  const bottom = 374;
+  const pitch = (bottom - top) / rows.length;
+  const capHeight = Math.round(pitch - 13);
+  const capWidth = cluster ? 164 : 216;
+  const actionSize = Math.round(capHeight * 0.9);
+  const gutter = 26;
+  let rowsX: number;
 
   if (cluster && first) {
     // The four drive keys as they lie on a keyboard: one above three.
-    const key = 86;
-    const gap = 12;
-    const x0 = pad + 6;
-    const y0 = 122;
+    const key = 92;
+    const gap = 10;
+    const x0 = pad + 8;
+    const y0 = 98;
     keyCap(g, first.caps[0], x0 + key + gap, y0, key);
     keyCap(g, first.caps[1], x0, y0 + key + gap, key);
     keyCap(g, first.caps[2], x0 + key + gap, y0 + key + gap, key);
     keyCap(g, first.caps[3], x0 + 2 * (key + gap), y0 + key + gap, key);
-    setFont(g, 'display', 700, 46, 0.02);
+    setFont(g, 'display', 700, 54, 0.02);
     g.fillStyle = PALETTE.uiInk;
     const label = first.action.toUpperCase();
-    g.fillText(label, Math.round(x0 + (3 * key + 2 * gap - g.measureText(label).width) / 2), y0 + 2 * key + gap + 62);
-    rowsX = x0 + 3 * key + 2 * gap + 54;
+    g.fillText(label, Math.round(x0 + (3 * key + 2 * gap - g.measureText(label).width) / 2), y0 + 2 * key + gap + 63);
+    rowsX = x0 + 3 * key + 2 * gap + 66;
+  } else {
+    setFont(g, 'display', 700, actionSize);
+    const widest = rows.reduce((width, row) => Math.max(width, g.measureText(row.action).width), 0);
+    rowsX = Math.round((W - capWidth - gutter - widest) / 2);
   }
 
-  const top = 112;
-  // Two lines of small print under the rows.
-  const bottom = H - 90;
-  const pitch = Math.min(92, (bottom - top) / Math.max(1, rows.length));
-  const capHeight = Math.min(62, pitch - 18);
   rows.forEach((binding, i) => {
-    const y = top + i * pitch + (pitch - capHeight) / 2;
+    const y = Math.round(top + i * pitch + (pitch - capHeight) / 2);
     let x = rowsX;
-    for (const cap of binding.caps) x += keyCap(g, cap, x, y, capHeight, capHeight * 1.5) + 10;
-    setFont(g, 'display', 600, Math.round(capHeight * 0.62), 0);
+    for (const cap of binding.caps) {
+      if (x > rowsX) x += 10;
+      x += keyCap(g, cap, x, y, capHeight, capWidth);
+    }
+    setFont(g, 'display', 700, actionSize);
     g.fillStyle = PALETTE.uiInk;
-    g.fillText(binding.action, x + 12, Math.round(y + capHeight / 2 + capHeight * 0.22));
+    g.fillText(binding.action, x + gutter, Math.round(y + capHeight / 2 + actionSize * 0.33), W - pad - x - gutter);
   });
 
-  setFont(g, 'mono', 500, 21, 0.06);
-  g.fillStyle = PALETTE.uiMuted;
-  g.fillText('LAMPS, SIGNS AND FLAGS BREAK WHEN RAMMED AT SPEED', pad, H - 60);
-  g.fillText(device === 'touch' ? 'HELP BUTTON: ALL CONTROLS, MAP, FAST TRAVEL' : 'ESC: ALL CONTROLS, MAP, FAST TRAVEL', pad, H - 30);
+  const help = device === 'touch' ? 'HELP' : device === 'gamepad' ? 'START' : 'ESC';
+  g.textAlign = 'center';
+  g.fillStyle = accent;
+  g.fillRect(pad, 385, W - 2 * pad, 3);
+  setFont(g, 'display', 700, 35);
+  g.fillText(`${help}  ·  All controls, map & fast travel`, W / 2, 422, W - 2 * pad);
+  g.fillStyle = PALETTE.uiInk;
+  setFont(g, 'display', 600, 35);
+  g.fillText('Smash lamps, signs and flags at speed.', W / 2, 461, W - 2 * pad);
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   const material = makeTextMaterial(texture, { transparent: false, decal: true });
   const geometry = new THREE.PlaneGeometry(BOARD.width, BOARD.height);
   // Turned to face -Z, like every prop with a front; the texture then reads left to right from there.

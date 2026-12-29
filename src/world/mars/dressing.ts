@@ -95,7 +95,7 @@ export function createMarsDressing(ctx: GameContext): System {
   const stones = createStones(ctx, sectors, { site, tint: ROCK_TINT, berth: YARD_BERTH });
   const finds = createFinds(ctx, site, fence, props, glints, wayfinding);
   wayfinding.seal();
-  const rocks = createMarsRocks(ctx, site, fence, sectors, stones, props, wayfinding.tracks, root);
+  const rocks = createMarsRocks(ctx, site, fence, stones, props, wayfinding.tracks, root);
   const rim = createRimMarkers(ctx, site, sectors, glints);
   const weather = createWeather(ctx, site, fence, root, finds.sites);
   finds.setDevils(() => weather.active);

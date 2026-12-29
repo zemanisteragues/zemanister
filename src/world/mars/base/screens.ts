@@ -12,6 +12,8 @@
  */
 import * as THREE from 'three';
 import { FONTS, PALETTE, WORLDS } from '../../../config';
+import { InkTexture } from '../../../render/lettering';
+import { makeTextMaterial } from '../../text';
 import type { Medal } from '../../../types';
 import type { ScreenQuad } from './furniture';
 import { KIT } from './layout';
@@ -352,9 +354,7 @@ export function makeScreens(records: ScreenQuad, postcard: ScreenQuad, card: Pos
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = SIZE;
   const g = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   if (g) {
     g.fillStyle = BACK;
     g.fillRect(0, 0, SIZE, SIZE);
@@ -385,7 +385,8 @@ export function makeScreens(records: ScreenQuad, postcard: ScreenQuad, card: Pos
   geometry.computeBoundingSphere();
   // A little under full brightness: a screen that is mostly pale (the postcard) would otherwise
   // cross the bloom threshold and wash itself out.
-  const material = new THREE.MeshBasicMaterial({ map: texture, color: '#d6d6d6', toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const material = makeTextMaterial(texture, { transparent: false, decal: true });
+  material.color.set('#d6d6d6');
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'base-screens';
 

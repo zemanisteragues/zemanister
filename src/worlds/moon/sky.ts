@@ -1,8 +1,7 @@
 /**
  * The moon's sky: a violet dusk full of stars, a large low sun, and the Earth hanging a little
- * west of north. Moved here from the sky's own table of looks, value for value. Where the old
- * table computed a colour (a blend of two palette entries, a scaled white), the result is
- * written out as a linear triple so that not a pixel changes.
+ * west of north. A narrow layer of backlit dust at the skyline separates the distant
+ * silhouettes from the nearby base. A cool bounce from the Earth picks out shaded trim.
  *
  * Venus and Mars hang beyond the Earth, small beside it. Two and no more: nothing in the sky
  * is culled by the view, so each is one draw call in every picture taken on the moon, and the
@@ -13,10 +12,14 @@ import { HOME_PLANET } from '../layout';
 import { PALETTE } from '../palette';
 
 export const SKY: WorldSkyDef = {
+  grade: { exposure: 0, contrast: 0.17, saturation: 1.025, temperature: -0.003 },
   top: PALETTE.skyTop,
   mid: PALETTE.skyMid,
-  // The same as the fog (and as the ground's `horizon`), so the far ground melts into the sky.
+  // The horizon shares the ground palette. The narrow rim picks up the colour of the dust.
   horizon: PALETTE.skyHorizon,
+  rim: '#729dda',
+  rimAmount: 0.19,
+  rimWidth: 0.035,
   sunGlow: PALETTE.sunGlow,
   // (1, 0.94, 0.82) x 2.6. Far larger than a real sun: it has to read at a glance.
   sunCore: [2.6, 2.444, 2.132],
@@ -29,17 +32,15 @@ export const SKY: WorldSkyDef = {
   stars: 1,
   starFade: 0.1,
   sphere: 0,
-  // Nothing until the mid-ground is behind us, then the far rim sinks into the horizon colour.
-  fogNear: 195,
-  fogFar: 930,
-  sunColor: '#fff1dc',
-  sunIntensity: 4.5,
+  fogNear: 34,
+  fogFar: 394,
+  fog: '#536796',
+  sunColor: '#ffe4c4',
+  sunIntensity: 4.2,
   shadow: 1,
-  // Violet from above (accent4 blended 10 % towards glass), and from below the lavender the
-  // sunlit ground throws back up at walls and undersides.
-  fillSky: [0.4454403264880405, 0.3167208175335076, 1],
+  fillSky: '#849feb',
   fillGround: PALETTE.groundLight,
-  fillIntensity: 1,
+  fillIntensity: 0.77,
   // Light bounced off the home planet (accent2 blended half way to glass): gives the faces
   // turned away from the sun some shape.
   shineColor: [0.1911526856067544, 0.7761782336000578, 0.811980195833798],

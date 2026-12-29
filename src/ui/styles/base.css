@@ -5,11 +5,12 @@
  */
 
 :root {
-  --glass: color-mix(in srgb, var(--bg) 84%, transparent);
+  /* Hold contrast on sunlit ground without filtering the live view. */
+  --glass: color-mix(in srgb, var(--bg) 88%, transparent);
   --glass-solid: color-mix(in srgb, var(--bg) 95%, transparent);
   --raise: color-mix(in srgb, var(--ink) 6%, transparent);
   --raise-2: color-mix(in srgb, var(--ink) 12%, transparent);
-  --ink-soft: color-mix(in srgb, var(--ink) 84%, transparent);
+  --ink-soft: color-mix(in srgb, var(--ink) 91%, transparent);
   --shadow: 0 10px 30px rgb(2 3 14 / 0.42);
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --btn: 44px;
@@ -33,7 +34,8 @@
   font-family: var(--font-display);
   font-size: 15px;
   line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
+  /* Let the platform choose its native smoothing for the current display. */
+  -webkit-font-smoothing: auto;
   -webkit-tap-highlight-color: transparent;
   -webkit-user-select: none;
   user-select: none;
@@ -155,7 +157,7 @@
   border-radius: 10px;
   background: var(--accent);
   color: var(--on-accent);
-  font: 700 12.5px/1 var(--font-mono);
+  font: 700 13px/1 var(--font-mono);
   letter-spacing: 0.02em;
 }
 
@@ -167,8 +169,8 @@
   border: 1px dashed var(--line-strong);
   border-radius: 5px;
   color: var(--muted);
-  font: 600 8.5px/1.25 var(--font-mono);
-  letter-spacing: 0.1em;
+  font: 700 10px/1.25 var(--font-mono);
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -182,8 +184,8 @@
   border-radius: 5px;
   background: var(--world, var(--accent));
   color: var(--on-accent);
-  font: 700 8.5px/1 var(--font-mono);
-  letter-spacing: 0.1em;
+  font: 700 10px/1 var(--font-mono);
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -199,8 +201,7 @@
   border-radius: 6px;
   background: var(--raise);
   color: var(--ink);
-  font: 600 10.5px/1 var(--font-mono);
-  letter-spacing: 0.03em;
+  font: 700 11px/1 var(--font-mono);
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -230,8 +231,8 @@
 
 .bind-or {
   color: var(--muted);
-  font: 500 10px/1 var(--font-mono);
-  letter-spacing: 0.1em;
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
@@ -242,8 +243,9 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  color: var(--muted);
-  font-size: 12.5px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.2;
 }
 

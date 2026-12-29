@@ -1231,7 +1231,9 @@ export function createStream(): StreamSystem {
       job.rank = Number.isNaN(rank) ? Infinity : rank;
     }
     // Whoever waits in `breath` runs after the frame: keep a share of the budget for them.
-    work(waiters.length > 0 ? limit * (1 - BREATH_SHARE) : limit);
+    // Leave more time to draw under pressure. Keep the separate load and wake budgets intact.
+    const available = limit === STREAM.budget && ctx?.quality.pressure ? limit * 0.6 : limit;
+    work(waiters.length > 0 ? available * (1 - BREATH_SHARE) : available);
     // After the scan, never before it: a point warmed a moment ago has its cells listed by now.
     if (holds.length > 0) tendHolds(now);
     if (waiters.length > 0 && !flushQueued) {

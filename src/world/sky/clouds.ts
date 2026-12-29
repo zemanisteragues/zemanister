@@ -1,18 +1,19 @@
 /**
- * One layer of cloud above the horizon: fat flat-toned heaps over Earth, a mottled ceiling
- * over Venus, long streaks tearing past over Neptune. All from four numbers and two colours
- * of a look.
+ * Project the cached slices of a cloud volume onto concentric curved shells. Drift,
+ * forward scattering, flashes, weather and the clearings around bodies all stay live.
+ * Only the cache pass (cloudCache.ts) marches the volume and traces self-shadows.
  *
  * A pass of its own, drawn after the stars and the bodies of the sky, so a cloud passes in
  * front of a moon and the sky's own shader pays nothing for worlds without clouds. Nothing is
  * drawn under the horizon: a world with no ground builds its own deck down there.
  */
 import * as THREE from 'three';
+import { SOLAR_COVER } from '../../render/screen';
+import { createCloudCache, STORM_COVER, THICKNESS } from './cloudCache';
 import type { SkyLook } from './looks';
 import {
   GLSL_CEILING,
   GLSL_DITHER,
-  GLSL_NOISE_2D,
   GLSL_SKY_PROJECT,
   GLSL_SKY_STANDS,
   SKY_FADE_BLENDING,
@@ -41,76 +42,86 @@ uniform vec3 uLit;
 uniform vec3 uShade;
 uniform vec3 uHorizon;
 uniform vec3 uSunDirection;
-uniform vec2 uAlong;
+uniform vec4 uFrame;
 uniform vec2 uOffset;
-uniform float uCover;
+uniform float uWeather;
+uniform sampler2D uBottom;
+uniform sampler2D uMiddle;
+uniform sampler2D uTop;
 uniform float uFade;
-uniform float uScale;
-uniform float uStretch;
-uniform float uDetail;
+uniform highp sampler3D uCloud;
+uniform int uSteps;
 uniform float uFlash;
+uniform float uSolarCover;
 uniform float uSunClear;
 uniform float uPart;
 uniform vec4 uClear[ CLEARINGS ];
 varying vec3 vDirection;
-${GLSL_NOISE_2D}
 ${GLSL_DITHER}
 ${GLSL_CEILING}
 ${GLSL_SKY_STANDS}
 
-float heaps( vec2 p ) {
-	float sum = skyNoise2( p ) * 0.56 + skyNoise2( p * 2.13 + vec2( 17.3, 5.1 ) ) * 0.29;
-	if ( uDetail > 0.6 ) sum += skyNoise2( p * 4.31 + vec2( 3.7, 29.9 ) ) * 0.15;
-	else sum /= 0.85;
-	return sum;
+// All lengths in cloud-base heights. Bound the travel along grazing rays by
+// intersecting the two spheres instead of projecting onto an infinite plane.
+const float radius = 8.0;
+const float thickness = ${THICKNESS};
+float shell( float altitude, float h ) {
+	float rise = radius * h;
+	return sqrt( rise * rise + altitude * ( 2.0 * radius + altitude ) ) - rise;
+}
+
+// The two pairs hold premultiplied opacity and light before and during a
+// storm. Interpolate between one and two traversals for oblique sightlines.
+vec2 sliceAt( vec4 sampleValue, float extra ) {
+	vec2 layer = mix( sampleValue.rg, sampleValue.ba, uWeather );
+	return layer * ( 1.0 + extra * ( 1.0 - layer.x ) );
 }
 
 void main() {
 	vec3 direction = skyStands( normalize( vDirection ) );
 	float height = direction.y;
-	if ( height <= 0.003 || uCover <= 0.0 ) discard;
+	if ( height <= 0.003 ) discard;
 
-	// Where the view ray meets a flat layer overhead, in layer heights. The small term bends
-	// the layer down towards the horizon, so it meets it instead of running out to infinity.
-	vec2 plane = direction.xz / ( height + 0.07 ) - uOffset;
-	vec2 across = vec2( - uAlong.y, uAlong.x );
-	vec2 p = vec2( dot( plane, uAlong ) / uStretch, dot( plane, across ) ) * ( 1.5 * uScale );
-
-	// As much of the sky as the look asks for: the noise is spread about a half.
-	float threshold = 0.71 - 0.42 * uCover;
-	float towards = max( dot( direction, uSunDirection ), 0.0 );
-	// Where the sun has a disc it stands in a clearing: a layer that never moves must not hide it for good.
-	float density = heaps( p );
-	// The clearing's edge follows the cloud's own grain, or it would be a hole cut with a compass.
-	float ragged = ( density - 0.5 ) * 0.05;
-	density -= 0.32 * uSunClear * smoothstep( 0.94, 0.998, towards + ragged );
-	// So do the moons and planets of this sky.
-	for ( int i = 0; i < CLEARINGS; i ++ ) {
-		density -= 0.32 * uPart * smoothstep( uClear[ i ].w - 0.045, uClear[ i ].w + 0.004, dot( direction, uClear[ i ].xyz ) + ragged );
+	float entry = shell( 1.0, height );
+	float path = shell( 1.0 + thickness, height ) - entry;
+	// X follows the wind, Y runs across it, Z is height within the layer.
+	mat2 frame = mat2( uFrame.xy, uFrame.zw );
+	vec2 travel = direction.xz * frame;
+	vec2 start = travel * entry - uOffset * frame + vec2( 0.21, 0.53 );
+	vec2 span = travel * path;
+	// Shear the column in the wind's frame. These small filaments stay attached
+	// to the cloud as it moves, even where the view grazes its edge.
+	if ( uSteps > 5 ) {
+		vec2 front = start + span * 0.38;
+		start += 0.017 * ( textureLod( uCloud, vec3( front * 9.8, 0.42 ), 0.0 ).rg - vec2( 0.41, 0.70 ) );
 	}
-	float edge = max( fwidth( density ) * 1.5, 0.012 );
-	float body = smoothstep( threshold - edge, threshold + edge, density );
-	if ( body <= 0.0 ) discard;
+	float extra = clamp( path / thickness - 1.0, 0.0, 1.0 );
+	vec2 bottom = sliceAt( texture2D( uBottom, start + span / 6.0 ), extra );
+	vec2 middle = sliceAt( texture2D( uMiddle, start + span * 0.5 ), extra );
+	vec2 top = sliceAt( texture2D( uTop, start + span * ( 5.0 / 6.0 ) ), extra );
+	vec2 result = bottom + ( 1.0 - bottom.x ) * ( middle + ( 1.0 - middle.x ) * top );
+	float body = result.x;
+	if ( body <= 0.001 ) discard;
+	float toward = max( dot( direction, uSunDirection ), 0.0 );
 
-	// Lit where there is less cloud towards the sun, in three flat tones, darker where the heap is deep.
-	float depth = clamp( ( density - threshold ) / 0.22, 0.0, 1.0 );
-	float tone = 1.0 - 0.55 * depth;
-	if ( uDetail > 0.6 ) {
-		vec2 sunward = normalize( uSunDirection.xz );
-		vec2 shift = vec2( dot( sunward, uAlong ) / uStretch, dot( sunward, across ) ) * 0.22;
-		tone = clamp( 0.55 + ( heaps( p ) - heaps( p + shift ) ) * 5.0 - 0.3 * depth, 0.0, 1.0 );
+	// Let the cloud's own edge break up the clearings round slow-moving bodies.
+	float gap = 0.0;
+	if ( uPart > 0.0 ) {
+		float ragged = ( middle.x - 0.45 ) * 0.018;
+		gap = uSunClear * smoothstep( 0.965, 0.998, toward + ragged );
+		for ( int i = 0; i < CLEARINGS; i ++ ) {
+			float nearBody = dot( direction, uClear[ i ].xyz );
+			gap = max( gap, uPart * smoothstep( uClear[ i ].w - 0.026, uClear[ i ].w + 0.003, nearBody + ragged ) );
+		}
 	}
-	float steps = tone * 3.0;
-	tone = ( floor( steps ) + smoothstep( 0.35, 0.65, fract( steps ) ) ) / 3.0;
-	// A silver edge where the sun stands behind.
-	tone = min( 1.0, tone + 0.35 * towards * towards * towards * towards * ( 1.0 - depth ) );
-	vec3 color = mix( uShade, uLit, tone );
-	color += color * ( 0.9 * uFlash );
-
-	// Far clouds sink into the haze at the horizon.
-	float clear = smoothstep( 0.0, 0.26, height );
-	color = mix( uHorizon, color, 0.25 + 0.75 * clear );
-	float alpha = body * smoothstep( 0.003, 0.11, height ) * uFade;
+	// Forward scattering brightens thin sunward edges more than the shaded belly.
+	float light = result.y / body;
+	light += max( light - 0.17, 0.0 ) * 0.66 * pow( toward, 10.0 );
+	vec3 color = mix( uShade, uLit, light ) * ( 1.0 + 0.9 * uFlash );
+	body *= 1.0 - smoothstep( 0.0, 0.8, gap );
+	color = mix( uHorizon, color, 0.19 + 0.81 * smoothstep( 0.0, 0.23, height ) );
+	color *= 1.0 - uSolarCover * vec3( 0.85, 0.82, 0.70 );
+	float alpha = body * smoothstep( 0.003, 0.09, height ) * uFade;
 
 	gl_FragColor = vec4( skyCeiling( max( color, 0.0 ) ), 1.0 );
 	#include <colorspace_fragment>
@@ -121,11 +132,25 @@ void main() {
 
 export interface CloudLayer {
   readonly mesh: THREE.Mesh;
-  /**
-   * Take the cover, colours, size and drift of a look. Uniform writes only. `moving`: the layer
-   * really drifts (it stands still for a visitor who asked for reduced motion).
-   */
-  apply(look: Readonly<SkyLook>, moving: boolean): void;
+  readonly debug: {
+    readonly visible: boolean;
+    readonly steps: number;
+    readonly width: number;
+    readonly bakes: number;
+    readonly layers: number;
+    readonly cover: number;
+    readonly fade: number;
+    readonly driftX: number;
+    readonly driftZ: number;
+    readonly offsetX: number;
+    readonly offsetZ: number;
+    readonly part: number;
+    readonly flash: number;
+  };
+  /** Prepare the first volume of a trip while the sky is clear. */
+  prepare(look: Readonly<SkyLook>): void;
+  /** baseCover is the world's authored cloud cover, before any weather front. */
+  apply(look: Readonly<SkyLook>, moving: boolean, baseCover?: number): void;
   setDetail(detail: number): void;
   /** The layer drifts by the look's speed for the time passed since the last call. */
   setTime(seconds: number): void;
@@ -138,7 +163,8 @@ export interface CloudLayer {
  * the angle round it to keep clear; a `w` above 1 clears nothing). The vectors are read every
  * frame: whoever owns them moves them.
  */
-export function createClouds(clearings: readonly THREE.Vector4[]): CloudLayer {
+export function createClouds(clearings: readonly THREE.Vector4[], renderer: THREE.WebGLRenderer): CloudLayer {
+  const cache = createCloudCache(renderer);
   const geometry = new THREE.BoxGeometry(2, 2, 2);
   const material = new THREE.ShaderMaterial({
     name: 'ZemanisterClouds',
@@ -151,14 +177,12 @@ export function createClouds(clearings: readonly THREE.Vector4[]): CloudLayer {
       uShade: { value: new THREE.Color() },
       uHorizon: { value: new THREE.Color() },
       uSunDirection: { value: SUN_DIRECTION.clone() },
-      uAlong: { value: new THREE.Vector2(1, 0) },
       uOffset: { value: new THREE.Vector2() },
-      uCover: { value: 0 },
       uFade: { value: 1 },
-      uScale: { value: 1 },
-      uStretch: { value: 1 },
-      uDetail: { value: 1 },
+      ...cache.uniforms,
+      uWeather: { value: 0 },
       uFlash: { value: 0 },
+      uSolarCover: SOLAR_COVER,
       uSunClear: { value: 0 },
       // How far the layer parts round the bodies of the sky: 1 standing still, 0 on the move.
       uPart: { value: 1 },
@@ -180,21 +204,39 @@ export function createClouds(clearings: readonly THREE.Vector4[]): CloudLayer {
   mesh.visible = false;
 
   const uniforms = material.uniforms;
-  const along = uniforms.uAlong.value as THREE.Vector2;
   const offset = uniforms.uOffset.value as THREE.Vector2;
   const drift = new THREE.Vector2();
   let last = 0;
-
+  let cover = 0;
   return {
     mesh,
-    apply(look, moving) {
+    prepare(look) {
+      // A flight also prepares every globe it passes, often in the same frame.
+      // Warm the volume once and let the sky actually drawn choose later bakes.
+      if (!cache.width) cache.prepare(look, look.cloudCover);
+    },
+    debug: {
+      get visible() { return mesh.visible; },
+      get steps() { return uniforms.uSteps.value; },
+      get width() { return cache.width; },
+      get bakes() { return cache.bakes; },
+      get layers() { return cache.width ? 3 : 0; },
+      get cover() { return cover; },
+      get fade() { return uniforms.uFade.value; },
+      get driftX() { return drift.x; },
+      get driftZ() { return drift.y; },
+      get offsetX() { return offset.x; },
+      get offsetZ() { return offset.y; },
+      get part() { return uniforms.uPart.value; },
+      get flash() { return uniforms.uFlash.value; },
+    },
+    apply(look, moving, baseCover = look.cloudCover) {
       (uniforms.uLit.value as THREE.Color).copy(look.cloudLit);
       (uniforms.uShade.value as THREE.Color).copy(look.cloudShade);
       (uniforms.uHorizon.value as THREE.Color).copy(look.horizon);
-      uniforms.uCover.value = look.cloudCover;
+      cover = look.cloudCover;
+      uniforms.uWeather.value = THREE.MathUtils.clamp((cover - baseCover) / Math.max(STORM_COVER - baseCover, 1e-6), 0, 1);
       uniforms.uFade.value = look.cloudFade;
-      uniforms.uScale.value = look.cloudScale;
-      uniforms.uStretch.value = Math.max(look.cloudStretch, 0.05);
       drift.copy(look.cloudDrift);
       // A layer on the move hides nothing for good, so it parts for nothing: a clearing that
       // stood still in travelling cloud would be a hole cut with a compass.
@@ -202,13 +244,12 @@ export function createClouds(clearings: readonly THREE.Vector4[]): CloudLayer {
       uniforms.uPart.value = part;
       // An overcast with no disc (a glare only) stays closed.
       uniforms.uSunClear.value = THREE.MathUtils.clamp(look.sunRadius / 0.1, 0, 1) * part;
-      // Clouds stretch along the way they travel; a still layer lies east to west.
-      if (drift.lengthSq() > 1e-6) along.copy(drift).normalize();
-      else along.set(1, 0);
+      if (!moving) drift.set(0, 0);
       mesh.visible = look.cloudCover > 0.002 && look.cloudFade > 0.002;
+      if (mesh.visible) cache.prepare(look, baseCover);
     },
     setDetail(detail) {
-      uniforms.uDetail.value = detail;
+      cache.setDetail(detail, mesh.visible);
     },
     setTime(seconds) {
       // Summed rather than multiplied by the clock: a look that changes speed never makes the layer jump.
@@ -219,6 +260,7 @@ export function createClouds(clearings: readonly THREE.Vector4[]): CloudLayer {
       uniforms.uFlash.value = amount;
     },
     dispose() {
+      cache.dispose();
       geometry.dispose();
       material.dispose();
     },

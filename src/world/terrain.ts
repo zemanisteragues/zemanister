@@ -42,6 +42,7 @@
  * written a quarter of a second after a dig (the system's `update`) and on 'pagehide', and
  * emptied with the records ('activity:records'), whichever world's pack is loaded.
  */
+import { retainMap } from '../render/residency';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type * as THREE from 'three';
 import {
@@ -147,6 +148,29 @@ interface Answers {
   surfaceAt(x: number, z: number): SurfaceKind;
 }
 
+/** The two index ranges share one vertex buffer and every tile boundary. The
+ * terrain group translates its children without scaling or rotation. Use the
+ * nearest point of each tile, with 12 m between the two switching distances. */
+function terrainDetail(quality: GameContext['quality']): THREE.Mesh['onBeforeRender'] {
+  return function (this: THREE.Mesh, _renderer, _scene, camera, geometry) {
+    const full = geometry.userData.fullCount;
+    if (!full) return;
+    const box = geometry.boundingBox!;
+    const view = camera.matrixWorld.elements;
+    const model = this.matrixWorld.elements;
+    const x = view[12] - model[12];
+    const z = view[14] - model[14];
+    const dx = Math.max(0, box.min.x - x, x - box.max.x);
+    const dz = Math.max(0, box.min.z - z, z - box.max.z);
+    const limit = geometry.drawRange.start ? 76 : 88;
+    if (quality.settings.tier === 'low' && dx * dx + dz * dz > limit * limit) {
+      geometry.setDrawRange(full, geometry.index!.count - full);
+    } else {
+      geometry.setDrawRange(0, full);
+    }
+  };
+}
+
 function* raiseField(ctx: GameContext, world: FieldWorldDef, stats: TerrainBuildStats): Generator<void, Ground, void> {
   const spec = worldSpec(world);
   yield;
@@ -208,15 +232,18 @@ function* raiseField(ctx: GameContext, world: FieldWorldDef, stats: TerrainBuild
     // A world that is not shown yet has never been drawn: without this its maps would be
     // sent to the GPU in the first frame after landing there.
     for (const texture of surface.textures) {
+      retainMap(ctx, world.id, texture);
       const sent = performance.now();
       ctx.renderer.initTexture(texture);
       stats.upload += performance.now() - sent;
       yield;
     }
     stats.meshes = surface.object.children.length;
+    const detail = terrainDetail(ctx.quality);
     for (const tile of surface.object.children) {
-      const index = (tile as THREE.Mesh).geometry.getIndex();
-      if (index) stats.triangles += index.count / 3;
+      const geometry = (tile as THREE.Mesh).geometry;
+      if (geometry.userData.fullCount) tile.onBeforeRender = detail;
+      if (geometry.index) stats.triangles += geometry.drawRange.count / 3;
     }
 
     /** Height of the grid surface; the same two triangles per cell as the mesh and the collider. */

@@ -1,8 +1,12 @@
 import { STREAM } from '../contract/stream';
+import { cappedRatio, Resolution } from './resolution';
 import type { EventBus } from './events';
-import type { GameEvents, QualityApi, QualitySettings, QualityTier } from '../types';
+import type { GameEvents, QualityApi, QualitySettings, QualityTier, Sharpness } from '../types';
 
 const STORAGE_KEY = 'zemanister.quality';
+const ADAPTIVE_KEY = 'zemanister.adaptive';
+const SHARPNESS_KEY = 'zemanister.sharpness';
+const SHADOW_SIZE = { high: 2048, medium: 1536, low: 1024 };
 
 const TIERS: Record<QualityTier, Omit<QualitySettings, 'tier' | 'pixelRatio'> & { maxPixelRatio: number }> = {
   low: { maxPixelRatio: 1, shadows: false, shadowMapSize: 1024, bloom: false, detail: 0.35 },
@@ -37,14 +41,20 @@ function isTier(value: unknown): value is QualityTier {
   return value === 'low' || value === 'medium' || value === 'high';
 }
 
-function resolve(tier: QualityTier): QualitySettings {
+function resolve(tier: QualityTier, adaptive: boolean): QualitySettings {
   const { maxPixelRatio, ...rest } = TIERS[tier];
+  if (adaptive) rest.shadowMapSize = SHADOW_SIZE[tier];
   return { tier, pixelRatio: Math.min(window.devicePixelRatio || 1, maxPixelRatio), ...rest };
 }
 
 export class Quality implements QualityApi {
   readonly settings: QualitySettings;
   pinned = false;
+  adaptive = true;
+  sharpness: Sharpness = 2;
+  readonly resolution = new Resolution();
+  get scale(): number { return this.adaptive ? this.resolution.scale : 1; }
+  get pressure(): boolean { return this.adaptive && this.resolution.pressure; }
 
   /** Steps the watchdog has taken off the stream's reach on this tier: 0 … REACH_STEPS. */
   private level = 0;
@@ -65,6 +75,9 @@ export class Quality implements QualityApi {
     let stored: string | null = null;
     try {
       stored = localStorage.getItem(STORAGE_KEY);
+      this.adaptive = localStorage.getItem(ADAPTIVE_KEY) !== '0';
+      const value = localStorage.getItem(SHARPNESS_KEY);
+      if (value === '0' || value === '1') this.sharpness = value === '0' ? 0 : 1;
     } catch {
       /* storage unavailable */
     }
@@ -76,7 +89,35 @@ export class Quality implements QualityApi {
       tier = stored;
       this.pinned = true;
     }
-    this.settings = resolve(tier);
+    if (params.has('adaptive')) this.adaptive = params.get('adaptive') !== '0';
+    this.settings = resolve(tier, this.adaptive);
+  }
+
+  setAdaptive(on: boolean): void {
+    if (this.adaptive === on) return;
+    this.adaptive = on;
+    try {
+      localStorage.setItem(ADAPTIVE_KEY, on ? '1' : '0');
+    } catch { /* storage unavailable */ }
+    this.set(this.settings.tier, false);
+  }
+
+  /** The display filter reads this directly. No tier event or world rebuild. */
+  setSharpness(value: Sharpness): void {
+    this.sharpness = value;
+    try {
+      localStorage.setItem(SHARPNESS_KEY, String(value));
+    } catch { /* storage unavailable */ }
+  }
+
+  /** Only a true tier change rebuilds world detail. Resolution steps resize buffers alone. */
+  viewport(width: number, height: number): number {
+    const tier = this.settings.tier;
+    const native = Math.min(window.devicePixelRatio || 1, TIERS[tier].maxPixelRatio);
+    const base = this.adaptive ? cappedRatio(width, height, native, tier) : native;
+    this.resolution.viewport(native, base);
+    const ratio = Math.min(native, base * this.scale);
+    return this.settings.pixelRatio = ratio;
   }
 
   /**
@@ -102,7 +143,8 @@ export class Quality implements QualityApi {
   }
 
   set(tier: QualityTier, pinned = true): void {
-    Object.assign(this.settings, resolve(tier));
+    this.resolution.reset();
+    Object.assign(this.settings, resolve(tier, this.adaptive));
     // Every tier starts at its full reach: what it costs is not what the last one cost.
     this.level = 0;
     this.calm = 0;

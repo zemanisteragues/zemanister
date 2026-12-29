@@ -124,6 +124,10 @@ export interface TileCutter {
  * above is what joins the fine ground to the merged plain without a crack: both sides of the
  * join use the same vertices, and a vertex is bent the same whoever draws it.
  *
+ * A dense curved world also gets a second index range for distant tiles. Away
+ * from the camera, two-cell triangles can follow the bend where the underlying
+ * ground is flat. Keep all full-resolution border vertices on both ranges.
+ *
  * `heights` are the field's own (row-major: index = iz * verts + ix), read and never written.
  */
 export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCutter {
@@ -137,6 +141,17 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
   /** The world ends in its own curve (TerrainField.edge): its radius and the fall of its rim; null on any other. */
   const curve = grid.edge;
   const fineSq = curve ? (curve.radius + FINE_FROM) ** 2 : Infinity;
+  const withLod = curve !== null && cells >= 384;
+  const tileSide = tileCells + 1;
+  const tileVerts = tileSide * tileSide;
+  const coarse = new Uint8Array(withLod ? tileVerts : 0);
+  let far = false;
+  let originX = 0;
+  let originZ = 0;
+  const mark = (x: number, z: number) => {
+    if (far) coarse[(z - originZ) * tileSide + x - originX] = 1;
+    else used[z * verts + x] = 1;
+  };
 
   // Pass 1: the triangles ("leaves"), tile by tile, and every grid vertex one of them uses.
   // The leaf arrays are lent by whoever runs the passes: `all` lends the whole grid's,
@@ -175,20 +190,21 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
     return true;
   };
 
-  const pastFine = (ix: number, iz: number): boolean => {
+  const beyond = (ix: number, iz: number, radiusSq: number): boolean => {
     const x = ix * cellSize - half;
     const z = iz * cellSize - half;
-    return x * x + z * z > fineSq;
+    return x * x + z * z > radiusSq;
   };
   /**
    * Does the triangle reach past where a curve world's ground is drawn fine? The point of a
    * triangle furthest from the centre is one of its corners, so one that does not lies wholly inside.
    */
   const reachesEdge = (x: number, z: number, leg: number, upper: boolean): boolean =>
-    pastFine(x + leg, z) || pastFine(x, z + leg) || (upper ? pastFine(x + leg, z + leg) : pastFine(x, z));
+    beyond(x + leg, z, fineSq) || beyond(x, z + leg, fineSq) ||
+    (upper ? beyond(x + leg, z + leg, fineSq) : beyond(x, z, fineSq));
 
   const visit = (x: number, z: number, leg: number, upper: boolean): void => {
-    if (leg > 1 && ((curve !== null && reachesEdge(x, z, leg, upper)) || !isFlat(x, z, leg, upper))) {
+    if (leg > 1 && ((curve !== null && (!far || leg > 2) && reachesEdge(x, z, leg, upper)) || !isFlat(x, z, leg, upper))) {
       const h = leg >> 1;
       if (upper) {
         visit(x + h, z + h, h, true);
@@ -207,9 +223,9 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
     leafZ[leaves] = z;
     leafShape[leaves++] = upper ? leg | 8 : leg;
     // Lower: the corner at (x, z) and the two ends of the diagonal. Upper: the far corner and the same two.
-    used[(upper ? z + leg : z) * verts + (upper ? x + leg : x)] = 1;
-    used[(z + leg) * verts + x] = 1;
-    used[z * verts + x + leg] = 1;
+    mark(upper ? x + leg : x, upper ? z + leg : z);
+    mark(x, z + leg);
+    mark(x + leg, z);
   };
 
   /** Pass 1 for the tile at (tx, tz): its leaves are added to those in hand, their vertices marked in `used`. */
@@ -227,11 +243,9 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
   };
 
   // Pass 2: one geometry per tile, with its own compact vertex list.
-  const tileSide = tileCells + 1;
-  const tileVerts = tileSide * tileSide;
   const positions = new Float32Array(tileVerts * 3);
   const normals = new Int8Array(tileVerts * 3);
-  const indices = new Uint16Array(tileCells * tileCells * 6);
+  const indices = new Uint16Array(tileCells * tileCells * (withLod ? 12 : 6));
   // A vertex's number in the tile in hand, and the tile it was given for (`tileStamp`), both
   // kept by the vertex's place in the tile. A tile's leaves use no vertex outside it.
   const localOf = new Uint16Array(tileVerts);
@@ -243,9 +257,6 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
   let vertexCount = 0;
   let indexCount = 0;
   let tileStamp = 0;
-  /** The grid vertex the tile in hand begins at. */
-  let originX = 0;
-  let originZ = 0;
   let minY = 0;
   let maxY = 0;
 
@@ -263,7 +274,7 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
     const low = curve ? height - worldDrop(Math.hypot(x, z) - curve.radius, curve.fall) : height;
     if (low < minY) minY = low;
     if (height > maxY) maxY = height;
-    // Smooth normals: the lighting is flat-shaded from the faces, these only steer the shadow bias.
+    // The smooth normals steer shadow bias and the direction of erosion between flat-lit facets.
     const left = ix > 0 ? -1 : 0;
     const right = ix < verts - 1 ? 1 : 0;
     const up = iz > 0 ? -verts : 0;
@@ -291,7 +302,14 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
     for (let k = 0; k < leg; k++) {
       const ix = fromX + stepX * k;
       const iz = fromZ + stepZ * k;
-      if (k > 0 && used[iz * verts + ix] === 0) continue;
+      if (k > 0) {
+        const x = ix - originX;
+        const z = iz - originZ;
+        // Blocks past rimEnd can be absent inside a tile. Preserve the outer
+        // silhouette there exactly as on an edge shared with another tile.
+        const inside = far && x > 0 && z > 0 && x < tileCells && z < tileCells && !beyond(ix, iz, endSq);
+        if (inside ? !coarse[z * tileSide + x] : !used[iz * verts + ix]) continue;
+      }
       outlineX[count] = ix;
       outlineZ[count] = iz;
       outlineVertex[count++] = vertexAt(ix, iz);
@@ -357,10 +375,27 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
       emit(leafX[leaf], leafZ[leaf], leafShape[leaf] & 7, leafShape[leaf] >= 8);
     }
 
+    const full = indexCount;
+    if (withLod && (reachesEdge(originX, originZ, tileCells, false) || reachesEdge(originX, originZ, tileCells, true))) {
+      // The full cut is already emitted. A coarser traversal can only merge
+      // siblings, so its leaves fit in this tile's old slice. Keep the detailed
+      // marks untouched for later tiles, recuts, and every shared border.
+      far = true;
+      coarse.fill(0);
+      leaves = from;
+      cutTile(originX / tileCells, originZ / tileCells);
+      for (let leaf = from; leaf < leaves; leaf++) {
+        emit(leafX[leaf], leafZ[leaf], leafShape[leaf] & 7, leafShape[leaf] >= 8);
+      }
+      if (indexCount - full >= full) indexCount = full;
+      far = false;
+    }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions.slice(0, vertexCount * 3), 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(normals.slice(0, vertexCount * 3), 3, true));
     geometry.setIndex(new THREE.BufferAttribute(indices.slice(0, indexCount), 1));
+    geometry.setDrawRange(0, full);
+    if (indexCount > full) geometry.userData.fullCount = full;
     const x0 = (tile % tilesPerSide) * tileCells * cellSize - half;
     const z0 = Math.floor(tile / tilesPerSide) * tileCells * cellSize - half;
     const span = tileCells * cellSize;

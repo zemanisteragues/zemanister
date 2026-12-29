@@ -75,8 +75,8 @@
 .check-count {
   flex: none;
   color: var(--accent-2);
-  font: 600 9.5px/1 var(--font-mono);
-  letter-spacing: 0.12em;
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.02em;
   text-transform: uppercase;
 }
 
@@ -220,8 +220,8 @@
   top: 16px;
   right: 20px;
   color: var(--muted);
-  font: 600 10.5px/1.2 var(--font-mono);
-  letter-spacing: 0.16em;
+  font: 600 11px/1.2 var(--font-mono);
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
@@ -249,7 +249,7 @@
   .is-top .card[data-kind='card'][data-check] .card-body::after {
     top: 9px;
     right: 14px;
-    font-size: 9.5px;
+    font-size: 10px;
   }
 }
 

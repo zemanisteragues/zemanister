@@ -53,13 +53,17 @@ export function swellAt(x: number, z: number): number {
   return swellHeight(x, z, swellClock.time);
 }
 
-const f = (value: number): string => value.toFixed(5);
+// Keep phase aligned with physics even on worlds thousands of metres from the origin.
+const f = (value: number): string => value.toFixed(9);
+const vector = (w: Wave): string => `vec2(${f(w.dx * w.k)}, ${f(w.dz * w.k)})`;
+const phase = (w: Wave): string => `dot(p, ${vector(w)}) + ${f(w.omega)} * t + ${f(w.phase)}`;
 
-/** `float zemanisterSwell(vec2 p, float t)`: the same sum as `swellHeight`. */
+/** Height in the vertex stage and its analytic gradient for shading between distant grid points. */
 export const SWELL_GLSL = /* glsl */ `
 float zemanisterSwell(vec2 p, float t) {
-  return ${WAVES.map(
-    (w) => `${f(w.amp)} * sin(dot(p, vec2(${f(w.dx * w.k)}, ${f(w.dz * w.k)})) + ${f(w.omega)} * t + ${f(w.phase)})`,
-  ).join('\n    + ')};
+  return ${WAVES.map((w) => `${f(w.amp)} * sin(${phase(w)})`).join('\n    + ')};
+}
+vec2 zemanisterSlope(vec2 p, float t) {
+  return ${WAVES.map((w) => `${vector(w)} * ${f(w.amp)} * cos(${phase(w)})`).join('\n    + ')};
 }
 `;

@@ -4,7 +4,7 @@
  * All of it is pooled: fixed-size buffers written in place, nothing allocated per frame.
  *
  * All of it lies in the world, so all of it is drawn bent with the world (src/render/bend.ts):
- * the dust and the ribbons by their own shaders below, the contact shadow by three's. And when
+ * the dust, ribbons and lit contact shadow all using the same bend uniform. And when
  * the rover is carried round a world that ends in its own curve, all of it goes with the rover
  * (`shift`): the tracks still run out from under the wheels and the dust still hangs behind.
  */
@@ -24,8 +24,9 @@ const PUFF_DRAG = 1.9;
 /** How far the sunlit crown of a puff is paled: on the dust's own colour it would vanish against the ground. */
 const PUFF_PALE = 0.45;
 
-const TRACK_SEGMENTS = 150;
-const TRACK_LIFE = 11;
+// A wheel retains its last 320 prints, even while parked. The moving end
+// updates only the spans it touched, independent of this history length.
+const TRACK_SEGMENTS = 320;
 const TRAIL_SEGMENTS = 30;
 const TRAIL_LIFE = 0.24;
 
@@ -124,7 +125,7 @@ const RIBBON_VERTEX = /* glsl */ `
   #include <fog_pars_vertex>
   ${BEND_PARS}
   void main() {
-    float age = (uTime - aInfo.x) / uLife;
+    float age = uLife > 0.0 ? (uTime - aInfo.x) / uLife : 0.0;
     vAlpha = aInfo.y * clamp((1.0 - age) / uFade, 0.0, 1.0);
     vUv = aInfo.zw;
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
@@ -183,6 +184,8 @@ class Ribbons {
   private readonly cursor: Int32Array;
   private readonly live: Uint8Array;
   private readonly anchor: Float32Array;
+  private readonly spans: { first: number; end: number; xyz: {start:number;count:number}; data: {start:number;count:number} }[];
+  private whole = true;
   private dirty = false;
 
   constructor(
@@ -191,10 +194,22 @@ class Ribbons {
     style: RibbonStyle,
   ) {
     const quads = count * segments;
+    this.spans = Array.from({length: count}, () => ({
+      first: Infinity, end: 0, xyz: {start:0, count:0}, data: {start:0, count:0},
+    }));
     this.position = new THREE.BufferAttribute(new Float32Array(quads * 4 * 3), 3);
     this.info = new THREE.BufferAttribute(new Float32Array(quads * 4 * 4), 4);
     this.position.setUsage(THREE.DynamicDrawUsage);
     this.info.setUsage(THREE.DynamicDrawUsage);
+    // A hidden mesh may miss a frame. Retain every dirty span until an upload
+    // really took place. Both attributes are sent together on the same draw.
+    this.info.onUpload(() => {
+      this.whole = false;
+      for (let i=0; i<this.spans.length; i++) {
+        this.spans[i].first = Infinity;
+        this.spans[i].end = 0;
+      }
+    });
     const index = new Uint16Array(quads * 6);
     for (let q = 0; q < quads; q++) {
       const v = q * 4;
@@ -273,6 +288,9 @@ class Ribbons {
     const along = A[a + 8] + distance;
 
     const v = (r * this.segments + this.cursor[r]) * 4;
+    const span = this.spans[r];
+    span.first = Math.min(span.first,v);
+    span.end = Math.max(span.end,v+4);
     const position = this.position;
     const info = this.info;
     position.setXYZ(v, A[a], A[a + 1], A[a + 2]);
@@ -307,6 +325,7 @@ class Ribbons {
     (this.position.array as Float32Array).fill(0);
     (this.info.array as Float32Array).fill(0);
     this.live.fill(0);
+    this.whole = true;
     this.dirty = true;
   }
 
@@ -328,12 +347,27 @@ class Ribbons {
       A[a + 3] += dx;
       A[a + 5] += dz;
     }
+    this.whole = true;
     this.dirty = true;
   }
 
   flush(time: number): void {
     this.material.uniforms.uTime.value = time;
     if (!this.dirty) return;
+    this.position.clearUpdateRanges();
+    this.info.clearUpdateRanges();
+    if (!this.whole) {
+      for (let i=0; i<this.spans.length; i++) {
+        const {first,end,xyz,data} = this.spans[i];
+        if (end <= first) continue;
+        xyz.start = first * 3;
+        xyz.count = (end-first)*3;
+        data.start = first * 4;
+        data.count = (end-first)*4;
+        this.position.updateRanges.push(xyz);
+        this.info.updateRanges.push(data);
+      }
+    }
     this.position.needsUpdate = true;
     this.info.needsUpdate = true;
     this.dirty = false;
@@ -370,25 +404,46 @@ class Ribbons {
   }
 }
 
-/** Soft round alpha falloff for the contact shadow. */
-function blobTexture(): THREE.DataTexture {
-  const size = 32;
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = (x + 0.5) / size - 0.5;
-      const dy = (y + 0.5) / size - 0.5;
-      const d = Math.min(1, Math.sqrt(dx * dx + dy * dy) * 2);
-      const alpha = (1 - d * d) ** 2;
-      data.set([255, 255, 255, Math.round(alpha * 255)], (y * size + x) * 4);
-    }
+/**
+ * The patch under the rover extends aft by half a length to catch light from the
+ * boosters. With premultiplied blending the shadow takes away the same amount of
+ * light as before, then the jets add theirs, all in the one draw. Local +Z is aft.
+ */
+const CONTACT_VERTEX = /* glsl */ `
+  varying vec2 vPatch;
+  #include <fog_pars_vertex>
+  ${BEND_PARS}
+  void main() {
+    vPatch = position.xz;
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * zemanisterBent(mvPosition);
+    #include <fog_vertex>
   }
-  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
-}
+`;
+
+const CONTACT_FRAGMENT = /* glsl */ `
+  uniform vec3 uInk;
+  uniform vec3 uBoostSpill;
+  uniform vec3 uHopSpill;
+  uniform float uOpacity;
+  uniform float uStrength;
+  varying vec2 vPatch;
+  #include <fog_pars_fragment>
+  float pool(vec2 p) {
+    float weight = max(0.0, 1.0 - dot(p, p));
+    return weight * weight;
+  }
+  void main() {
+    gl_FragColor = vec4(uInk, pool(vPatch * 2.0) * uOpacity);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+    float rear = pool((vPatch - vec2(0.0, 0.55)) * vec2(2.6, 2.33));
+    float belly = pool(vPatch * vec2(2.16, 2.48));
+    vec3 reflected = 0.29 * rear * uBoostSpill + 0.38 * belly * uHopSpill;
+    gl_FragColor.rgb = gl_FragColor.rgb * gl_FragColor.a + reflected * uStrength;
+  }
+`;
 
 export class RoverEffects {
   private readonly ctx: GameContext;
@@ -416,8 +471,7 @@ export class RoverEffects {
   private foamUntil = 0;
 
   private readonly blob: THREE.Mesh;
-  private readonly blobMaterial: THREE.MeshBasicMaterial;
-  private readonly blobMap: THREE.DataTexture;
+  private readonly blobMaterial: THREE.ShaderMaterial;
 
   private time = 0;
   /** How fast a puff falls, m/s²: follows the world (see `setWorld`). */
@@ -425,7 +479,7 @@ export class RoverEffects {
   /** Put away with the rover (see `setHidden`). */
   private hidden = false;
 
-  constructor(ctx: GameContext) {
+  constructor(ctx: GameContext, boostSpill: THREE.Color, hopSpill: THREE.Color) {
     this.ctx = ctx;
 
     const quad = new THREE.InstancedBufferGeometry();
@@ -464,7 +518,7 @@ export class RoverEffects {
     this.tracks = new Ribbons(WHEEL_COUNT, TRACK_SEGMENTS, {
       color: TRACK_INK.clone(),
       opacity: 0.34,
-      life: TRACK_LIFE,
+      life: 0,
       fade: 0.45,
       tread: true,
       additive: false,
@@ -490,21 +544,30 @@ export class RoverEffects {
     this.foam.mesh.name = 'rover-wake';
     this.foam.mesh.visible = false;
 
-    this.blobMap = blobTexture();
-    // One of three's own materials: it is bent with every other by the shader library (src/render/bend.ts).
-    this.blobMaterial = new THREE.MeshBasicMaterial({
-      color: SHADOW_INK,
-      map: this.blobMap,
+    this.blobMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+        zemanisterBend: BEND_UNIFORM,
+        uInk: { value: SHADOW_INK.clone() },
+        uBoostSpill: { value: boostSpill },
+        uHopSpill: { value: hopSpill },
+        uOpacity: { value: 0 },
+        uStrength: { value: 0 },
+      },
+      vertexShader: CONTACT_VERTEX,
+      fragmentShader: CONTACT_FRAGMENT,
       transparent: true,
+      premultipliedAlpha: true,
       depthWrite: false,
-      opacity: 0,
+      fog: true,
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -6,
     });
     // Cut into strips both ways: bent corner by corner, a single quad would lie flat across
     // ground that curves away under it, and its middle would sink into the world's curve.
-    this.blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, BLOB_CUTS, BLOB_CUTS).rotateX(-Math.PI / 2), this.blobMaterial);
+    const patch = new THREE.PlaneGeometry(1, 1.5, BLOB_CUTS, BLOB_CUTS * 1.5).rotateX(-Math.PI / 2).translate(0, 0, 0.25);
+    this.blob = new THREE.Mesh(patch, this.blobMaterial);
     this.blob.renderOrder = 2;
     this.blob.name = 'rover-contact-shadow';
     // It goes wherever the rover goes, in the same step: the far-cull, which judges a thing
@@ -527,7 +590,7 @@ export class RoverEffects {
     (uniforms.uShade.value as THREE.Color).copy(dust);
     (uniforms.uLit.value as THREE.Color).copy(dust).lerp(castOf(PUFF_WHITE, dust, _ink), PUFF_PALE);
     this.tracks.setColor(castOf(TRACK_INK, dust, _ink));
-    castOf(SHADOW_INK, dust, this.blobMaterial.color);
+    castOf(SHADOW_INK, dust, this.blobMaterial.uniforms.uInk.value);
     this.puffGravity = Math.abs(world.gravity) * PUFF_WEIGHT;
     this.clear();
   }
@@ -826,7 +889,8 @@ export class RoverEffects {
     const opacity = base * Math.max(0, 1 - lift / 5);
     this.blob.visible = opacity > 0.01;
     if (!this.blob.visible) return;
-    this.blobMaterial.opacity = opacity;
+    this.blobMaterial.uniforms.uOpacity.value = opacity;
+    this.blobMaterial.uniforms.uStrength.value = Math.max(0, 1 - lift / 2) ** 2;
     this.blob.position.set(x, groundY + 0.035, z);
     _quat.setFromUnitVectors(UP, normal);
     this.blob.quaternion.copy(_quat).multiply(_yaw.setFromAxisAngle(UP, heading));
@@ -900,7 +964,6 @@ export class RoverEffects {
     this.blob.removeFromParent();
     this.blob.geometry.dispose();
     this.blobMaterial.dispose();
-    this.blobMap.dispose();
   }
 
   private stepPuffs(dt: number): void {

@@ -12,6 +12,11 @@
 import type { WorldSkyDef } from '../../contract/sky';
 
 export const SKY: WorldSkyDef = {
+  atmosphere: {
+    molecular: [0.011, 0.06, 0.235], aerosol: [0.01, 0.024, 0.053],
+    forward: 0.69, sunlight: 1.65, amount: 0.44,
+  },
+  grade: { exposure: 0.035, contrast: 0.18, saturation: 1.08, temperature: -0.014 },
   top: '#0b1f6a',
   mid: '#1f4fb0',
   horizon: '#7fa8e0',

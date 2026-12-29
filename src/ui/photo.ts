@@ -584,7 +584,7 @@ export function createPhotoMode(ctx: GameContext, options: PhotoOptions): PhotoM
     // Not over anything else that has the screen, not while the rover is put away, and not
     // before there is a rover and a camera to turn round it. (A played trip is the rover's own
     // picture: photo mode pauses it like the rest of the game.)
-    if (!options.allowed() || !rig || !vehicle || vehicle.stowed) return false;
+    if (!options.allowed() || !rig || !vehicle || vehicle.stowed || ctx.expedition?.inside) return false;
     if (ctx.state.paused || ctx.state.cinematic || ctx.state.transit || (ctx.worlds.travelling && ctx.flight?.way == null)) return false;
 
     on = true;

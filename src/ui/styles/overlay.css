@@ -50,7 +50,7 @@
 
 .modal.is-on {
   display: flex;
-  animation: modal-in 0.32s var(--ease-out) both;
+  animation: modal-in 0.32s var(--ease-out);
 }
 
 /* The dialog itself only takes focus so a screen reader starts at its title. */
@@ -61,7 +61,7 @@
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: translateY(12px) scale(0.985);
+    transform: translateY(12px);
   }
 }
 
@@ -78,8 +78,8 @@
 .modal-kicker {
   margin-bottom: 7px;
   color: var(--accent-2);
-  font: 600 10.5px/1 var(--font-mono);
-  letter-spacing: 0.2em;
+  font: 600 12px/1 var(--font-mono);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
@@ -110,8 +110,8 @@
 .modal-h {
   margin-bottom: 12px;
   color: var(--muted);
-  font: 600 10.5px/1 var(--font-mono);
-  letter-spacing: 0.2em;
+  font: 600 12px/1 var(--font-mono);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
@@ -140,7 +140,8 @@
   min-height: 26px;
   padding: 2px 0;
   border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
-  font-size: 13.5px;
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .binds .bind:first-child {
@@ -313,8 +314,8 @@
 .travel-h {
   margin-bottom: 7px;
   color: var(--muted);
-  font: 600 9.5px/1 var(--font-mono);
-  letter-spacing: 0.18em;
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
@@ -386,8 +387,8 @@
   min-width: 0;
   overflow: hidden;
   color: var(--zone);
-  font: 600 9.5px/1.3 var(--font-mono);
-  letter-spacing: 0.14em;
+  font: 600 11px/1.3 var(--font-mono);
+  letter-spacing: 0.04em;
   text-overflow: ellipsis;
   text-transform: uppercase;
   white-space: nowrap;
@@ -399,7 +400,7 @@
   align-items: center;
   gap: 5px;
   color: var(--ink-soft);
-  font: 600 10.5px/1.3 var(--font-mono);
+  font: 600 11px/1.3 var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -420,8 +421,8 @@
   border-radius: 5px;
   background: var(--ink);
   color: var(--bg);
-  font: 700 8.5px/1 var(--font-mono);
-  letter-spacing: 0.1em;
+  font: 700 10px/1 var(--font-mono);
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -489,8 +490,8 @@
 .travel-waking {
   flex: none;
   color: var(--muted);
-  font: 600 9px/1.3 var(--font-mono);
-  letter-spacing: 0.14em;
+  font: 600 10px/1.3 var(--font-mono);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
@@ -786,8 +787,8 @@
   border-radius: 8px;
   background: var(--bg);
   color: var(--muted);
-  font: 700 8.5px/1 var(--font-mono);
-  letter-spacing: 0.1em;
+  font: 700 10px/1 var(--font-mono);
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
   transform: translateX(-50%);
@@ -861,17 +862,17 @@
 .wp-chapter-title {
   max-width: 100%;
   color: var(--world);
-  font: 600 8.5px/1.3 var(--font-mono);
-  letter-spacing: 0.05em;
+  font: 700 9px/1.3 var(--font-mono);
+  letter-spacing: 0.01em;
   text-transform: uppercase;
   text-wrap: balance;
 }
 
 /* Under a bead the mark has a column's width, and neighbours either side. */
 .wp-chapter .tag-placeholder {
-  padding: 2px 3px 1px;
-  font-size: 7.5px;
-  letter-spacing: 0.04em;
+  padding: 2px 2px 1px;
+  font-size: 8px;
+  letter-spacing: normal;
 }
 
 /* The lines of the bead in focus, at reading size, with what can be done about it. */
@@ -908,8 +909,8 @@
 
 .wd-state {
   color: var(--accent-2);
-  font: 600 10.5px/1.3 var(--font-mono);
-  letter-spacing: 0.16em;
+  font: 600 12px/1.3 var(--font-mono);
+  letter-spacing: 0.07em;
   text-transform: uppercase;
 }
 
@@ -956,8 +957,8 @@
 
 .wd-chapter-k {
   color: var(--muted);
-  font: 600 9.5px/1.3 var(--font-mono);
-  letter-spacing: 0.18em;
+  font: 600 11px/1.3 var(--font-mono);
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
@@ -1023,8 +1024,8 @@
   border-radius: 999px;
   background: var(--glass-solid);
   box-shadow: var(--shadow);
-  font: 600 10.5px/1 var(--font-mono);
-  letter-spacing: 0.2em;
+  font: 600 12px/1 var(--font-mono);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   transform: translate(-50%, -50%);
   pointer-events: none;
@@ -1247,8 +1248,8 @@
 
 .rec-sub {
   color: var(--zone);
-  font: 600 9.5px/1.3 var(--font-mono);
-  letter-spacing: 0.14em;
+  font: 600 11px/1.3 var(--font-mono);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
@@ -1296,7 +1297,7 @@
 .rec-marks,
 .rec-plays {
   color: var(--muted);
-  font: 500 10.5px/1.4 var(--font-mono);
+  font: 600 11px/1.4 var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1525,14 +1526,14 @@
   }
 
   .wp-chapter-title {
-    font-size: 9.5px;
-    letter-spacing: 0.12em;
+    font-size: 11px;
+    letter-spacing: 0.04em;
   }
 
   .wp-chapter .tag-placeholder {
     padding: 2px 5px 1px;
-    font-size: 8.5px;
-    letter-spacing: 0.1em;
+    font-size: 10px;
+    letter-spacing: 0.02em;
   }
 
   /* Each bead has said it all: the panel keeps the name, the state and the buttons, and stays

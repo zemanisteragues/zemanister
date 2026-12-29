@@ -13,7 +13,7 @@
  *  - Nothing is painted under the horizon. A world with no ground builds a real deck far below
  *    that fades into the fog colour.
  *  - Sky colours are drawn without tone mapping: keep every sky colour at or under '#e0' per
- *    channel (0.75 linear), or it blooms.
+ *    channel (0.75 linear) to stay clear of the default bloom knee.
  *
  * Pure data: nothing here needs WebGL or three.
  */
@@ -22,12 +22,27 @@ import type { WorldId } from './ids';
 /** '#rrggbb' (sRGB), or [r, g, b] in linear light: above 1 is HDR and blooms. */
 export type SkyColor = string | readonly [number, number, number];
 
+/** Vertical optical depths in RGB, the forward scattering coefficient of the
+ * suspended particles, the incident light level and the share of sky from air. */
+export interface AtmosphereDef {
+  molecular: readonly [number, number, number];
+  aerosol: readonly [number, number, number];
+  forward: number;
+  sunlight: number;
+  amount: number;
+}
+
 /**
  * One world's look. Whatever is left out takes the default written beside it. The values blend
  * linearly between two looks, except: haze distances blend as densities, star brightness as a
  * ratio, and `meteors` and `lightning` switch half way.
  */
 export interface SkyLookDef {
+  /** Atmospheric scattering above the horizon. Omit in vacuum. */
+  atmosphere?: AtmosphereDef;
+  /** Final image adjustments. Exposure in stops, contrast around mid-grey, saturation
+   * multiplier and a warm (+) or cool (−) shift concentrated in the midtones. */
+  grade?: { exposure: number; contrast: number; saturation: number; temperature: number };
   /** The gradient: zenith, a third of the way up, the horizon, and the one flat colour under the horizon. */
   top: SkyColor;
   mid: SkyColor;
@@ -113,7 +128,7 @@ export interface SkyLookDef {
    */
   lightning?: boolean;
 
-  /** Bloom: what is bright enough to glow (default 0.95) and how strongly it is added back (default 0.9). */
+  /** Midpoint of the soft bloom threshold (default 0.95) and strength of the glow (default 0.9). */
   bloomThreshold?: number;
   bloomStrength?: number;
 

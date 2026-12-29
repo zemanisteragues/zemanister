@@ -20,7 +20,9 @@
  * The layout follows `site.ground`, whichever world that is; the colours of lamps and studs
  * and the spacing of the lamps are the caller's to choose (WayfindingStyle).
  */
+import { retainMap } from '../../render/residency';
 import * as THREE from 'three';
+import { InkTexture } from '../../render/lettering';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { FONTS, PALETTE, ZONES, type ZoneDef } from '../../config';
 import { holo } from '../materials';
@@ -721,6 +723,7 @@ export function createWayfinding(
     const slots: { u: number; v: number; w: number; h: number }[] = [];
     let column = 0;
     let cursor = 0;
+    let tallest = 0;
     for (const sign of signs) {
       const h = Math.floor(PLATES[sign.rows.length - 1].cell[1] * texel);
       if (cursor + h > limit) {
@@ -729,16 +732,16 @@ export function createWayfinding(
       }
       slots.push({ u: column * columnWidth, v: cursor, w: columnWidth, h });
       cursor += h;
+      tallest = Math.max(tallest, cursor);
     }
+    // WebGL2 mipmaps support exact dimensions. Keep all the lettering and
+    // drop empty power-of-two padding from both the canvas and its GPU copy.
     const canvas = document.createElement('canvas');
-    canvas.width = THREE.MathUtils.ceilPowerOfTwo((column + 1) * columnWidth);
-    canvas.height = column > 0 ? limit : THREE.MathUtils.ceilPowerOfTwo(cursor);
+    canvas.width = (column + 1) * columnWidth;
+    canvas.height = tallest;
     const g = canvas.getContext('2d');
-    const texture = bin.own(new THREE.CanvasTexture(canvas));
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 8;
-    texture.generateMipmaps = true;
-    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    const texture = bin.own(new InkTexture(canvas));
+    retainMap(ctx, site.ground.world, texture);
     const faceMaterial = bin.own(makeTextMaterial(texture, { transparent: false, decal: true }));
 
     const faces = new Mold();

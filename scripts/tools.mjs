@@ -151,7 +151,7 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('#open-tools').tap();
   const actual = await page.locator('[data-tool]').evaluateAll((els) => els.map((e) => e.dataset.tool).sort());
-  assert.deepEqual(actual, ['album', 'demos', 'garage', 'hunt', 'music', 'route', 'weather']);
+  assert.deepEqual(actual, ['album', 'archive', 'demos', 'expedition', 'garage', 'hunt', 'music', 'route', 'weather']);
   await snap('tools');
   // The first visible button in the menu is Close. Both tab directions must wrap
   // inside the dialog instead of reaching the paused driving controls underneath.

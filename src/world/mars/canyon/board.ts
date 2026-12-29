@@ -6,6 +6,7 @@
  * after a run it shows that run instead, and how it compares with the best before it.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS, PALETTE } from '../../../config';
 import type { Medal } from '../../../types';
 
@@ -93,9 +94,7 @@ export function makeRunBoard(accent: string, checkpoints: number): RunBoard {
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   let shown = '';
 
   const draw = (data: BoardData): void => {

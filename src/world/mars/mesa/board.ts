@@ -5,6 +5,7 @@
  * One canvas, redrawn only when what it shows changes.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS, PALETTE } from '../../../config';
 import type { Medal } from '../../../types';
 
@@ -77,9 +78,7 @@ export function makeLeapBoard(accent: string): LeapBoard {
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   let shown = '';
 
   const draw = (data: LeapBoardData): void => {

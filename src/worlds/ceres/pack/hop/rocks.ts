@@ -5,10 +5,11 @@
  * its pulls, the climb) is built later, in the background, by field.ts and hop.ts, which only
  * move and light what is made here.
  *
- *   the rocks     one merged mesh in the kit's paint: twelve flat-crowned rocks (plan.ts), each
+ *   the rocks     one merged mesh of rough stone: twelve flat-crowned rocks (plan.ts), each
  *                 a 42-point solid whose upper half is pressed flat into the crown (ten of its
  *                 points are the lip, exactly on the crown's circle) and whose lower half
- *                 tapers to a point; rocks 0 and 1 run into the ground instead. Crowns in the
+ *                 tapers to a point. Finer facets cut into the flanks below the lip on the
+ *                 two upper tiers. Rocks 0 and 1 run into the ground instead. Crowns in the
  *                 pale salt of Ceres's flats, flanks in Ceres's rock. With them: rock 0's ramp,
  *                 the Lookout's painted lane (the way down) and its cairn. They cast and
  *                 receive shadows; nothing else here casts.
@@ -19,7 +20,7 @@
  *   the marker    one halo, moved from rock to rock: over the next rock up.
  *   moonlets      pebbles circling under each floating rock's overhang: the picture of "this
  *                 rock has a gravity of its own". None on the low tier.
- *   strays        the belt around: loose rocks hung over the north-east of the disc.
+ *   strays        the belt around: cratered rocks hung over the north-east of the disc.
  *   the beacon    a lamp and a halo on the Lookout's cairn: dim until lit, and lit from the
  *                 first frame once it has been (what was kept is read here, at build: store.ts).
  *   the mark      one quad, two pictures: a pale ring where a rover in the air will come
@@ -34,11 +35,10 @@
  *
  * RULES KEPT. One group, 'ceres-hop', under Ceres's own, `userData.selfCulled`, every mesh
  * `frustumCulled = false`: nothing of it is judged by where it stands instead of where it is
- * drawn. It draws with the kit's programs and one of its own, the mark's (a basic material
- * with a map), linked in Ceres's load. Nothing is allocated per frame: instance matrices are
- * written in place (moonlets and strays; none under reduced motion or on the low tier, where
- * they stand still). `dispose` removes the group and its own geometries, materials and
- * texture, never a kit material or the kit's pebble. The plan checks itself here, at build,
+ * drawn. Its stone, belt and mark materials are compiled in Ceres's load. Nothing is allocated
+ * per frame. Moonlets and strays move on the GPU with a single clock, held still under reduced
+ * motion and on the low tier. `dispose` removes the group and its own geometries, materials and
+ * textures, never a kit material or the kit's pebble. The plan checks itself here, at build,
  * against the ground as it is (`verifyPlan`): each thing found untrue is logged and recorded
  * once among the game's failures.
  *
@@ -54,10 +54,13 @@
 import * as THREE from 'three';
 import { WORLDS } from '../../../../config';
 import { glow, holo } from '../../../../world/materials';
-import { makeHalo, paintMaterial, pebbleGeometry, rockTones } from '../../../../world/props';
+import { makeHalo, pebbleGeometry, rockTones } from '../../../../world/props';
+import { rockMaterial } from '../../../../world/rockSurface';
+import { createNoise2D } from '../../../../world/terrain/noise';
 import type { GameContext, System } from '../../../../types';
 import { EXHIBIT_SPOTS } from '../../places';
 import { LIGHT, SALT } from '../layout';
+import { asteroidGeometry, beltBatch, beltMaterial, strayLod } from './asteroids';
 import { CAIRN, FOOT, LANE, LOOKOUT, ROCKS, strayField, verifyPlan } from './plan';
 import { readHop } from './store';
 
@@ -293,6 +296,8 @@ export function createHopRocks(ctx: GameContext): HopRocks {
   const soup = new Soup();
   const hulls: HopHull[] = [];
   const fine = solid(true);
+  const fracture = createNoise2D(1589);
+  const cuts = { high: 2, medium: 1, low: 0 }[tier];
   /** Each rock is turned about its axis: rock 0 so that the middle of a side faces down its ramp, the Lookout so that one faces down the lane (a straight edge to roll off), the others as they fall. */
   const yaw = ROCKS.map((_rock, i) => (i === 0 ? Math.atan2(-FOOT.z, FOOT.x) : i === LOOKOUT ? Math.atan2(-LANE.z, LANE.x) : hash(i * 7.3) * 2 * HALF_SIDE));
 
@@ -325,13 +330,38 @@ export function createHopRocks(ctx: GameContext): HopRocks {
       const lz = around > 1e-6 ? (uz / around) * out * rock.crown : 0;
       return [rock.x + lx * cos + lz * sin, plane - down * drop, rock.z - lx * sin + lz * cos];
     });
+    // Split each flank edge at the same point from either side. Leave the original hull
+    // vertices and the whole crown untouched. Cuts recede into the hull by at most 9 cm.
+    const cleft = (a: P3, b: P3, depth: number): P3 => {
+      const x = (a[0] + b[0]) / 2 - rock.x;
+      const z = (a[2] + b[2]) / 2 - rock.z;
+      const y = (a[1] + b[1]) / 2;
+      const grain = fracture(x * 1.7 + y, z * 1.2 - y);
+      const erosion = Math.max(0, 0.4 + 0.6 * grain) * 0.06 * depth;
+      const gain = 1 - Math.min(erosion, plane - y) / Math.max(0.5, Math.hypot(x, z));
+      return [rock.x + x * gain, y, rock.z + z * gain];
+    };
+    const facet = (a: P3, b: P3, c: P3, level: number, seed: number, mx: number, my: number, mz: number): void => {
+      if (!level) {
+        soup.face([a, b, c], flank(lookUp(a, b, c, mx, my, mz), seed), mx, my, mz);
+        return;
+      }
+      const depth = 1 / (cuts - level + 1);
+      const ab = cleft(a, b, depth);
+      const bc = cleft(b, c, depth);
+      const ca = cleft(c, a, depth);
+      facet(a, ab, ca, level - 1, seed * 4, mx, my, mz);
+      facet(b, bc, ab, level - 1, seed * 4 + 1, mx, my, mz);
+      facet(c, ca, bc, level - 1, seed * 4 + 2, mx, my, mz);
+      facet(ab, bc, ca, level - 1, seed * 4 + 3, mx, my, mz);
+    };
     fine.faces.forEach(([a, b, c], n) => {
       const flat = shaped[a][1] === plane && shaped[b][1] === plane && shaped[c][1] === plane;
       const mx = (shaped[a][0] + shaped[b][0] + shaped[c][0]) / 3 - rock.x;
       const my = (shaped[a][1] + shaped[b][1] + shaped[c][1]) / 3 - (plane - drop * 0.4);
       const mz = (shaped[a][2] + shaped[b][2] + shaped[c][2]) / 3 - rock.z;
       if (flat) soup.face([shaped[a], shaped[b], shaped[c]], crownPaint(i * 31 + n), 0, 1, 0);
-      else soup.face([shaped[a], shaped[b], shaped[c]], flank(lookUp(shaped[a], shaped[b], shaped[c], mx, my, mz), i * 31 + n), mx, my, mz);
+      else facet(shaped[a], shaped[b], shaped[c], cuts, i * 31 + n, mx, my, mz);
     });
     const points = new Float32Array(shaped.length * 3);
     shaped.forEach(([x, y, z], n) => {
@@ -417,7 +447,7 @@ export function createHopRocks(ctx: GameContext): HopRocks {
   hulls.push({ name: 'cairn', rock: LOOKOUT, at: { x: CAIRN.x, y: top, z: CAIRN.z }, points: new Float32Array(cairnPoints) });
 
   const rocksGeometry = soup.build();
-  const rocksMesh = new THREE.Mesh(rocksGeometry, paintMaterial());
+  const rocksMesh = new THREE.Mesh(rocksGeometry, rockMaterial());
   rocksMesh.name = 'ceres-hop-rocks';
   rocksMesh.castShadow = true;
   rocksMesh.receiveShadow = true;
@@ -457,6 +487,8 @@ export function createHopRocks(ctx: GameContext): HopRocks {
   group.add(bands);
 
   /* -------------------------------------------------------------- moonlets */
+  const clock = { value: 0 };
+  const belt = beltMaterial(clock);
   const perRock = MOONLETS[tier];
   const floating = ROCKS.map((_rock, i) => i).filter((i) => !ROCKS[i].stands);
   const moonCount = perRock * floating.length;
@@ -466,20 +498,12 @@ export function createHopRocks(ctx: GameContext): HopRocks {
     under: new Float32Array(moonCount),
     rate: new Float32Array(moonCount),
     phase: new Float32Array(moonCount),
-    size: new Float32Array(moonCount),
-    spin: new Float32Array(moonCount),
   };
   let moonlets: THREE.InstancedMesh | null = null;
-  const placeMoonlet = (n: number, clock: number): void => {
-    const i = moon.rock[n];
-    const angle = moon.phase[n] + moon.rate[n] * clock;
-    position.set(crowns.x[i] + Math.cos(angle) * moon.out[n], crowns.y[i] - moon.under[n], crowns.z[i] + Math.sin(angle) * moon.out[n]);
-    moonlets?.setMatrixAt(n, matrix.compose(position, quaternion.setFromAxisAngle(axis, moon.spin[n] + angle * 2), scale.setScalar(moon.size[n])));
-  };
   if (moonCount > 0) {
-    moonlets = new THREE.InstancedMesh(pebbleGeometry(3, tones), paintMaterial(), moonCount);
+    const batch = beltBatch(pebbleGeometry(3, tones).clone(), belt, moonCount);
+    moonlets = batch.mesh;
     moonlets.name = 'ceres-hop-moonlets';
-    moonlets.frustumCulled = false;
     floating.forEach((i, f) => {
       const rock = ROCKS[i];
       for (let k = 0; k < perRock; k++) {
@@ -490,13 +514,17 @@ export function createHopRocks(ctx: GameContext): HopRocks {
         // Clear of the taper at that depth by more than its own size.
         const least = Math.max(MOONLETS.out[0], 1 - under / rock.depth + (MOONLETS.clear + size) / rock.crown);
         moon.rock[n] = i;
-        moon.size[n] = size;
         moon.under[n] = under;
         moon.out[n] = rock.crown * Math.min(MOONLETS.out[1], least + (MOONLETS.out[1] - least) * hash(seed + 0.7));
         moon.rate[n] = (TAU / (MOONLETS.period[0] + (MOONLETS.period[1] - MOONLETS.period[0]) * hash(seed + 0.9))) * (k % 2 === 0 ? 1 : -1);
         moon.phase[n] = (k / perRock) * TAU + hash(seed + 1.1);
-        moon.spin[n] = hash(seed + 1.3) * TAU;
-        placeMoonlet(n, 0);
+        const spin = hash(seed + 1.3) * TAU + 2 * moon.phase[n];
+        position.set(crowns.x[i], crowns.y[i] - moon.under[n], crowns.z[i]);
+        batch.mesh.setMatrixAt(n, matrix.compose(position, quaternion.setFromAxisAngle(axis, spin), scale.setScalar(size)));
+        batch.mesh.setColorAt(n, tint.setScalar(0.91 + 0.25 * hash(seed + 1.7)));
+        batch.tumble.setXYZW(n, 0, 1, 0, 2 * moon.rate[n]);
+        // Undo the instance's size and initial yaw on the orbit offset alone.
+        batch.orbit.setXY(n, moon.out[n] / size, moon.phase[n] + spin);
       }
     });
     moonlets.instanceMatrix.needsUpdate = true;
@@ -507,30 +535,9 @@ export function createHopRocks(ctx: GameContext): HopRocks {
   const exhibits = Object.values(EXHIBIT_SPOTS);
   const hung = strayField(STRAYS[tier], exhibits);
   const strays = { count: hung.length, x: new Float64Array(hung.length), y: new Float64Array(hung.length), z: new Float64Array(hung.length), radius: new Float64Array(hung.length) };
-  const strayAxis = new Float32Array(hung.length * 3);
-  const strayRate = new Float32Array(hung.length);
-  // A lump of its own (the kit's pebble is flat underneath, which a rock that turns in the sky would show).
-  const lumpSoup = new Soup();
-  const lump: P3[] = coarse.points.map(([ux, uy, uz], n) => {
-    const gain = 0.78 + 0.22 * hash(n * 2.9 + 40);
-    return [ux * gain, uy * gain * 0.82, uz * gain];
-  });
-  coarse.faces.forEach(([a, b, c], n) => {
-    const mx = lump[a][0] + lump[b][0] + lump[c][0];
-    const my = lump[a][1] + lump[b][1] + lump[c][1];
-    const mz = lump[a][2] + lump[b][2] + lump[c][2];
-    lumpSoup.face([lump[a], lump[b], lump[c]], flank(lookUp(lump[a], lump[b], lump[c], mx, my, mz), 700 + n), mx, my, mz);
-  });
-  const lumpGeometry = lumpSoup.build();
-  const strayMesh = new THREE.InstancedMesh(lumpGeometry, paintMaterial(), Math.max(1, hung.length));
+  const lumpGeometry = asteroidGeometry(tier, rockBase, rockDark);
+  const { mesh: strayMesh, tumble } = beltBatch(lumpGeometry, belt, hung.length);
   strayMesh.name = 'ceres-hop-strays';
-  strayMesh.frustumCulled = false;
-  strayMesh.count = hung.length;
-  const placeStray = (n: number, clock: number): void => {
-    quaternion.setFromAxisAngle(axis.set(strayAxis[n * 3], strayAxis[n * 3 + 1], strayAxis[n * 3 + 2]), n * 1.9 + strayRate[n] * clock);
-    axis.set(0, 1, 0);
-    strayMesh.setMatrixAt(n, matrix.compose(position.set(strays.x[n], strays.y[n], strays.z[n]), quaternion, scale.setScalar(strays.radius[n])));
-  };
   hung.forEach((stray, n) => {
     strays.x[n] = stray.x;
     strays.y[n] = base + stray.y;
@@ -538,13 +545,15 @@ export function createHopRocks(ctx: GameContext): HopRocks {
     strays.radius[n] = stray.radius;
     const lean = hash(n * 3.1 + 5) * TAU;
     const tilt = 0.3 + 0.9 * hash(n * 4.7 + 9);
-    strayAxis[n * 3] = Math.sin(tilt) * Math.cos(lean);
-    strayAxis[n * 3 + 1] = Math.cos(tilt);
-    strayAxis[n * 3 + 2] = Math.sin(tilt) * Math.sin(lean);
-    strayRate[n] = (STRAYS.turn[0] + (STRAYS.turn[1] - STRAYS.turn[0]) * hash(n * 6.3 + 2)) * (n % 2 === 0 ? 1 : -1);
-    placeStray(n, 0);
+    axis.set(Math.sin(tilt) * Math.cos(lean), Math.cos(tilt), Math.sin(tilt) * Math.sin(lean));
+    const rate = (STRAYS.turn[0] + (STRAYS.turn[1] - STRAYS.turn[0]) * hash(n * 6.3 + 2)) * (n % 2 === 0 ? 1 : -1);
+    tumble.setXYZW(n, axis.x, axis.y, axis.z, rate);
+    position.set(strays.x[n], strays.y[n], strays.z[n]);
+    strayMesh.setMatrixAt(n, matrix.compose(position, quaternion.setFromAxisAngle(axis, n * 1.9), scale.setScalar(stray.radius)));
+    strayMesh.setColorAt(n, tint.setScalar(0.83 + 0.38 * hash(n * 3.9 + 8)));
   });
   strayMesh.instanceMatrix.needsUpdate = true;
+  const lod = strayLod(strayMesh, tier, rockBase, rockDark);
   group.add(strayMesh);
 
   /* ------------------------------------------------- the beacon and marker */
@@ -653,8 +662,6 @@ export function createHopRocks(ctx: GameContext): HopRocks {
   const plan = { base, ground: ground.map((height) => height - base), tongue: { slope }, failures };
 
   /* --------------------------------------------------------------- what moves */
-  /** Seconds the moonlets and strays have turned for. */
-  let clock = 0;
   const markerAt = { visible: false, x: 0, y: 0, z: 0 };
   const markAt = { visible: false, cell: 'ring' as MarkCell, x: 0, y: 0, z: 0 };
   const counts = { drawCalls: 0, triangles: 0, instances: 0 };
@@ -758,15 +765,8 @@ export function createHopRocks(ctx: GameContext): HopRocks {
     },
 
     update(dt, elapsed) {
-      if (moving) {
-        clock += dt;
-        if (moonlets) {
-          for (let n = 0; n < moonCount; n++) placeMoonlet(n, clock);
-          moonlets.instanceMatrix.needsUpdate = true;
-        }
-        for (let n = 0; n < strays.count; n++) placeStray(n, clock);
-        strayMesh.instanceMatrix.needsUpdate = true;
-      }
+      if (moving) clock.value += dt;
+      lod.update(ctx.camera);
       if (beckoned >= 0) paintBand(beckoned, still ? (GLOW.pulse[0] + GLOW.pulse[1]) / 2 : GLOW.pulse[0] + (GLOW.pulse[1] - GLOW.pulse[0]) * (0.5 + 0.5 * Math.sin(elapsed * GLOW.rate)));
 
       // The puffs: each drifts, slows, swells and fades; turned to the lens.
@@ -803,11 +803,14 @@ export function createHopRocks(ctx: GameContext): HopRocks {
     dispose() {
       group.removeFromParent();
       rocksGeometry.dispose();
+      rocksMesh.material.dispose();
       bandGeometry.dispose();
       bands.dispose();
+      moonlets?.geometry.dispose();
       moonlets?.dispose();
-      lumpGeometry.dispose();
+      lod.dispose();
       strayMesh.dispose();
+      belt.dispose();
       lampGeometry.dispose();
       markGeometry.dispose();
       markMaterial.dispose();
@@ -843,7 +846,7 @@ export function createHopRocks(ctx: GameContext): HopRocks {
       moonlets: () =>
         Array.from({ length: moonCount }, (_unused, n) => {
           const i = moon.rock[n];
-          const angle = moon.phase[n] + moon.rate[n] * clock;
+          const angle = moon.phase[n] + moon.rate[n] * clock.value;
           return { rock: i, x: crowns.x[i] + Math.cos(angle) * moon.out[n], y: crowns.y[i] - moon.under[n], z: crowns.z[i] + Math.sin(angle) * moon.out[n] };
         }),
       moving,

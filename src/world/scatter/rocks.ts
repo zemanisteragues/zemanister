@@ -16,10 +16,11 @@
 import * as THREE from 'three';
 import { PALETTE, WORLDS } from '../../config';
 import { FRESH } from '../../contract/meteors';
-import { makeRock, paintMaterial, type PropMeta, type PropSet } from '../props';
+import { makeRock, type PropMeta, type PropSet } from '../props';
+import { rockMaterial } from '../rockSurface';
 import { createNoise2D } from '../terrain/noise';
 import type { DynamicHandle, GameContext } from '../../types';
-import type { NearKind, Sectors } from './sectors';
+import { createRubble } from './rubble';
 import { Bin, TAU, ZONE_MARGIN, createRandom, groundQuaternion, instanced, meshesOf, range, settlementGap, type Random, type Site } from './shared';
 import { PILE_REACH, type Stones } from './stones';
 import { sampleTrack, type Fork, type Track } from './wayfinding';
@@ -122,7 +123,7 @@ function cornersOf(geometry: THREE.BufferGeometry): Float32Array {
 }
 
 export interface Rocks {
-  /** Copy the loose rocks that moved into their instances. */
+  /** Thin the rubble by distance and copy the loose rocks that moved into their instances. */
   update(): void;
   dispose(): void;
 }
@@ -130,7 +131,6 @@ export interface Rocks {
 export function createRocks(
   ctx: GameContext,
   site: Site,
-  sectors: Sectors,
   stones: Stones,
   props: PropSet,
   tracks: readonly Track[],
@@ -142,7 +142,7 @@ export function createRocks(
   const random = createRandom(SEED);
   const patches = createNoise2D(SEED + 1);
   const limit = terrain.radius - 4;
-  const paint = paintMaterial();
+  const paint = bin.own(rockMaterial());
 
   const obstacles: Obstacle[] = [];
   const matrix = new THREE.Matrix4();
@@ -313,28 +313,22 @@ export function createRocks(
     if (random() > company(x, z) + 0.1) continue;
     put(x, z, sizeOf(random));
   }
-  // Shuffled, so a lower tier that draws only the first part of each batch thins evenly.
+  // Shuffle once so thinning by the original rank at lower tiers remains even.
   for (let i = bits.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
     const swap = bits[i];
     bits[i] = bits[j];
     bits[j] = swap;
   }
-  const rubble: NearKind = {
-    name: 'scatter-rubble',
-    geometry: bin.own(pebbleGeometry(1)),
-    material: paint,
-    range: 120,
-    receive: true,
-    share: (detail) => Math.min(1, 0.3 + 0.7 * detail),
-  };
+  const rubble = bin.own(createRubble('scatter-rubble', pebbleGeometry(1), bits.length));
+  parent.add(rubble.mesh);
   for (const bit of bits) {
     groundQuaternion(terrain, bit.x, bit.z, random() * TAU, quaternion, 0.8);
     tilt.setFromEuler(euler.set(range(random, -0.25, 0.25), 0, range(random, -0.25, 0.25)));
     quaternion.multiply(tilt);
     position.set(bit.x, terrain.heightAt(bit.x, bit.z) - bit.size * 0.07, bit.z);
     scale.set(bit.size * range(random, 0.85, 1.2), bit.size * range(random, 0.8, 1.25), bit.size * range(random, 0.85, 1.2));
-    sectors.near(rubble, bit.x, bit.z, matrix.compose(position, quaternion, scale), tint.setScalar(range(random, 0.86, 1.08)));
+    rubble.add(matrix.compose(position, quaternion, scale), tint.setScalar(range(random, 0.86, 1.08)));
   }
 
   /* ---------------------------------------------------------- loose rocks */
@@ -416,6 +410,7 @@ export function createRocks(
 
   return {
     update() {
+      rubble.update(ctx.camera.position, ctx.quality.settings.detail);
       for (let i = 0; i < loose.length; i++) {
         const { handle, width, tall } = loose[i];
         const p = handle.object.position;

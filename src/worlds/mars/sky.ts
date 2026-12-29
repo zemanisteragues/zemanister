@@ -1,7 +1,6 @@
 /**
  * The sky of Mars: a dusty day, tawny overhead and pale at the horizon, a small sun in a pale
- * glare, and two small moons low in the north. Moved here from the sky's own table of looks,
- * value for value; computed colours are written out as linear triples so not a pixel changes.
+ * glare, thin streaks of high ice cloud and two small moons low in the north.
  *
  * Its two neighbours hang above the moons: the Earth, blue against the dust, and Jupiter.
  * (The Earth is the nearer, but a giant is a giant: Jupiter is the larger of the two.)
@@ -14,6 +13,11 @@ import { PALETTE } from '../palette';
 const MOON_ROCK = [0.86, 0.7707916438998828, 0.6672071077488755] as const;
 
 export const SKY: WorldSkyDef = {
+  atmosphere: {
+    molecular: [0.061, 0.027, 0.013], aerosol: [0.115, 0.061, 0.03],
+    forward: 0.69, sunlight: 2.25, amount: 0.47,
+  },
+  grade: { exposure: 0.02, contrast: 0.19, saturation: 1.055, temperature: 0.014 },
   // A dusty day: tawny overhead, butterscotch a third of the way up, pale at the horizon.
   top: '#8a5a3c',
   mid: '#c08c5e',
@@ -40,6 +44,12 @@ export const SKY: WorldSkyDef = {
   sunIntensity: 3.6,
   // The dusty sky lights the shadows up.
   shadow: 0.86,
+  cloudCover: 0.09,
+  cloudShade: '#bc9276',
+  cloudLit: '#fff0db',
+  cloudStretch: 4,
+  cloudScale: 1.5,
+  cloudDrift: [0.8, 0.25],
   fillSky: '#e9b98e',
   fillGround: '#c0764c',
   fillIntensity: 1.2,

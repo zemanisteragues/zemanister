@@ -11,6 +11,7 @@
  */
 import * as THREE from 'three';
 import { FONTS } from '../../../config';
+import { LetteringMaterial, PaintedLetteringMaterial } from '../../../render/lettering';
 import { tintOf, type V3 } from './sculpt';
 
 export interface AtlasEntry {
@@ -153,6 +154,9 @@ export class TextAtlas {
     }
 
     this.texture = new THREE.CanvasTexture(canvas);
+    // Three reads alphaMap coverage from green. RG8 preserves it at half
+    // the bandwidth of RGBA8, including the mip chain, with no CPU readback.
+    this.texture.format = THREE.RGFormat;
     this.texture.anisotropy = 8;
     this.texture.generateMipmaps = true;
     this.texture.minFilter = THREE.LinearMipmapLinearFilter;
@@ -238,7 +242,7 @@ export class LabelBatch {
 
 /** Unlit, tinted per quad: signs and stencils that must read in sun and in shade. */
 export function signMaterial(atlas: THREE.Texture): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({
+  return new LetteringMaterial({
     alphaMap: atlas,
     vertexColors: true,
     transparent: true,
@@ -252,7 +256,7 @@ export function signMaterial(atlas: THREE.Texture): THREE.MeshBasicMaterial {
 
 /** Lit, tinted per quad: lettering painted on the ground, shaded like the ground around it. */
 export function paintTextMaterial(atlas: THREE.Texture): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
+  return new PaintedLetteringMaterial({
     alphaMap: atlas,
     vertexColors: true,
     transparent: true,

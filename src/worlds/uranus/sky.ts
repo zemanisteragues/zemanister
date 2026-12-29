@@ -12,6 +12,11 @@
 import type { WorldSkyDef } from '../../contract/sky';
 
 export const SKY: WorldSkyDef = {
+  atmosphere: {
+    molecular: [0.055, 0.19, 0.21], aerosol: [0.065, 0.13, 0.135],
+    forward: 0.61, sunlight: 2.25, amount: 0.43,
+  },
+  grade: { exposure: -0.03, contrast: 0.17, saturation: 1.04, temperature: -0.011 },
   top: '#2f6f78',
   mid: '#6fb0b0',
   horizon: '#bfe0d8',
@@ -33,6 +38,7 @@ export const SKY: WorldSkyDef = {
   cloudCover: 0.15,
   cloudLit: '#d0e0dc',
   cloudShade: '#8fc0c0',
+  cloudDrift: [-0.46, 0.16],
   bodies: [
     // Saturn, the nearer neighbour and so the larger: low in the north, left of the rocket and well
     // clear of the arch's near leg, low enough to be in the driving camera's picture, which ends about 11 degrees up.

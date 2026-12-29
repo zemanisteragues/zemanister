@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { FONTS, PALETTE } from '../../../config';
+import { fadeAsSheet, InkTexture } from '../../../render/lettering';
 import { holo } from '../../materials';
 import { makeTextMaterial } from '../../text';
 import type { PortfolioContent } from '../../../content';
@@ -21,7 +22,9 @@ export const GATE = {
   sheetHalf: 8.15,
 } as const;
 
-const SHEET_PX = { width: 1024, height: 304 };
+// Lay out both faces in these units, then rasterize at double density so
+// small curves and diagonals have enough samples even at the first mip.
+const SHEET_PX = { width: 1024, height: 304, density: 2 };
 
 /** Solid parts, in gate space: +Z towards the pad, -Z down the road. */
 export function sculptGate(solid: Sculpt, glow: Sculpt, color: string, detail: number): void {
@@ -48,6 +51,20 @@ export function sculptGate(solid: Sculpt, glow: Sculpt, color: string, detail: n
     for (const face of [-1, 1]) {
       solid.box(pylon * 0.5, 2.1, 0.06, PALETTE.hullShade, { p: [x, 1.95, face * (pylon * 0.47)] });
       glow.box(0.13, 1.7, 0.05, hdr(color, 1.7), { p: [x, 1.95, face * (pylon * 0.47 + 0.03)] });
+      if (detail >= 0.6) {
+        // Shrouded feed to the projector, with a bank of cooling vanes above it.
+        const conduit = x + side * 0.27;
+        solid.box(0.24, 2.46, 0.17, PALETTE.trim, { p: [conduit, 5.07, face * 0.55] });
+        solid.box(0.075, 2.46, 0.095, PALETTE.foil, { p: [conduit, 5.07, face * 0.64] });
+        for (const y of [4.15, 5.92]) {
+          solid.box(0.31, 0.12, 0.16, PALETTE.hullShade, { p: [conduit, y, face * 0.64] });
+        }
+        solid.box(0.68, 1.64, 0.16, PALETTE.trim, { p: [x, 7.87, face * 0.5] });
+        for (let i = 0; i < 6; i++) {
+          solid.box(0.58, 0.085, 0.14, PALETTE.trimLight, { p: [x, 7.23 + 0.22 * i, face * 0.61], r: [face * 0.45, 0, 0] });
+        }
+        glow.box(0.46, 0.065, 0.035, hdr(PALETTE.accent2, 2.2), { p: [x, 8.55, face * 0.59] });
+      }
     }
     glow.box(0.34, 0.14, 0.34, hdr(color, 1.9), { p: [x, top + 0.75, 0] });
   }
@@ -94,26 +111,24 @@ function centred(g: G, text: string, cx: number, baseline: number, px: number, t
   g.fillText(text, Math.round(cx - widthOf(g, text, px, tracking) / 2), Math.round(baseline));
 }
 
-/** Greedy wrap into at most `maxLines` lines; the last one is cut with an ellipsis if it must be. */
-function wrapLines(g: G, text: string, maxWidth: number, maxLines: number, px: number): string[] {
-  const lines: string[] = [];
-  let line = '';
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && widthOf(g, candidate, px) > maxWidth) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = candidate;
+/** Break a long tagline near its middle, keeping punctuation with the line it introduces. */
+function taglineLines(g: G, text: string, maxWidth: number, px: number): string[] {
+  if (!text) return [];
+  if (widthOf(g, text, px) <= maxWidth) return [text];
+  let best = [text];
+  let widest = Infinity;
+  const words = text.split(/\s+/);
+  for (let i = 1; i < words.length; i++) {
+    if (words[i - 1] === '—') continue;
+    const a = words.slice(0, i).join(' ');
+    const b = words.slice(i).join(' ');
+    const width = Math.max(widthOf(g, a, px), widthOf(g, b, px));
+    if (width < widest) {
+      best = [a, b];
+      widest = width;
     }
   }
-  if (line) lines.push(line);
-  if (lines.length <= maxLines) return lines;
-  const kept = lines.slice(0, maxLines);
-  let last = `${kept[maxLines - 1]} ${lines.slice(maxLines).join(' ')}`;
-  while (last.length > 1 && widthOf(g, `${last}…`, px) > maxWidth) last = last.slice(0, -1).trimEnd();
-  kept[maxLines - 1] = `${last}…`;
-  return kept;
+  return best;
 }
 
 /**
@@ -142,11 +157,8 @@ function fitName(g: G, name: string, boxWidth: number, boxHeight: number, tracki
 
 function drawFrame(g: G, y: number, W: number, H: number, accent: string): void {
   g.clearRect(0, y, W, H);
-  g.fillStyle = 'rgba(8, 9, 28, 0.86)';
+  g.fillStyle = '#08091c';
   g.fillRect(0, y, W, H);
-  // Faint scan lines, so the sheet reads as projected light and not as a painted board.
-  g.fillStyle = 'rgba(159, 232, 255, 0.05)';
-  for (let row = y + 3; row < y + H; row += 6) g.fillRect(0, row, W, 2);
   g.fillStyle = PALETTE.accent2;
   g.fillRect(0, y, W, 4);
   g.fillRect(0, y + H - 4, W, 4);
@@ -185,56 +197,45 @@ export function makeMarquee(
   const W = SHEET_PX.width;
   const H = SHEET_PX.height;
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H * 2;
-  const g = canvas.getContext('2d');
+  canvas.width = W * SHEET_PX.density;
+  canvas.height = H * 2 * SHEET_PX.density;
+  const g = canvas.getContext('2d', { alpha: false });
   if (!g) throw new Error('2D canvas is unavailable');
+  g.scale(SHEET_PX.density, SHEET_PX.density);
   const owner = content.owner;
   const pad = 40;
 
   /* Front (top half of the canvas): who built this. */
   drawFrame(g, 0, W, H, place.color);
-  const role = owner.role.trim().toUpperCase();
+  const role = owner.role.trim();
   const tagline = owner.tagline.trim();
-  let rolePx = 30;
-  font(g, 'mono', 600, rolePx, 0.16);
-  const roleWidth = widthOf(g, role, rolePx, 0.16);
-  if (roleWidth > W - 2 * pad - 120) rolePx = Math.max(16, Math.floor((rolePx * (W - 2 * pad - 120)) / roleWidth));
-  let tagPx = 27;
-  font(g, 'display', 500, tagPx);
-  let tagLines = tagline ? wrapLines(g, tagline, W - 2 * pad, 2, tagPx) : [];
-  if (tagLines.length === 2) {
-    tagPx = 23;
-    font(g, 'display', 500, tagPx);
-    tagLines = wrapLines(g, tagline, W - 2 * pad, 2, tagPx);
-  }
-  const below = (role ? rolePx * 1.75 : 0) + tagLines.length * tagPx * 1.32 + (tagLines.length ? 6 : 0);
-  const nameBox = H - 28 - 22 - below;
+  const lineWidth = W - 2 * pad;
+  // Mixed-case proportional lettering gives both roles room at reading size.
+  font(g, 'display', 700, 40);
+  const rolePx = 40 * lineWidth / Math.max(lineWidth, widthOf(g, role, 40));
+  font(g, 'display', 600, 34);
+  const tagLines = taglineLines(g, tagline, lineWidth, 34);
+  const tagPx = 34 * lineWidth / Math.max(lineWidth, ...tagLines.map(line => widthOf(g, line, 34)));
+  const below = (role ? rolePx + 22 : 0) + tagLines.length * tagPx * 1.18;
+  const nameBox = H - 48 - below;
   const name = fitName(g, owner.name.trim().toUpperCase(), W - 2 * pad, nameBox, 0.02);
   const namePx = Math.min(name.px, 190);
   const blockHeight = namePx * (0.78 + 0.98 * (name.lines.length - 1));
-  let y = 28 + (nameBox - blockHeight) / 2;
+  let y = 24 + (nameBox - blockHeight) / 2;
   font(g, 'display', 700, namePx, 0.02);
   g.fillStyle = '#ffffff';
   name.lines.forEach((line, i) => centred(g, line, W / 2, y + namePx * 0.75 + i * namePx * 0.98, namePx, 0.02));
-  y = 28 + nameBox;
+  y = 24 + nameBox;
   if (role) {
-    font(g, 'mono', 600, rolePx, 0.16);
-    const width = widthOf(g, role, rolePx, 0.16);
-    g.fillStyle = place.color;
-    centred(g, role, W / 2, y + rolePx * 1.15, rolePx, 0.16);
-    // Rules either side of the role tie it to the name above.
-    const rule = Math.min(150, (W - 2 * pad - width) / 2 - 24);
-    if (rule > 12) {
-      g.fillRect(W / 2 - width / 2 - 22 - rule, y + rolePx * 0.78, rule, 3);
-      g.fillRect(W / 2 + width / 2 + 22, y + rolePx * 0.78, rule, 3);
-    }
-    y += rolePx * 1.75;
+    font(g, 'display', 700, rolePx);
+    g.fillStyle = '#ffa361';
+    centred(g, role, W / 2, y + rolePx, rolePx);
+    y += rolePx + 22;
   }
   if (tagLines.length) {
-    font(g, 'display', 500, tagPx);
-    g.fillStyle = PALETTE.glass;
-    tagLines.forEach((line, i) => centred(g, line, W / 2, y + tagPx * 0.95 + i * tagPx * 1.32, tagPx));
+    font(g, 'display', 600, tagPx);
+    g.fillStyle = '#c5f2ff';
+    tagLines.forEach((line, i) => centred(g, line, W / 2, y + tagPx * 0.82 + i * tagPx * 1.18, tagPx));
   }
 
   /* Back (bottom half): where you have arrived. */
@@ -255,16 +256,9 @@ export function makeMarquee(
   g.fillStyle = place.color;
   centred(g, `${place.subtitle.trim().toUpperCase()}  ·  ${owner.name.trim().toUpperCase()}`, W / 2, H + 264, 30, 0.16);
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  // Same convention as text.ts: premultiplied, so the light letters keep clean edges when minified.
-  texture.premultiplyAlpha = true;
-
+  const texture = new InkTexture(canvas);
   const material = makeTextMaterial(texture, { transparent: true, decal: false });
+  fadeAsSheet(material);
   const width = GATE.sheetHalf * 2;
   const height = GATE.sheetHeight;
   const face = (v0: number, v1: number): THREE.BufferGeometry => {
@@ -290,7 +284,7 @@ export function makeMarquee(
   const scanMaterial = holo(PALETTE.accent2, 0.5).clone();
   const scan = new THREE.Mesh(scanGeometry, scanMaterial);
   scan.visible = false;
-  // Drawn after both faces, whichever side the viewer is on.
+  // Drawn just in front of whichever face the viewer is reading.
   scan.renderOrder = 1;
   const scanning = opts.scan && !opts.reducedMotion;
   if (scanning) object.add(scan);
@@ -377,10 +371,11 @@ export function makeMarquee(
       front.visible = back.visible = strength > 0.01;
 
       burst = Math.max(0, burst - dt * 0.8);
-      const breathe = opts.reducedMotion ? 0 : Math.sin(elapsed * 1.1) * 0.05;
-      // Premultiplied blend: colour and opacity fall together.
-      material.color.setScalar((1.22 + breathe + burst * 1.3) * strength);
-      material.opacity = strength;
+      const breathe = opts.reducedMotion ? 0 : Math.sin(elapsed * 1.1) * 0.02;
+      // Keep the lettering near display white. The frame and salute still bloom.
+      material.color.setScalar(0.98 + breathe + burst * 0.52);
+      material.blendAlpha = strength;
+      material.depthWrite = strength === 1;
       if (sparkAge < SPARK_LIFE) {
         sparkAge += dt;
         const fade = Math.max(0, 1 - sparkAge / SPARK_LIFE);
@@ -407,8 +402,9 @@ export function makeMarquee(
         const run = t / 0.42;
         scan.visible = run < 1 && strength > 0.01;
         if (scan.visible) {
+          scan.position.z = _eye.z < 0 ? -0.045 : 0.045;
           scan.position.y = height / 2 - run * height;
-          scanMaterial.opacity = 0.5 * Math.sin(run * Math.PI) * strength;
+          scanMaterial.opacity = 0.055 * Math.sin(run * Math.PI) * strength;
         }
       }
     },

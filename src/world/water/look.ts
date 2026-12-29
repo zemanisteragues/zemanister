@@ -25,6 +25,7 @@ export interface WaterShade {
   readonly shallow: THREE.Color;
   readonly deep: THREE.Color;
   readonly sheen: THREE.Color;
+  readonly skyTop: THREE.Color;
   readonly foam: THREE.Color;
   /** Opacity over no depth, over deep water, at a grazing angle, and under foam. */
   readonly alpha: THREE.Vector4;
@@ -87,6 +88,7 @@ export function waterShade(def: WaterBodyDef, world: WorldDef): WaterShade {
   // A sea (a ring round an island, or anything with a skirt) is seen from far off and may be cut coarser.
   const sea = def.horizon !== undefined || (def.innerRadius ?? 0) > 0;
   const common = {
+    skyTop: skyColor(sky.top),
     swell: look?.swell ?? 1,
     pace: look?.pace ?? 1,
     maxSpacing: look?.maxSpacing ?? (sea ? 8 : 4),

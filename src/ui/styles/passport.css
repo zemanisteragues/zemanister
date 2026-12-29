@@ -135,8 +135,8 @@
 .pp-line {
   max-width: 100%;
   color: var(--muted);
-  font: 500 9.5px/1.4 var(--font-mono);
-  letter-spacing: 0.08em;
+  font: 600 10px/1.4 var(--font-mono);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   overflow-wrap: anywhere;
 }

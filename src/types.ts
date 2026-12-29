@@ -823,6 +823,10 @@ export interface RoverSetup {
 export interface RoverApi {
   /** Fit the garage choices without moving the rover or changing its livery. */
   setGarage(setup: Readonly<RoverSetup>): void;
+  /** Expedition kit level (0–3) and remaining hull integrity (0–100). Timed runs keep the stock tune. */
+  setExpedition(level: number, integrity: number): void;
+  /** Hull plates still fitted and those tumbling clear of the rover. */
+  readonly armour: { readonly fitted: number; readonly flying: number };
   /** Current stiffness per unit mass on the first wheel, read back from the controller. */
   readonly springRate: number;
   /** Visual root of the chassis. Follows the physics body. */
@@ -883,8 +887,9 @@ export interface RoverApi {
   /**
    * Hold the rover where it is (brakes on; driving, boost and hop ignored) until released. For
    * countdowns and set-pieces. Whoever holds it must release it, also when their run is cancelled.
+   * Expedition parking is separate so another hold can take over as the pilot returns.
    */
-  setHeld(held: boolean): void;
+  setHeld(held: boolean, owner?: 'expedition'): void;
   readonly held: boolean;
   /**
    * Put the rover away (a set-piece that owns it, as the black hole's fall does: no trip
@@ -1640,6 +1645,8 @@ export interface WorldsApi {
    * loaded (visited in an earlier session): check `loaded` before going there.
    */
   unlocked(id: WorldId): boolean;
+  /** Available as a quick-trip destination, including temporary local map access. */
+  canQuickTravel(id: WorldId): boolean;
   /**
    * Make `id` the current world. The rover's handling, the sky, the map and the sounds follow
    * through 'world:change'. Synchronous, and safe while the game is paused. `rover.teleport`
@@ -1933,6 +1940,7 @@ export type FlightSystem = System & FlightApi;
 /* ----------------------------------------------------------------- quality */
 
 export type QualityTier = 'low' | 'medium' | 'high';
+export type Sharpness = 0 | 1 | 2;
 
 export interface QualitySettings {
   tier: QualityTier;
@@ -1948,8 +1956,14 @@ export interface QualitySettings {
 export interface QualityApi {
   /** Live settings object; mutated in place when the tier changes. */
   readonly settings: Readonly<QualitySettings>;
-  /** True when the tier was chosen by the user or a URL parameter (auto-tuning then stays off). */
+  /** A chosen tier is never changed automatically. Pixel scaling is independent. */
   readonly pinned: boolean;
+  readonly adaptive: boolean;
+  readonly sharpness: Sharpness;
+  setSharpness(value: Sharpness): void;
+  readonly scale: number;
+  readonly pressure: boolean;
+  setAdaptive(on: boolean): void;
   /** What the frame watchdog leaves of the stream's reach: STREAM.minReach … 1. */
   readonly reach: number;
   set(tier: QualityTier, pinned?: boolean): void;
@@ -2021,6 +2035,8 @@ export interface GameEvents extends Record<string, unknown> {
   start: void;
   pause: { paused: boolean };
   resize: { width: number; height: number };
+  'expedition:scene': void;
+  'sky:eclipse': { phase?: number; seconds?: number };
 
   /** Discrete input actions. Emitted synchronously from the DOM event handler. */
   'action:hop': void;
@@ -2542,6 +2558,20 @@ export interface GameContext {
   readonly rapier: typeof RAPIER;
   readonly interactions: InteractionApi;
   readonly quality: QualityApi;
+  /** Live field equipment and the optional interior scene, installed after the rover. */
+  expedition?: {
+    readonly active: boolean;
+    readonly inside: boolean;
+    readonly hovering: boolean;
+    readonly landing: boolean;
+    readonly webgpu: boolean;
+    readonly canvas: HTMLCanvasElement;
+    render(): void;
+  };
+  readonly performance: {
+    visible: boolean;
+    read(): ReturnType<import('./core/performance').FrameHistory['read']>;
+  };
   /** Timed and scored challenges; available from the start, like `interactions`. */
   readonly activities: ActivitiesApi;
   /** The worlds and which one the rover is on; available from the start. */

@@ -27,6 +27,8 @@ export const MOON: FieldWorldDef = {
   activities: ACTIVITIES,
   home: 'landing',
   port: 'launch',
+  // Leave room for the Projects label below the launch marker at the landing pad.
+  map: { viewRadius: 182 },
   ...GROUND,
   sky: SKY,
   sound: SOUND,

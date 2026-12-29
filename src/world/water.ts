@@ -21,6 +21,7 @@ import type { GameContext, WaterBodyDef, WaterSystem } from '../types';
 import { createFloaters } from './water/floaters';
 import { waterShade } from './water/look';
 import { poolCovers, poolLift, poolSurface, type Pool } from './water/pool';
+import { makeRippleMap } from './water/ripples';
 import { createSpray } from './water/spray';
 import { createWaterSurface, rimShare, swellShare } from './water/surface';
 import { swellClock, swellHeight } from './water/swell';
@@ -30,6 +31,8 @@ import { swellClock, swellHeight } from './water/swell';
  * is also on the WaterApi; the droplet is for this module's neighbours only.
  */
 export interface WaterFx {
+  /** One shared short-wave field, created when the first sheet needs it. */
+  readonly ripples: ReturnType<typeof makeRippleMap>;
   /** One ripple ring on the surface under (x, z), without the sound a `splash` makes. No-op away from water. */
   ripple(x: number, z: number, radius: number, strength: number): void;
   /** One droplet thrown from (x, y, z); it is gone after `life` seconds or when it falls to `floor`. */
@@ -113,6 +116,8 @@ const arc = (pool: Pool): number => Math.max(1, HOME_GRAVITY / pool.gravity);
 
 export function createWater(ctx: GameContext): WaterSystem {
   const pools: Pool[] = [];
+  let rippleMap: ReturnType<typeof makeRippleMap> | null = null;
+  const ripples = () => rippleMap ??= makeRippleMap();
   /** The same bodies as `pools`, as they were given: what `bodies` hands out. */
   const defs: WaterBodyDef[] = [];
   const spray = createSpray(ctx);
@@ -244,7 +249,7 @@ export function createWater(ctx: GameContext): WaterSystem {
         gravity: Math.abs(world.gravity),
         shade,
         // Under its world's group: drawn only while that world is shown.
-        surface: createWaterSurface(ctx, def, shade, ctx.worlds.root(world.id)),
+        surface: createWaterSurface(ctx, def, shade, ctx.worlds.root(world.id), def.look?.glow ? null : ripples()),
         lift: null,
       };
       pool.surface.setTime(swellClock.time);
@@ -303,11 +308,14 @@ export function createWater(ctx: GameContext): WaterSystem {
       if (live === pools) live = [];
       floaters.dispose();
       spray.dispose();
+      rippleMap?.dispose();
+      rippleMap = null;
       extras.delete(system);
     },
   };
 
   extras.set(system, {
+    get ripples() { return ripples(); },
     ripple: quietRipple,
     droplet(x, y, z, vx, vy, vz, size, life, floor) {
       // In the colour of the water it comes from, falling as things fall on that water's world.

@@ -9,8 +9,8 @@
  *            its ground below, a bright band where they meet) read by the direction each
  *            facet faces the eye, as a matcap is.
  *
- * WHY BOTH. Nobody has seen either on screen: there is no environment map in this project,
- * and whether grey paint reads as metal at 200 m is for an eye to say. `LINER.steel`
+ * The matcap adds a world-specific reflection to the shared lighting, including on the
+ * low tier where the scene has no environment map. `LINER.steel`
  * (src/worlds/liner.ts) picks one when the hull is built; the other is made and compiled with
  * it all the same (it hangs beside the hull on a mesh that is never drawn), so the choice is
  * one constant and switching it links nothing. `Steel.setWay` swaps them in place for a

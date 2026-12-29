@@ -9,6 +9,9 @@
  *
  * It works on whatever is in the scene, so the places need not know about it. A thing is
  * hidden through its layer mask, never through `visible`: that flag belongs to its owner.
+ * On a field with relief, a hierarchy of terrain heights can also rule out a mesh
+ * entirely behind a ridge (occlusion.ts). This decision expires each frame and is
+ * independent of distance hysteresis. Use ?occlusion=0 for a comparison.
  *
  * Only the world that is shown is searched and judged: the others are not drawn, and a
  * search of every world would grow with every world visited. What the stream
@@ -49,6 +52,7 @@ import { RING, ROLL } from '../contract/ring';
 import { SUNK } from '../contract/space';
 import { WORLD_IDS } from '../config';
 import type { GameContext, System, WorldId } from '../types';
+import { Ridge } from './occlusion';
 
 /**
  * Subtrees that cull themselves (sector batches, terrain tiles) or must always draw. A subtree
@@ -120,6 +124,7 @@ interface Item {
   /** The layer mask its owner gave it, put back whenever it is drawn. */
   mask: number;
   hidden: boolean;
+  occluded: boolean;
   /** The searches that first and last found it. */
   born: number;
   seen: number;
@@ -132,7 +137,7 @@ export interface FarCull extends System {
    * the last search walked, and what that search cost in milliseconds.
    */
   /** `lens`: what a wider resting lens shortens the distances by in this frame (1: the rig's own lens). */
-  readonly counts: { tracked: number; hidden: number; known: number; walked: number; searchMs: number; lens: number };
+  readonly counts: { tracked: number; hidden: number; known: number; walked: number; searchMs: number; lens: number; ridge: boolean; occluded: number };
 }
 
 function tierIndex(detail: number): number {
@@ -141,8 +146,10 @@ function tierIndex(detail: number): number {
 
 export function createFarCull(ctx: GameContext): FarCull {
   const items: Item[] = [];
+  const pending: Item[] = [];
   const known = new Map<THREE.Object3D, Item>();
-  const counts = { tracked: 0, hidden: 0, known: 0, walked: 0, searchMs: 0, lens: 1 };
+  const counts = { tracked: 0, hidden: 0, known: 0, walked: 0, searchMs: 0, lens: 1, ridge: false, occluded: 0 };
+  const ridge = ctx.params.get('occlusion') === '0' ? null : new Ridge();
   let scan = 0;
   let sinceScan = RESCAN;
   /** The worlds' groups: one that is not shown is not searched. */
@@ -194,9 +201,10 @@ export function createFarCull(ctx: GameContext): FarCull {
           item.version = version;
         }
       } else if (sphere && Number.isFinite(sphere.radius) && sphere.radius > 0) {
-        // Judged from its second search on: a thing added this frame has no world matrix yet.
+        // A new thing gets one draw to establish its world matrix. Do not wait
+        // an entire search period to cull it, especially on the first drive.
         // What a world held before it was shown has one, and is judged at once.
-        known.set(object, { object, sphere, unit: unitOf(object), version, mask: object.layers.mask, hidden: false, born: arrival ? scan - 1 : scan, seen: scan });
+        known.set(object, { object, sphere, unit: unitOf(object), version, mask: object.layers.mask, hidden: false, occluded: false, born: arrival ? scan - 1 : scan, seen: scan });
       }
     }
     const children = object.children;
@@ -206,6 +214,7 @@ export function createFarCull(ctx: GameContext): FarCull {
   const show = (item: Item): void => {
     if (!item.hidden) return;
     item.hidden = false;
+    item.occluded = false;
     item.object.layers.mask = item.mask;
   };
 
@@ -215,10 +224,11 @@ export function createFarCull(ctx: GameContext): FarCull {
     scan++;
     walked = 0;
     visit(ctx.scene);
-    items.length = 0;
+    items.length = pending.length = 0;
     for (const item of known.values()) {
       if (item.seen === scan) {
         if (item.born < scan) items.push(item);
+        else pending.push(item);
       } else {
         // Gone from the scene (a released cell, a place taken down) or in a world no longer
         // shown: its own mask goes back and nothing of it is kept.
@@ -246,6 +256,10 @@ export function createFarCull(ctx: GameContext): FarCull {
       if (sinceScan >= RESCAN) {
         sinceScan = 0;
         rescan();
+      } else if (pending.length) {
+        for (const item of pending) items.push(item);
+        pending.length = 0;
+        counts.tracked = items.length;
       }
       const tier = tierIndex(ctx.quality.settings.detail);
       // A wider resting lens shortens both distances (see OWN_LENS).
@@ -279,6 +293,9 @@ export function createFarCull(ctx: GameContext): FarCull {
         }
       }
       let hidden = 0;
+      let occluded = 0;
+      const test = ridge && !all && !back && !ROLL.active && ridge.prepare(ctx) ? ridge : null;
+      counts.ridge = !!test;
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         if (all) {
@@ -297,9 +314,11 @@ export function createFarCull(ctx: GameContext): FarCull {
         const radius = item.sphere.radius * scale;
         // A batch is judged by its largest instance, as if that stood at the batch's near edge.
         const size = item.unit > 0 ? item.unit * scale : radius;
-        const limit = Math.max(keep, size * reach) * (item.hidden ? RETURN : 1) + (item.unit > 0 ? radius : 0);
+        const limit = Math.max(keep, size * reach) * (item.hidden && !item.occluded ? RETURN : 1) + (item.unit > 0 ? radius : 0);
         const far = size < landmark && dx * dx + dy * dy + dz * dz > limit * limit;
-        if (far) {
+        item.occluded = !far && test !== null && test.hidden(ctx, item.object, dx, dy, dz, radius);
+        if (far || item.occluded) {
+          if (item.occluded) occluded++;
           hidden++;
           if (!item.hidden) {
             // The owner may have changed the mask since it was last read.
@@ -310,10 +329,11 @@ export function createFarCull(ctx: GameContext): FarCull {
         } else show(item);
       }
       counts.hidden = hidden;
+      counts.occluded = occluded;
     },
     dispose() {
       for (const item of known.values()) show(item);
-      items.length = 0;
+      items.length = pending.length = 0;
       known.clear();
     },
   };

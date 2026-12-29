@@ -178,7 +178,7 @@ void main() {
 
 		// Atmosphere seen edge-on: a thin bright rim on the sunlit limb, the faintest line on the dark one.
 		float facing = clamp( dot( normal, - ray ), 0.0, 1.0 );
-		globeColor += uRim * ( pow( 1.0 - facing, 2.6 ) * ( 0.02 + 0.98 * smoothstep( - 0.25, 0.4, sun ) ) * 0.55 );
+		globeColor += uRim * slantDepth( facing ) * ( 0.035 + 0.72 * smoothstep( - 0.25, 0.4, sun ) );
 		globeColor = skyCeiling( globeColor );
 		// In a day sky only the lit side shows.
 		seen = coverage * mix( 1.0, day * ( 0.5 + 0.5 * clamp( sun, 0.0, 1.0 ) ), uDaylight );

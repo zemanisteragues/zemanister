@@ -53,10 +53,8 @@ export function mat(color: string, opts: MatOptions = {}): THREE.MeshStandardMat
  * Unlit, self-illuminated surface for lamps, screens and beacons. Values above 1 are
  * HDR and get picked up by the bloom pass.
  *
- * Bloom looks for anything brighter than display white (threshold 0.95 on the largest colour
- * channel). `mat()` surfaces, emissive ones included, are tone-mapped below white and never
- * bloom, so this is the factory for everything that should. Dim hues need an intensity of
- * about 1.3 or more to glow visibly: teal at the default 1.6 only reaches 1.19.
+ * The bloom filter eases in around 0.95 on the brightest channel by default. Lit
+ * materials can glint, while these lamps glow regardless of the incoming light.
  */
 export function glow(color: string, intensity = 1.6): THREE.MeshBasicMaterial {
   const key = `glow|${color}|${intensity}`;

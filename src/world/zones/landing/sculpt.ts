@@ -47,7 +47,7 @@ function matrixOf(xf: Xf): THREE.Matrix4 {
 
 /**
  * A colour brighter than display white, for parts that go into a glow mesh: the returned
- * string is understood by every `Sculpt` method. Bloom starts just under 1 on the largest channel.
+ * string is understood by every `Sculpt` method. Bloom ramps up near 1 on the largest channel.
  */
 export function hdr(color: string, gain: number): string {
   return `${color}*${gain}`;

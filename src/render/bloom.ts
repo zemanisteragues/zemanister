@@ -2,10 +2,8 @@
  * Glow for surfaces that are brighter than display white.
  *
  * The scene buffer this reads is display-encoded exactly like the canvas (tone-mapped,
- * sRGB) but floating point, so lit surfaces sit at or below 1 and only the unlit HDR
- * materials — glow(), holo() stacked on something bright, the sun disc — go above it.
- * The bright pass keeps just that excess, which is why sunlit ground can never bloom
- * however bright the day is.
+ * sRGB) but floating point. The bright pass isolates HDR lamps, the sun and reflected
+ * glints with a soft knee so narrow lights fade smoothly across pixels in motion.
  *
  * The blur is a small mip pyramid: filtered downsamples, then tent-filtered upsamples
  * accumulated on the way back up. Two passes build on it: `BloomPass` produces the glow
@@ -14,6 +12,8 @@
  */
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+import { GLSL_CINEMA, type CinemaPass } from './cinema';
+import { SCREEN_INK_ALPHA } from './screen';
 
 const LEVELS = 5;
 
@@ -23,11 +23,14 @@ const LEVELS = 5;
  * by both passes every frame. Plain uniforms: changing them compiles nothing.
  */
 export const GLOW = {
-  /** Anything brighter than this (display-linear, 1 = white) glows. Just under 1 so soft teal lamps still register. */
+  /** Midpoint of the soft knee (display-linear, 1 = white). Just under 1 so soft teal lamps still register. */
   threshold: 0.95,
   /** How much of the glow is added back onto the picture. */
   strength: 0.9,
 };
+
+/** Gain, contrast, saturation and temperature. Shared by both composite programs. */
+export const GRADE = new THREE.Vector4(1, 0.16, 1, 0);
 
 /**
  * Alpha written (additively) by point sprites that must stay sharp: stars, dust motes.
@@ -58,7 +61,7 @@ vec3 linearToDisplay( vec3 c ) {
 }
 `;
 
-/** Scene → level 0: box-filter down to bloom resolution, keeping only what exceeds the threshold. */
+/** Box-filter highlights down to bloom resolution after applying the soft threshold. */
 const BRIGHT_FRAGMENT = /* glsl */ `
 uniform sampler2D tScene;
 uniform vec2 uTap;
@@ -70,10 +73,14 @@ vec3 excess( vec2 uv ) {
 	vec3 encoded = texture2D( tScene, uv ).rgb;
 	// A NaN or runaway value from any shader in the scene would otherwise smear across the whole screen.
 	if ( notFinite( encoded ) ) return vec3( 0.0 );
-	vec3 color = displayToLinear( max( encoded, 0.0 ) );
-	float peak = min( max( color.r, max( color.g, color.b ) ), 64.0 );
+	vec3 color = displayToLinear( clamp( encoded, 0.0, 6.0 ) );
+	float peak = max( color.r, max( color.g, color.b ) );
+	float delta = peak - uThreshold;
+	const float knee = 0.14;
+	float soft = clamp( delta + knee, 0.0, 2.0 * knee );
+	float energy = max( delta, soft * soft / ( 4.0 * knee ) );
 	// Scale rather than subtract: the glow keeps the hue of whatever is glowing.
-	return color * ( max( peak - uThreshold, 0.0 ) / max( peak, 1e-4 ) );
+	return color * ( energy / max( peak, 1e-4 ) );
 }
 
 void main() {
@@ -112,7 +119,8 @@ uniform float uGain;
 varying vec2 vUv;
 
 vec3 tap( float x, float y ) {
-	return texture2D( tSource, vUv + uTexel * vec2( x, y ) ).rgb;
+	// A slight horizontal bias builds up across the pyramid, strongest in the wide halo.
+	return texture2D( tSource, vUv + uTexel * vec2( 1.42 * x, 0.95 * y ) ).rgb;
 }
 
 void main() {
@@ -127,35 +135,38 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
 uniform sampler2D tScene;
 uniform sampler2D tBloom;
 uniform float uStrength;
+uniform vec4 uGrade;
 uniform vec2 uPixel;
 varying vec2 vUv;
 ${GLSL_TRANSFER}
 
-// Scene colour as the canvas would show it. A broken (NaN) pixel reads as the fallback colour.
+// Retain headroom for coloured lights. Bound FXAA's input at two display whites.
 vec3 sceneAt( vec2 uv, vec3 fallback ) {
 	vec3 color = texture2D( tScene, uv ).rgb;
-	return notFinite( color ) ? fallback : clamp( color, 0.0, 1.0 );
+	return notFinite( color ) ? fallback : clamp( color, 0.0, 2.0 );
 }
 
 // The same, also keeping track of the largest alpha seen.
 vec3 sceneAt( vec2 uv, vec3 fallback, inout float marker ) {
 	vec4 texel = texture2D( tScene, uv );
 	marker = max( marker, texel.a );
-	return notFinite( texel.rgb ) ? fallback : clamp( texel.rgb, 0.0, 1.0 );
+	return notFinite( texel.rgb ) ? fallback : clamp( texel.rgb, 0.0, 2.0 );
 }
 
 // One NaN sample (flat shading derives normals from derivatives, which degenerate now and then)
 // poisons the whole pixel when a float buffer is resolved. Rebuild such a pixel from its neighbours.
-vec3 sceneCentre() {
-	vec3 color = texture2D( tScene, vUv ).rgb;
-	if ( ! notFinite( color ) ) return clamp( color, 0.0, 1.0 );
+vec3 sceneCentre( out float marker ) {
+	vec4 texel = texture2D( tScene, vUv );
+	marker = texel.a;
+	vec3 color = texel.rgb;
+	if ( ! notFinite( color ) ) return clamp( color, 0.0, 2.0 );
 	vec4 sum = vec4( 0.0 );
 	vec3 near;
 	near = texture2D( tScene, vUv + vec2( uPixel.x, 0.0 ) ).rgb; if ( ! notFinite( near ) ) sum += vec4( near, 1.0 );
 	near = texture2D( tScene, vUv - vec2( uPixel.x, 0.0 ) ).rgb; if ( ! notFinite( near ) ) sum += vec4( near, 1.0 );
 	near = texture2D( tScene, vUv + vec2( 0.0, uPixel.y ) ).rgb; if ( ! notFinite( near ) ) sum += vec4( near, 1.0 );
 	near = texture2D( tScene, vUv - vec2( 0.0, uPixel.y ) ).rgb; if ( ! notFinite( near ) ) sum += vec4( near, 1.0 );
-	return sum.a > 0.0 ? clamp( sum.rgb / sum.a, 0.0, 1.0 ) : vec3( 0.0 );
+	return sum.a > 0.0 ? clamp( sum.rgb / sum.a, 0.0, 2.0 ) : vec3( 0.0 );
 }
 
 #ifdef EDGE_SMOOTHING
@@ -163,9 +174,9 @@ vec3 sceneCentre() {
 	// Compact FXAA: find the edge direction from the four diagonal neighbours and blur along it.
 	const vec3 LUMA = vec3( 0.299, 0.587, 0.114 );
 	const float KEEP_SHARP = ${(KEEP_SHARP_ALPHA / 2).toFixed(1)};
+	uniform float uInlineDetail;
 
-	vec3 smoothEdges( vec3 centre ) {
-		float marker = texture2D( tScene, vUv ).a;
+	vec3 smoothEdges( vec3 centre, float marker, float smoothing ) {
 		float lumaNW = dot( sceneAt( vUv + vec2( - uPixel.x, - uPixel.y ), centre, marker ), LUMA );
 		float lumaNE = dot( sceneAt( vUv + vec2( uPixel.x, - uPixel.y ), centre, marker ), LUMA );
 		float lumaSW = dot( sceneAt( vUv + vec2( - uPixel.x, uPixel.y ), centre, marker ), LUMA );
@@ -174,31 +185,78 @@ vec3 sceneCentre() {
 		float lumaM = dot( centre, LUMA );
 		float lumaMin = min( lumaM, min( min( lumaNW, lumaNE ), min( lumaSW, lumaSE ) ) );
 		float lumaMax = max( lumaM, max( max( lumaNW, lumaNE ), max( lumaSW, lumaSE ) ) );
-		if ( lumaMax - lumaMin < max( 0.03, lumaMax * 0.1 ) ) return centre;
+		float contrast = lumaMax - lumaMin;
+		// With no history pass, recover fine luminance detail here. Reuse
+		// FXAA's neighbourhood and leave high-contrast edges to the smoother.
+		float fine = lumaM - 0.25 * ( lumaNW + lumaNE + lumaSW + lumaSE );
+		float gain = uInlineDetail * ( 1.0 - smoothstep( 0.20, 0.62, contrast ) );
+		float amount = clamp( fine * gain, -0.042, 0.042 ) * smoothstep( 0.01, 0.04, contrast );
+		if ( contrast < max( 0.03, lumaMax * 0.1 ) ) return max( centre + amount, 0.0 );
 
 		vec2 along = vec2( ( lumaSW + lumaSE ) - ( lumaNW + lumaNE ), ( lumaNW + lumaSW ) - ( lumaNE + lumaSE ) );
 		float reduce = max( ( lumaNW + lumaNE + lumaSW + lumaSE ) * 0.03125, 0.0078125 );
-		along = clamp( along / ( min( abs( along.x ), abs( along.y ) ) + reduce ), - 8.0, 8.0 ) * uPixel;
+		along = clamp( along / ( min( abs( along.x ), abs( along.y ) ) + reduce ), - 4.0, 4.0 ) * uPixel;
 
 		vec3 narrow = 0.5 * ( sceneAt( vUv - along / 6.0, centre ) + sceneAt( vUv + along / 6.0, centre ) );
 		vec3 wide = 0.5 * narrow + 0.25 * ( sceneAt( vUv - along * 0.5, centre ) + sceneAt( vUv + along * 0.5, centre ) );
 		float lumaWide = dot( wide, LUMA );
-		return ( lumaWide < lumaMin || lumaWide > lumaMax ) ? narrow : wide;
+		vec3 edge = ( lumaWide < lumaMin || lumaWide > lumaMax ) ? narrow : wide;
+		return max( mix( centre, edge, smoothing ) + amount, 0.0 );
 	}
 
 #endif
 
+${GLSL_CINEMA}
+vec3 grade( vec3 radiance ) {
+	// Lens falloff precedes highlight compression, so lamps stay bright at the edges.
+	vec2 offset = vUv - 0.5;
+	radiance *= uGrade.x * ( 1.0 - 0.29 * smoothstep( 0.02, 0.48, dot( offset, offset ) ) );
+	float peak = max( radiance.r, max( radiance.g, radiance.b ) );
+	if ( peak > 0.78 ) {
+		float white = 1.0 - 0.0484 / ( peak - 0.56 );
+		radiance *= white / peak;
+		// The very hottest cores lose some dye, with colour left in the surrounding glow.
+		radiance = mix( radiance, vec3( white ), 0.45 * smoothstep( 1.3, 5.0, peak ) );
+	}
+	vec3 c = linearToDisplay( radiance );
+	float y = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
+	// Give muted colours more of the saturation change than bright signage.
+	float chroma = max( c.r, max( c.g, c.b ) ) - min( c.r, min( c.g, c.b ) );
+	float vibrance = 1.0 - smoothstep( 0.18, 0.78, chroma );
+	float body = 4.0 * y * ( 1.0 - y );
+	float sun = smoothstep( 0.36, 0.83, y );
+	c = mix( vec3( y ), c, 0.94 + 0.09 * body + ( uGrade.z - 1.0 ) * vibrance );
+	// Preserve black and white. Balance the shadows against the warm key.
+	vec3 split = mix( vec3( -0.03, 0.013, 0.032 ), vec3( 0.024, 0.007, -0.022 ), sun );
+	c += body * ( uGrade.y * ( y - 0.56 ) + split + uGrade.w * vec3( 0.97, -0.18, -1.07 ) );
+	return clamp( c, 0.0, 1.0 );
+}
+
 void main() {
-	vec3 scene = sceneCentre();
+	float marker;
+	vec3 scene = sceneCentre( marker );
+	// These signs already have coverage-filtered lettering at the unjittered
+	// position. A moving camera must not blend their strokes with past frames.
+	bool ink = marker > ${(SCREEN_INK_ALPHA * 0.75).toFixed(1)};
 	#ifdef EDGE_SMOOTHING
-		scene = smoothEdges( scene );
+		// A long filter can bridge two strokes of the same letter. Retain the
+		// centre sample, especially where time already smooths edges.
+		if ( ! ink ) scene = smoothEdges( scene, marker, uAccumulate > 0.0 ? 0.46 : 0.62 );
 	#endif
 	vec3 bloom = texture2D( tBloom, vUv ).rgb * uStrength;
-	// Light adds up in linear space; where there is no glow this round-trips to the scene colour unchanged.
-	vec3 color = linearToDisplay( displayToLinear( scene ) + bloom );
+	float depth = uEnhance ? texture2D( tDepth, vUv ).r : 1.0;
+	float z = eyeZ( depth );
+	vec4 fx = uEnhance ? texture2D( tOptics, vUv ) : vec4( 0.0 );
+	vec4 previous = uToPrevious * vec4( 2.0 * vUv - 1.0, 2.0 * depth - 1.0, 1.0 );
+	vec2 oldUV = 0.5 + 0.5 * previous.xy / max( previous.w, 0.00001 );
+	if ( ! ink && uShutter > 0.0 ) scene = shutter( scene, oldUV - vUv, z );
+	float ao = depth < 0.999999 ? fx.r : 0.0;
+	vec3 color = grade( displayToLinear( scene ) * ( 1.0 - ao ) + bloom + fx.gba * fx.gba * 0.5 );
+	if ( ! ink && uAccumulate > 0.0 ) color = temporal( color, oldUV, previous.w * z );
 	// The glow is a smooth gradient over a dark sky: dither it or it bands in 8 bits.
 	float noise = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-	gl_FragColor = vec4( min( color, 1.0 ) + ( noise - 0.5 ) / 255.0, 1.0 );
+	float distanceCode = uRecord ? log2( 1.0 + z ) / 12.0 : 1.0;
+	gl_FragColor = vec4( min( color, 1.0 ) + ( noise - 0.5 ) / 255.0, distanceCode );
 }
 `;
 
@@ -216,8 +274,9 @@ function quadMaterial(name: string, fragmentShader: string, uniforms: Record<str
 }
 
 export class BloomPass extends Pass {
+  levelCount = LEVELS;
   /** How much each wider blur level contributes relative to the one below it: lower is tighter. */
-  spread = 0.72;
+  spread = 0.83;
   /** Bloom resolution relative to the scene buffer (level 0). Set before `setSize`. */
   resolutionScale = 0.5;
 
@@ -230,13 +289,16 @@ export class BloomPass extends Pass {
   private readonly upAdd: THREE.ShaderMaterial;
   private readonly upFinal: THREE.ShaderMaterial;
 
-  constructor() {
+  constructor(packed = false) {
     super();
     this.needsSwap = false;
 
+    // The blur only accumulates positive RGB. R11F_G11F_B10F keeps the HDR
+    // range in four bytes per pixel. The full scene still needs signed RGBA16F.
     for (let i = 0; i < LEVELS; i++) {
       const target = new THREE.WebGLRenderTarget(2, 2, {
-        type: THREE.HalfFloatType,
+        format: packed ? THREE.RGBFormat : THREE.RGBAFormat,
+        type: packed ? THREE.UnsignedInt101111Type : THREE.HalfFloatType,
         depthBuffer: false,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
@@ -304,7 +366,7 @@ export class BloomPass extends Pass {
     quad.render(renderer);
 
     quad.material = this.down;
-    for (let i = 1; i < LEVELS; i++) {
+    for (let i = 1; i < this.levelCount; i++) {
       this.down.uniforms.tSource.value = levels[i - 1].texture;
       this.down.uniforms.uTexel.value = texels[i - 1];
       renderer.setRenderTarget(levels[i]);
@@ -313,7 +375,7 @@ export class BloomPass extends Pass {
 
     quad.material = this.upAdd;
     this.upAdd.uniforms.uGain.value = this.spread;
-    for (let i = LEVELS - 2; i >= 1; i--) {
+    for (let i = this.levelCount - 2; i >= 1; i--) {
       this.upAdd.uniforms.tSource.value = levels[i + 1].texture;
       this.upAdd.uniforms.uTexel.value = texels[i + 1];
       renderer.setRenderTarget(levels[i]);
@@ -323,7 +385,7 @@ export class BloomPass extends Pass {
     // Level 0 still holds the unblurred bright pass. Replace it rather than add to it:
     // at bloom resolution it would show as blocky copies of every glowing shape.
     let weight = 0;
-    for (let i = 0, w = 1; i < LEVELS - 1; i++, w *= this.spread) weight += w;
+    for (let i = 0, w = 1; i < this.levelCount - 1; i++, w *= this.spread) weight += w;
     quad.material = this.upFinal;
     this.upFinal.uniforms.tSource.value = levels[1].texture;
     this.upFinal.uniforms.uTexel.value = texels[1];
@@ -362,18 +424,21 @@ export class CompositePass extends Pass {
     tScene: THREE.IUniform<THREE.Texture | null>;
     tBloom: THREE.IUniform<THREE.Texture | null>;
     uStrength: THREE.IUniform<number>;
+    uGrade: THREE.IUniform<THREE.Vector4>;
     uPixel: THREE.IUniform<THREE.Vector2>;
   };
   private readonly savedViewport = new THREE.Vector4();
   private readonly savedScissor = new THREE.Vector4();
 
-  constructor(private readonly bloom: BloomPass) {
+  constructor(private readonly bloom: BloomPass, private readonly cinema: CinemaPass) {
     super();
     this.needsSwap = false;
     this.uniforms = {
+      ...cinema.uniforms,
       tScene: { value: null },
       tBloom: { value: null },
       uStrength: { value: GLOW.strength },
+      uGrade: { value: GRADE },
       uPixel: { value: new THREE.Vector2(1, 1) },
     };
     // One set of uniforms for both: whichever draws reads the same values.
@@ -430,8 +495,11 @@ export class CompositePass extends Pass {
     uniforms.tScene.value = readBuffer.texture;
     uniforms.tBloom.value = this.bloom.texture;
     uniforms.uStrength.value = GLOW.strength;
-    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    const output = this.renderToScreen ? null : writeBuffer;
+    const history = this.cinema.output;
+    renderer.setRenderTarget(history ?? output);
     this.quad.render(renderer);
+    if (history) this.cinema.present(renderer, output);
   }
 
   override dispose(): void {

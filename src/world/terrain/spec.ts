@@ -17,6 +17,8 @@ import { buildRelief } from './landforms';
 /** How one world's ground is painted. Positions are the field's own. */
 export interface SurfaceLook {
   readonly palette: GroundPalette;
+  /** Plated apron at the home landing site or under the world's ship. */
+  readonly apron: Disc;
   /** The discs, for the pad shading. */
   readonly zones: readonly Disc[];
   /**
@@ -31,6 +33,8 @@ export interface SurfaceLook {
   readonly peakHeight: number;
   /** Seed of the albedo patches and the grain. */
   readonly seed: number;
+  /** Strength of the slope relief, from dry scree to deep runoff channels. */
+  readonly erosion: number;
   /**
    * Steep open ground (cliffs, canyon walls) is painted as rock in level layers, this strongly
    * (0 … 1). 0 leaves steep ground as dust, as on the moon, where only the rim is rock.
@@ -151,11 +155,14 @@ export function worldSpec(world: FieldWorldDef): WorldSpec {
     },
     look: {
       palette: world.ground,
+      apron: zones[world.zones.findIndex((zone) => zone.id === 'landing')] ??
+        { x: world.pad.x - cx, z: world.pad.z - cz, radius: 12 },
       zones,
       basins,
       sea: rim.kind === 'shore',
       peakHeight: world.paint.peakHeight,
       seed: world.paint.seed,
+      erosion: rim.kind === 'shore' ? 1 : world.sky.space.family === 'rock' && world.sky.space.air ? 0.9 : 0.52,
       strata: world.paint.strata,
       tints: world.paint.tints ?? {},
       glow: world.paint.glow ?? null,

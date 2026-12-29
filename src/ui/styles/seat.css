@@ -148,7 +148,7 @@
   width: 20em;
   margin-left: -10em;
   color: var(--ink);
-  font: 600 12px/1 var(--font-mono);
+  font: 700 12px/1 var(--font-mono);
 }
 
 .seat-window {
@@ -166,14 +166,14 @@
   width: 112.5em;
   height: 100%;
   background: repeating-linear-gradient(to right, currentColor 0, currentColor 1px, transparent 1px, transparent 3.75em) left bottom / 100% 0.5em no-repeat;
-  opacity: 0.85;
+  opacity: 0.96;
 }
 
 .seat-strip span {
   position: absolute;
   top: 0;
   letter-spacing: 0.08em;
-  text-shadow: 0 1px 3px rgb(0 0 0 / 0.85);
+  text-shadow: 0 1px 1px var(--bg), 0 0 2px var(--bg);
   transform: translateX(-50%);
 }
 

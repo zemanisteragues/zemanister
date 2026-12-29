@@ -613,6 +613,7 @@ export function createFlight(ctx: GameContext, kit: FlightKit): FlightSystem & {
     const across =
       open >= 1 &&
       roverAt(where) &&
+      !ctx.expedition?.hovering &&
       Math.abs(where.x) < LANDER.ramp.halfWidth &&
       where.z > LANDER.portal - 0.4 &&
       where.z < LANDER.ramp.foot &&

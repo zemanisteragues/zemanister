@@ -61,7 +61,8 @@
  * scene is turned back first (the centre the stars bend round, where a shooting star starts).
  * With reduced motion the sky stands still, the sun where the light says it is.
  *
- * DEBUG (`window.__zemanister.systems.sky.debug`): `train`, the train's own (what is on show,
+ * DEBUG (`window.__zemanister.systems.sky.debug`): `nebula` tracks the cache width, ray steps,
+ * total bakes and the strength in the current look. `train`, the train's own (what is on show,
  * how many points shine, how far through; see sky/train.ts); `fixtures()`, what hangs in the
  * sky on show as its data hangs it (a new list at every call; under a sky that turns each is
  * SEEN turned by `turn.angle` about the east-west axis); `turn`, read live: `angle` (radians
@@ -74,17 +75,20 @@ import * as THREE from 'three';
 import { CONFIG, HOME_WORLD, WORLDS } from '../config';
 import { SUNK } from '../contract/space';
 import { edge } from '../core/edge';
-import { GLOW } from '../render/bloom';
+import { GLOW, GRADE } from '../render/bloom';
 import { compileAsDrawn } from '../render/prewarm';
+import { SOLAR_COVER, SUN_IMAGE } from '../render/screen';
 import { installToneMapping } from '../render/tonemap';
 import type { GameContext, QualitySettings, SkyLookId, SkySystem, WorldId } from '../types';
 import { createSkyBodies, type SkyFixtureInfo } from './sky/bodies';
+import { STORM_COVER } from './sky/cloudCache';
 import { createClouds } from './sky/clouds';
-import { createDome } from './sky/dome';
+import { createDome, type SkyDome } from './sky/dome';
+import { createEclipse } from './sky/eclipse';
 import { createDustMotes, createLightning, createMeteors } from './sky/extras';
 import { createLighting } from './sky/lighting';
 import { cloneLook, lookOf, mixLook, spaceNear, type SkyLook } from './sky/looks';
-import { SKY_TURN, createRandom, sinkSky, turnSky, unturnSky } from './sky/shared';
+import { SKY_TURN, SUN_DIRECTION, createRandom, sinkSky, turnSky, unturnSky } from './sky/shared';
 import { createStars } from './sky/stars';
 import { createTrain, type TrainDebug } from './sky/train';
 
@@ -97,6 +101,12 @@ const RUN_DOWN = 12;
 
 /** What a script reads of the sky (see DEBUG above). */
 export interface SkyDebug {
+  readonly eclipse: ReturnType<typeof createEclipse>['debug'];
+  readonly nebula: SkyDome['nebula'];
+  readonly atmosphere: SkyDome['atmosphere']['debug'];
+  readonly clouds: ReturnType<typeof createClouds>['debug'];
+  readonly grade: { readonly gain: number; readonly contrast: number; readonly saturation: number; readonly temperature: number };
+  readonly lighting: ReturnType<typeof createLighting>['debug'];
   readonly train: TrainDebug;
   fixtures(): SkyFixtureInfo[];
   readonly turn: { readonly angle: number; readonly rate: number; readonly leaving: boolean; readonly left: number };
@@ -114,10 +124,11 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
   scene.background = background;
 
   const lighting = createLighting(ctx);
-  const dome = createDome();
   const bodies = createSkyBodies();
-  const clouds = createClouds(bodies.clearings);
+  const clouds = createClouds(bodies.clearings, renderer);
   const stars = createStars(bodies.covers);
+  const dome = createDome(renderer, stars.lens);
+  const eclipse = createEclipse(SUN_DIRECTION, ctx.reducedMotion);
   const meteors = createMeteors();
   const motes = createDustMotes();
   const lightning = createLightning();
@@ -137,6 +148,7 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
   const lookingAt = new THREE.Vector3();
   dome.mesh.onBeforeRender = (_renderer, _scene, viewer) => {
     if (viewer !== camera) return;
+    dome.projectSun(camera);
     camera.getWorldDirection(lookingAt);
     const halfAngle = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * Math.hypot(1, camera.aspect)) + VIEW_MARGIN;
     // While the sky is turned (THE TURN) what hangs in it is seen elsewhere than it stands: nothing is left out then.
@@ -149,6 +161,13 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
   // The look on show: one of the table's, or a blend of two written into this scratch copy.
   const look = cloneLook(lookOf(HOME_WORLD));
   const overcast = cloneLook(look);
+  function applyEclipse() {
+    const cover = eclipse.apply(look.sunRadius, look.sphere);
+    dome.setEclipse(eclipse.disc, eclipse.fade);
+    if (cover === SOLAR_COVER.value) return;
+    SOLAR_COVER.value = cover;
+    lighting.setEclipse();
+  }
   // Keep the world's look intact so the front can ease out without accumulating tint.
   function setWeather(strength: number, haze: THREE.Color) {
     if (ctx.worlds.travelling) return;
@@ -159,6 +178,7 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
     sky.horizon.lerp(haze, amount);
     sky.rimAmount *= 1 - amount;
     sky.warmth *= 1 - amount;
+    sky.stars *= 1 - amount;
     sky.sunCore.lerp(haze, amount);
     sky.corona *= 1 - amount;
     sky.sunIntensity *= 1 - 0.62 * amount;
@@ -168,12 +188,13 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
     sky.fogNear *= 1 - amount * 0.9;
     sky.fogFar *= 1 - amount * 0.72;
     if (sky.cloudCover > 0) {
-      sky.cloudCover += (0.88 - sky.cloudCover) * amount;
+      sky.cloudCover += (STORM_COVER - sky.cloudCover) * amount;
       sky.cloudShade.lerp(haze, amount).multiplyScalar(1 - 0.6 * amount);
       sky.cloudLit.lerp(haze, amount * 0.85);
     }
+    dome.atmosphere.setWeather(amount);
     dome.apply(sky);
-    clouds.apply(sky, !ctx.reducedMotion);
+    clouds.apply(sky, !ctx.reducedMotion, look.cloudCover);
     lighting.apply(sky);
   }
   /** The world whose centre the stars bend round, where a look asks for that and no hole hangs in the sky. */
@@ -189,7 +210,9 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
     const fromLook = from === 'space' ? spaceNear(fromWorld) : lookOf(fromWorld);
     const toLook = to === 'space' ? spaceNear(toWorld) : lookOf(toWorld);
     mixLook(fromLook, toLook, blend, look);
+    applyEclipse();
     background.copy(look.top);
+    dome.atmosphere.setLook(from, to, blend);
     dome.apply(look);
     clouds.apply(look, !ctx.reducedMotion);
     // A sky with no sun in it at all (no disc and no glare) has nothing for the stars to go out in.
@@ -207,12 +230,14 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
     lightning.setActive(look.lightning && !ctx.reducedMotion);
     GLOW.threshold = look.bloomThreshold;
     GLOW.strength = look.bloomStrength;
+    GRADE.set(2 ** look.exposure, look.contrast, look.saturation, look.temperature);
     lensWorld = toLook.lens * blend >= fromLook.lens * (1 - blend) ? toWorld : fromWorld;
   };
 
   const applyQuality = (settings: Readonly<QualitySettings>): void => {
     const detail = settings.detail;
     lighting.applyQuality(settings);
+    dome.setQuality(settings.tier);
     stars.setDetail(detail);
     stars.setPixelRatio(settings.pixelRatio);
     train.setDetail(detail);
@@ -223,6 +248,8 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
     meteors.setDetail(ctx.reducedMotion ? 0 : detail);
   };
   const applyViewport = (): void => {
+    stars.setPixelRatio(quality.settings.pixelRatio);
+    train.setPixelRatio(quality.settings.pixelRatio);
     motes.setProjection(renderer.domElement.height, CONFIG.camera.fov);
   };
   applyQuality(quality.settings);
@@ -383,6 +410,10 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
   let travelling = ctx.worlds.travelling;
 
   const unsubscribe = [
+    events.on('sky:eclipse', command => {
+      eclipse.start(command);
+      applyEclipse();
+    }),
     events.on('quality:change', ({ settings }) => applyQuality(settings)),
     events.on('resize', applyViewport),
     events.on('world:change', ({ to }) => {
@@ -417,6 +448,8 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
     setFocus: lighting.setFocus,
     addBody: bodies.add,
     prepare(world) {
+      dome.atmosphere.prepare(world);
+      if (lookOf(world).cloudCover > 0) clouds.prepare(lookOf(world));
       // Build what that sky hangs up and what the flight shows of that world, hidden; compile
       // whatever of it is a family nobody has drawn yet.
       if (bodies.prepare(world)) compiling = compileAsDrawn(ctx, bodies.group);
@@ -427,7 +460,15 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
     },
     light: lighting.light,
     train: train.api,
-    debug: { train: train.api.debug, fixtures: bodies.fixtures, turn: turnDebug },
+    debug: {
+      eclipse: eclipse.debug,
+      nebula: dome.nebula, atmosphere: dome.atmosphere.debug, clouds: clouds.debug,
+      grade: {
+        get gain() { return GRADE.x; }, get contrast() { return GRADE.y; },
+        get saturation() { return GRADE.z; }, get temperature() { return GRADE.w; },
+      },
+      lighting: lighting.debug, train: train.api.debug, fixtures: bodies.fixtures, turn: turnDebug,
+    },
     update(dt, elapsed) {
       if (travelling !== ctx.worlds.travelling) {
         travelling = ctx.worlds.travelling;
@@ -439,6 +480,8 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
       sinkSky(edge.weight);
       // Round with a world that spins; standing everywhere else.
       turnBy(dt);
+      eclipse.update(dt, !travelling && ctx.state.started && look.sunRadius > 0);
+      applyEclipse();
       lighting.update();
       // With reduced motion the sky holds still: no twinkle, no drift, no streaks, no flashes.
       const time = ctx.reducedMotion ? 0 : elapsed;
@@ -460,6 +503,7 @@ export function createSky(ctx: GameContext): SkySystem & { readonly debug: SkyDe
       for (const off of unsubscribe) off();
       sinkSky(0);
       turnSky(0);
+      SOLAR_COVER.value = SUN_IMAGE.z = 0;
       scene.remove(sky);
       scene.background = previousBackground;
       lighting.dispose();

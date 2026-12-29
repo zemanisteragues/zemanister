@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import { PALETTE } from '../../config';
 import { KEEP_SHARP_ALPHA } from '../../render/bloom';
 import type { Vec3Like } from '../../types';
-import { GLSL_SKY_PROJECT, SKY_ORDER, SKY_SINK, SKY_TURN, STAR_BAND_NORMAL, SUN_DIRECTION, createRandom } from './shared';
+import { GLSL_SKY_PROJECT, LENS_RING, SKY_ORDER, SKY_SINK, SKY_TURN, STAR_BAND_NORMAL, SUN_DIRECTION, createRandom } from './shared';
 
 /** Stars at full detail; lower tiers draw a prefix of the (shuffled) buffer. */
 const MAX_STARS = 3600;
@@ -81,7 +81,7 @@ void main() {
 		float reach = length( outward );
 		if ( reach > 1e-4 ) {
 			outward /= reach;
-			float ring = uLens.w * 1.7;
+			float ring = uLens.w * ${LENS_RING};
 			float image = mix( angle, 0.5 * ( angle + sqrt( angle * angle + 4.0 * ring * ring ) ), uLensAmount );
 			direction = uLens.xyz * cos( image ) + outward * sin( image );
 			float smear = clamp( image / max( angle, 1e-3 ), 1.0, 7.0 );
@@ -162,6 +162,8 @@ void main() {
 
 export interface StarField {
   readonly points: THREE.Points;
+  /** The dome reads the same lens in reverse to locate the gas behind each pixel. */
+  readonly lens: { uLens: THREE.IUniform<THREE.Vector4>; uLensAmount: THREE.IUniform<number> };
   /** The same stars on the far side of the sphere; drawn only while a look asks for the whole sphere. */
   readonly under: THREE.Points;
   /** Stars to draw for a quality detail of 0 … 1. */
@@ -352,6 +354,7 @@ export function createStars(covers: readonly [THREE.Vector4, THREE.Vector4]): St
 
   return {
     points: upper.points,
+    lens: { uLens: shared.uLens, uLensAmount: shared.uLensAmount },
     under: lower.points,
     setDetail(detail) {
       const share = THREE.MathUtils.clamp(detail, 0, 1);

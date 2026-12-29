@@ -1,7 +1,6 @@
 /**
  * North-up map of one world on a 2D canvas: drivable boundary, landforms, roads, water, zones
- * and the rover. The static part is rendered once into an offscreen layer; each redraw is one
- * blit plus the arrow.
+ * and the rover. The static layer and minimap lettering are cached between redraws.
  *
  * Two views. The map dialog shows the whole world. The minimap follows the rover at a closer
  * zoom (a dozen places on a 164 px disc cannot all carry a label), and marks the places beyond
@@ -63,9 +62,10 @@ const EXTENT_SCALE = 1.13;
 const FAR_EXTENT_SCALE = 1.07;
 /** How strongly the far side is washed with the ground's colour: under half of the plain's own 0.24. */
 const FAR_SIDE_ALPHA = 0.11;
-const MAX_DPR = 2;
-/** The minimap's static layer holds a whole world: its edge is kept under this many device px. */
-const MAX_LAYER_PX = 1024;
+// The HUD follows the display's pixel ratio independently of the 3D render
+// scale. Allow a 3× map and its labels even on the Wheel's wider static layer.
+const MAX_DPR = 3;
+const MAX_LAYER_PX = 1536;
 /** Zones are easier to hit than their dot: at least this many CSS px around the centre. */
 const MIN_HIT_PX = 18;
 /** How solidly an island's land is filled with its ground colour (a deck is filled at 0.8). */
@@ -123,6 +123,15 @@ interface Box {
 
 function overlaps(a: Box, b: Box): boolean {
   return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+}
+
+/** Start over the dot, then try a small nudge each way on a crowded map. */
+const LABEL_SHIFTS = [0, -4, 4, -8, 8, -12, 12, -16, 16];
+
+function fitsDisc(box: Box, radius: number): boolean {
+  const dx = Math.max(radius - box.x0, box.x1 - radius);
+  const dy = Math.max(radius - box.y0, box.y1 - radius);
+  return dx * dx + dy * dy <= radius * radius;
 }
 
 /** Index of a road's control point in its sampled centre-line (`sampleRoad` at 1 m). */
@@ -215,6 +224,14 @@ function northTop(size: number): number {
   return Math.min(Math.max(3, size * 0.022), 4);
 }
 
+/** Shared by the places and the settlement on the smaller sheets. */
+function shortFontPx(size: number, following: boolean): number {
+  // The minimap is zoomed in. The whole-world view must fit even the closest neighbours.
+  return following
+    ? Math.min(11, Math.max(9, Math.round(size / 17)))
+    : Math.min(11, Math.max(8, Math.floor(size / 23)));
+}
+
 /** A steady 0 … 1 for a pair of whole numbers: the stipple must not shimmer between redraws. */
 function hash(i: number, j: number): number {
   const n = Math.imul(i, 73856093) ^ Math.imul(j, 19349663);
@@ -226,6 +243,9 @@ export class MapCanvas {
   private readonly view: CanvasRenderingContext2D | null;
   private readonly base: HTMLCanvasElement;
   private readonly baseCtx: CanvasRenderingContext2D | null;
+  /** Separate rows let the moving map omit clipped words without measuring or redrawing text. */
+  private labelSheet?: HTMLCanvasElement;
+  private readonly labels: { x: number; y: number; width: number; height: number }[] = [];
   private size = 0;
   private dpr = 1;
   /** Device px per CSS px of the static layer: `dpr`, or less where a large world would make it huge. */
@@ -263,7 +283,7 @@ export class MapCanvas {
   /** Set the CSS size (square) and redraw the static layer for it. */
   render(cssSize: number, options: MapBaseOptions): void {
     const size = Math.max(16, Math.round(cssSize));
-    const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+    const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR, MAX_LAYER_PX / size);
     this.size = size;
     this.dpr = dpr;
     this.world = options.world;
@@ -296,7 +316,7 @@ export class MapCanvas {
    * the rover out: it is on another world than the one on show.
    *
    * `fade` (0 … 1, the following view only) takes the world and the pips on the rim away by
-   * that much: at 1 there is the dark disc, the north mark and the rover's arrow, and nothing
+   * that much: at 1 there is the dark disc, the HUD's north mark and the rover's arrow, and nothing
    * that says where on the world the rover is. At 0 the map is drawn as it always was.
    */
   draw(x: number, z: number, heading: number, marker = true, fade = 0): void {
@@ -379,6 +399,23 @@ export class MapCanvas {
   private blit(c: CanvasRenderingContext2D, left: number, top: number): void {
     if (this.baseDpr === this.dpr) c.drawImage(this.base, left, top);
     else c.drawImage(this.base, left, top, this.origin * 2 * this.dpr, this.origin * 2 * this.dpr);
+    if (!this.labelSheet || !this.labels.length) return;
+    const half = this.canvas.width / 2;
+    const radius = half - this.dpr * 2;
+    for (let i = 0; i < this.labels.length; i++) {
+      const { x, y, width, height } = this.labels[i];
+      const offset = left + x + width / 2 - half;
+      const dy = Math.abs(top + y + height / 2 - half);
+      // Slide a long word slightly inward if its outer corner would be clipped.
+      // Keep its dot under the middle of the word and leave the rover arrow clear.
+      const edge = dy + height / 2;
+      if (edge >= radius) continue;
+      const reach = Math.sqrt(radius * radius - edge * edge) - width / 2;
+      const shift = Math.max(0, Math.ceil(Math.abs(offset) - reach));
+      if (reach < 0 || shift > width * 0.2) continue;
+      if (Math.abs(offset) - shift < width / 2 + 6 * this.dpr && dy < height / 2 + 6 * this.dpr) continue;
+      c.drawImage(this.labelSheet, 0, i * height, width, height, left + x - Math.sign(offset) * shift, top + y, width, height);
+    }
   }
 
   /** Zone under a point given in CSS px relative to the canvas, if any. Whole-world view only. */
@@ -402,7 +439,7 @@ export class MapCanvas {
 
   /**
    * Following view: a pip on the rim for every place beyond the edge, drawn as strongly as
-   * `show` says (1: as ever; 0: none), and the north mark, which is always there.
+   * `show` says (1: as ever; 0: none). The HUD keeps north outside the moving layer.
    */
   private drawRim(c: CanvasRenderingContext2D, x: number, z: number, show: number): void {
     const { dpr, scale, size } = this;
@@ -448,29 +485,20 @@ export class MapCanvas {
       c.arc(half + (dx / distance) * ring, half + (dz / distance) * ring, pip, 0, TAU);
       c.stroke();
     }
-    // The world slides under the north mark here: a dark tab keeps it apart from what passes.
-    const fontPx = Math.max(8, size / 17);
-    c.globalAlpha = 0.85;
-    c.fillStyle = PALETTE.uiBg;
-    c.beginPath();
-    c.arc(half, northTop(size) + fontPx * 0.42, fontPx * 0.95, 0, TAU);
-    c.fill();
-    this.drawNorth(c, half, size, fontPx);
   }
 
   private drawNorth(c: CanvasRenderingContext2D, half: number, size: number, fontPx: number): void {
     const top = northTop(size);
-    c.font = `600 ${fontPx}px "${FONTS.monoFamily}", monospace`;
+    c.font = `700 ${fontPx}px "${FONTS.monoFamily}", monospace`;
     c.textAlign = 'center';
     c.textBaseline = 'top';
     c.lineJoin = 'round';
     c.lineWidth = 3;
     c.strokeStyle = PALETTE.uiBg;
-    c.globalAlpha = 0.9;
+    c.globalAlpha = 1;
     c.strokeText('N', half, top);
     c.fillStyle = PALETTE.uiInk;
     c.fillText('N', half, top);
-    c.globalAlpha = 1;
   }
 
   private drawBase(options: MapBaseOptions, baseSize: number): void {
@@ -610,11 +638,14 @@ export class MapCanvas {
           c.stroke();
         }
         if (full && mark.label) {
-          c.globalAlpha = 0.9;
+          c.globalAlpha = 1;
           c.fillStyle = PALETTE.uiInk;
-          c.font = `500 9px "${FONTS.monoFamily}", monospace`;
+          c.font = `600 10px "${FONTS.monoFamily}", monospace`;
           c.textAlign = 'center';
           c.textBaseline = 'top';
+          c.strokeStyle = PALETTE.uiBg;
+          c.lineWidth = 3;
+          c.strokeText(mark.label, px, py + r + 3);
           c.fillText(mark.label, px, py + r + 3);
         }
       }
@@ -681,13 +712,14 @@ export class MapCanvas {
       : null;
     if (home) this.drawHouse(c, hx, hy, house);
 
-    const northPx = full ? 10 : Math.min(Math.max(8, size / 17), 11);
+    const northPx = full ? 10 : shortFontPx(size, following);
+    this.labels.length = 0;
     let taken: Box[] | null = null;
     if (full) taken = this.drawFullLabels(c, dot, ox, oz, following ? 0 : northPx, settled);
-    else if (options.labels === 'short') taken = this.drawShortLabels(c, dot, ox, oz, following ? 0 : northPx, !following);
+    else if (options.labels === 'short') taken = this.drawShortLabels(c, dot, ox, oz, following ? 0 : northPx);
     // The people's name beside it, on the map of the whole world. (The minimap has the mark alone.)
     if (home && taken && !following) {
-      this.drawSettlementName(c, world.life.people.name, hx, hy, house, taken, settled, full ? 9 : Math.min(Math.max(7.5, size / 20), 10), full ? 500 : 600);
+      this.drawSettlementName(c, world.life.people.name, hx, hy, house, taken, settled, full ? 10 : shortFontPx(size, false));
     }
 
     if (!following) this.drawNorth(c, origin, size, northPx);
@@ -1228,11 +1260,10 @@ export class MapCanvas {
     taken: readonly Box[],
     own: Box | null,
     fontPx: number,
-    weight: number,
   ): void {
     const origin = this.origin;
     const label = name.toUpperCase();
-    c.font = `${weight} ${fontPx}px "${FONTS.monoFamily}", monospace`;
+    c.font = `600 ${fontPx}px "${FONTS.monoFamily}", monospace`;
     const width = c.measureText(label).width;
     const reach = house * 1.15 + 4;
     const limit = origin - 4;
@@ -1255,6 +1286,12 @@ export class MapCanvas {
       [px - reach - width, beside],
       [slide(under), under],
       [slide(over), over],
+      [px + reach, under],
+      [px - reach - width, under],
+      [px + reach, over],
+      [px - reach - width, over],
+      [slide(under + fontPx), under + fontPx],
+      [slide(over - fontPx), over - fontPx],
     ];
     let pick = -1;
     let fallback = -1;
@@ -1267,7 +1304,8 @@ export class MapCanvas {
       const box: Box = { x0: x - 4, y0: y - 4, x1: x + width + 4, y1: y + fontPx + 4 };
       if (!taken.some((other) => other !== own && overlaps(box, other))) pick = i;
     }
-    const [x, y] = spots[pick >= 0 ? pick : Math.max(fallback, 0)];
+    const [x, top] = spots[pick >= 0 ? pick : Math.max(fallback, 0)];
+    const y = Math.round(top * this.baseDpr) / this.baseDpr;
     c.textAlign = 'left';
     c.textBaseline = 'top';
     c.lineJoin = 'round';
@@ -1281,38 +1319,60 @@ export class MapCanvas {
   }
 
   /**
-   * One word per place, e.g. "PROJECTS". `northPx` as for the full labels. With `collect`,
-   * returns what the labels, the dots and the north mark cover, for a label that comes after.
+   * One word per place. The whole-world view reserves space for the settlement name.
+   * The following view stores each word as a separate strip of device pixels.
    */
-  private drawShortLabels(c: CanvasRenderingContext2D, dot: number, ox: number, oz: number, northPx: number, collect: boolean): Box[] | null {
-    const { size, scale, origin } = this;
-    const fontPx = Math.min(Math.max(7.5, size / 20), 10);
+  private drawShortLabels(c: CanvasRenderingContext2D, dot: number, ox: number, oz: number, northPx: number): Box[] | null {
+    const { size, scale, origin, dpr } = this;
+    const fontPx = shortFontPx(size, this.follow > 0);
     const northBottom = northPx > 0 ? northTop(size) + northPx : 0;
-    const taken: Box[] | null = collect ? [] : null;
+    const taken: Box[] | null = this.follow ? null : [];
+    const row = Math.ceil((fontPx + 5) * dpr);
+    if (this.follow) {
+      const sheet = this.labelSheet ??= document.createElement('canvas');
+      const height = row * this.world.zones.length;
+      if (sheet.width !== this.canvas.width) sheet.width = this.canvas.width;
+      if (sheet.height !== height) sheet.height = height;
+      const ink = sheet.getContext('2d');
+      if (!ink) return null;
+      ink.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ink.clearRect(0, 0, sheet.width / dpr, sheet.height / dpr);
+      c = ink;
+    }
     if (taken && northPx > 0) taken.push({ x0: origin - northPx, y0: 0, x1: origin + northPx, y1: northBottom });
     c.textAlign = 'center';
     c.textBaseline = 'top';
     c.lineJoin = 'round';
     c.strokeStyle = PALETTE.uiBg;
-    c.font = `600 ${fontPx}px "${FONTS.monoFamily}", monospace`;
+    c.font = `700 ${fontPx}px "${FONTS.monoFamily}", monospace`;
     c.lineWidth = 3;
     for (const zone of this.world.zones) {
-      const px = ox + zone.center[0] * scale;
+      let px = ox + zone.center[0] * scale;
       const py = oz + zone.center[1] * scale;
       const label = shortLabel(zone).toUpperCase();
+      const half = c.measureText(label).width / 2 + 2;
       // Fast travel drops the rover at the zone's spawn: label the other side of the dot.
       let top = zone.spawn.z >= zone.center[1] ? py - 6 - fontPx : py + 5;
       // Unless that side is where the north mark stands.
-      if (top < northBottom && Math.abs(px - origin) < northPx + c.measureText(label).width / 2) top = py + 5;
+      if (northPx && top < northBottom + 1 && Math.abs(px - origin) < northPx + half) {
+        top = northBottom + 1 + fontPx <= py - dot - 1 ? northBottom + 1 : py + 5;
+      }
+      if (taken) {
+        top = Math.round(top * this.baseDpr) / this.baseDpr;
+        taken.push({ x0: px - dot - 2, y0: py - dot - 2, x1: px + dot + 2, y1: py + dot + 2 }, { x0: px - half, y0: top - 1, x1: px + half, y1: top + fontPx + 1 });
+      } else {
+        const width = 2 * Math.ceil(half * dpr);
+        const x = Math.round(px * dpr) - width / 2;
+        const y = Math.round((top - 2) * dpr);
+        px = width / (2 * dpr);
+        top = (this.labels.length * row + Math.round(2 * dpr)) / dpr;
+        this.labels.push({ x, y, width, height: row });
+      }
       c.globalAlpha = 0.9;
       c.strokeText(label, px, top);
       c.globalAlpha = 1;
       c.fillStyle = PALETTE.uiInk;
       c.fillText(label, px, top);
-      if (taken) {
-        const half = c.measureText(label).width / 2 + 2;
-        taken.push({ x0: px - dot - 2, y0: py - dot - 2, x1: px + dot + 2, y1: py + dot + 2 }, { x0: px - half, y0: top - 1, x1: px + half, y1: top + fontPx + 1 });
-      }
     }
     return taken;
   }
@@ -1325,9 +1385,13 @@ export class MapCanvas {
   private drawFullLabels(c: CanvasRenderingContext2D, dot: number, ox: number, oz: number, northPx: number, settled: Box | null): Box[] {
     const { scale, origin, size } = this;
     const zones = this.world.zones;
-    const nameFont = `600 12.5px "${FONTS.displayFamily}", sans-serif`;
-    const subFont = `500 9px "${FONTS.monoFamily}", monospace`;
-    const height = 27;
+    // Keep two lines clear of the rim on the smallest full maps.
+    const namePx = size < 340 ? 12 : 13;
+    const subPx = 10;
+    const nameFont = `700 ${namePx}px "${FONTS.displayFamily}", sans-serif`;
+    const subFont = `600 ${subPx}px "${FONTS.monoFamily}", monospace`;
+    const lineStep = size < 340 ? 13 : 16;
+    const height = lineStep + subPx;
     c.textAlign = 'center';
     c.textBaseline = 'top';
     c.lineJoin = 'round';
@@ -1349,42 +1413,61 @@ export class MapCanvas {
       const py = oz + zone.center[1] * scale;
       const sub = zone.subtitle.toUpperCase();
       c.font = nameFont;
-      const nameWidth = c.measureText(zone.name).width;
+      const nameHalf = c.measureText(zone.name).width / 2 + 2;
       c.font = subFont;
-      const halfWidth = Math.max(nameWidth, c.measureText(sub).width) / 2 + 2;
-      const box = (top: number): Box => ({ x0: px - halfWidth, y0: top, x1: px + halfWidth, y1: top + height });
+      const subHalf = c.measureText(sub).width / 2 + 2;
 
-      // Fast travel drops the rover at the zone's spawn: prefer the other side of the dot.
-      const above = py - dot - 5 - height;
+      // Prefer the side away from the spawn. In a tight group slide a little to
+      // either side, keeping the dot under the title and both lines clear of neighbours.
+      let above = py - dot - 5 - height;
+      if (north && Math.abs(px - origin) < northPx + nameHalf) above = Math.max(above, north.y1 + 1);
       const below = py + dot + 5;
       const order = zone.spawn.z >= zone.center[1] ? [above, below] : [below, above];
-      let place = box(order[0]);
-      if (taken.some((other) => overlaps(place, other))) {
-        const alternative = box(order[1]);
-        if (!taken.some((other) => overlaps(alternative, other))) place = alternative;
+      const name: Box = { x0: 0, y0: 0, x1: 0, y1: 0 };
+      const detail: Box = { ...name };
+      let x = px;
+      let top = order[0];
+      const place = (cx: number, y: number) => {
+        x = cx;
+        top = Math.round(y * this.baseDpr) / this.baseDpr;
+        name.x0 = x - nameHalf;
+        name.x1 = x + nameHalf;
+        name.y0 = top;
+        name.y1 = top + namePx;
+        detail.x0 = x - subHalf;
+        detail.x1 = x + subHalf;
+        detail.y0 = top + lineStep;
+        detail.y1 = top + height;
+      };
+      let clear = false;
+      for (const dx of LABEL_SHIFTS) {
+        if (clear || Math.abs(dx) > nameHalf / 2) break;
+        for (const y of order) {
+          place(px + dx, y);
+          if (!fitsDisc(name, origin) || !fitsDisc(detail, origin)) continue;
+          if (!taken.some((other) => overlaps(name, other) || overlaps(detail, other))) {
+            clear = true;
+            break;
+          }
+        }
       }
-      // Right under the north mark the two would read as one word: the slack between a label
-      // and its own dot goes to the mark instead.
-      if (north && place.y0 === above && place.x0 < north.x1 && place.x1 > north.x0 && above < north.y1 + 3) {
-        place = box(Math.min(above + 3, north.y1 + 3));
-      }
-      taken.push(place);
+      if (!clear) place(px, order[0]);
+      taken.push(name, detail);
 
-      const top = place.y0;
       c.font = nameFont;
       c.lineWidth = 4;
       c.globalAlpha = 0.9;
-      c.strokeText(zone.name, px, top);
+      c.strokeText(zone.name, x, top);
       c.globalAlpha = 1;
       c.fillStyle = PALETTE.uiInk;
-      c.fillText(zone.name, px, top);
+      c.fillText(zone.name, x, top);
       c.font = subFont;
       c.lineWidth = 3;
       c.globalAlpha = 0.9;
-      c.strokeText(sub, px, top + 16);
+      c.strokeText(sub, x, top + lineStep);
       c.globalAlpha = 1;
       c.fillStyle = zone.color;
-      c.fillText(sub, px, top + 16);
+      c.fillText(sub, x, top + lineStep);
     }
     return taken;
   }

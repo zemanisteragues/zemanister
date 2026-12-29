@@ -150,9 +150,7 @@ const BOOST_LOW = 0.18;
 
 const MAP_INTERVAL = 1 / 15;
 /**
- * Metres from the rover to the edge of the minimap, where a world's map hints do not say. From
- * the moon's landing pad this takes in the five portfolio places around it; the activity
- * places further out show as pips on the rim.
+ * Metres from the rover to the edge of the minimap unless a world supplies its own radius.
  */
 const MAP_VIEW_RADIUS = 150;
 /** Below this the disc is too small for words. */
@@ -641,7 +639,9 @@ export function createHud(options: HudOptions): Hud {
         captionSmall = !roomy;
         spaceCaption.style.fontSize = captionSmall ? SPACE_CAPTION_SIZE_SMALL : SPACE_CAPTION_SIZE;
       }
-      minimap.render(size, {
+      // The button's one-pixel border on each side is inside its declared size.
+      // Match the canvas content box so the browser never shrinks the map labels.
+      minimap.render(size - 2, {
         world,
         labels: roomy ? 'short' : 'none',
         interactables: roomy ? interactables : undefined,

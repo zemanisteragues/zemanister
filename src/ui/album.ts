@@ -220,7 +220,7 @@ export function createAlbum(ctx: GameContext) {
           const task = h('div', 'album-task',
             h('span', { html: planetSvg(world.words.glyph), attrs: { 'aria-hidden': true } }),
             h('div', null, h('strong', { text: m.title }), h('small', { text: `${world.name} · ${zoneById(world.port).name}` })));
-          const canTravel = ctx.worlds.unlocked(m.world) && !ctx.flight?.busy;
+          const canTravel = ctx.worlds.canQuickTravel(m.world) && !ctx.flight?.busy;
           if (album.done.has(m.world)) task.append(h('strong', { class: 'album-done', text: '✓ Taken' }));
           else if (here !== m.world && canTravel) {
             task.append(button(`Visit ${world.name}`, 'trip', () => ctx.events.emit('ui:travel', { id: world.port })));

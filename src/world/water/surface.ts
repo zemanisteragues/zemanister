@@ -1,6 +1,7 @@
 /**
- * The drawn surface of one body of water: a faceted sheet clipped to where the ground is
- * actually under water, shaded by depth.
+ * The drawn surface of one body of water. The same swell as the simulation moves
+ * the sheet. Analytic slopes and crossing ripples pick out smaller crests in the
+ * reflection, down to the finest wave that fits in a pixel.
  *
  * The depth comes from a map baked from the terrain when the body is added, read per pixel:
  * that is what gives the clear shallows, the deep middle and a shoreline band that laps in and
@@ -33,8 +34,10 @@
 import * as THREE from 'three';
 import { SUNK_UNIFORM } from '../../contract/space';
 import { BEND_PARS, BEND_UNIFORM } from '../../render/bend';
+import { GLSL_REFLECTION, SCREEN_HISTORY, SOLAR_COVER } from '../../render/screen';
 import type { GameContext, WaterBodyDef } from '../../types';
 import type { WaterShade } from './look';
+import { RIPPLE_GLSL } from './ripples';
 import { SWELL_GLSL, SWELL_MAX } from './swell';
 
 /** Texels along one edge of the depth map: about two to the metre, between these two sizes. */
@@ -44,7 +47,7 @@ const DEPTH_TEXEL = 0.5;
 /** The map stores depths from -DEPTH_BIAS (dry ground just above the water) to DEPTH_SPAN - DEPTH_BIAS metres. */
 const DEPTH_BIAS = 0.5;
 const DEPTH_SPAN = 5;
-/** Height of the per-vertex chop that breaks the sheet into facets, metres. */
+/** Height of the per-vertex chop that breaks a glowing lava lake into facets, metres. */
 const CHOP = 0.028;
 /** Depth over which the swell dies away towards the shore, so the water never lifts off the beach. */
 const CALM_DEPTH = 0.9;
@@ -90,12 +93,14 @@ const VERTEX = /* glsl */ `
   uniform float uTime;
   uniform vec3 uBody; // centre x, centre z, 1 / edge of the depth map
   uniform float uSwell;
+  uniform float uCeiling;
   uniform vec3 uOrigin; // centre of the world the body lies on
   uniform vec3 zemanisterSunk; // where a ship's climb or landing has that world drawn off its own place
   varying vec3 vWorld;
   varying vec3 vNear;
   varying vec2 vMapUv;
   varying float vWave;
+  varying float vCalm;
   varying float vSkirt;
   varying float vReach;
   varying vec3 vLook;
@@ -107,8 +112,9 @@ const VERTEX = /* glsl */ `
     vec4 world = modelMatrix * vec4(position, 1.0);
     // Where the point stands in its world: the swell, the depth map and the shore are that world's.
     vec3 stood = world.xyz - zemanisterSunk;
-    float chop = ${CHOP.toFixed(4)} * sin(uTime * (1.1 + aSeed * 1.3) + aSeed * 43.0);
+    float chop = uCeiling < 100.0 ? ${CHOP.toFixed(4)} * sin(uTime * (1.1 + aSeed * 1.3) + aSeed * 43.0) : 0.0;
     vWave = (zemanisterSwell(stood.xz, uTime) + chop) * aCalm * uSwell;
+    vCalm = aCalm;
     world.y += vWave;
     stood.y += vWave;
     vWorld = stood;
@@ -155,10 +161,12 @@ const FRAGMENT = /* glsl */ `
   uniform vec3 uGlow;
   uniform float uCeiling;
   uniform float uSurf;
+  uniform float uSwell;
   uniform vec3 uRim;  // radius of the sheet, where the rim band of a sea starts, 1 with a skirt (else 0)
   uniform vec2 uHaze; // radii between which the skirt turns to haze
   uniform vec3 uSunDir;
   uniform vec3 uSunGlint;
+  uniform float uSolarCover;
   uniform vec3 uPlanetDir;
   uniform vec3 uPlanetGlint;
   uniform vec3 zemanisterSunk;
@@ -166,11 +174,15 @@ const FRAGMENT = /* glsl */ `
   varying vec3 vNear;
   varying vec2 vMapUv;
   varying float vWave;
+  varying float vCalm;
   varying float vSkirt;
   varying float vReach;
   varying vec3 vLook;
   flat varying float vFacet;
   #include <fog_pars_fragment>
+  ${SWELL_GLSL}
+  ${RIPPLE_GLSL}
+  ${GLSL_REFLECTION}
 
   // One line of surf: foam on the depth contour a breaker has reached on its way in.
   float breaker(float depth, float run) {
@@ -192,13 +204,25 @@ const FRAGMENT = /* glsl */ `
     depth = mix(depth, ${(DEPTH_SPAN - DEPTH_BIAS).toFixed(1)}, vSkirt);
     // Surf needs a shelving bed: over flat shallows there is nothing for a wave to break on.
     float surf = uSurf * bed.g;
-    // One normal per triangle, from the surface as displaced: the facets. The real slopes are a
-    // few degrees, so they are steepened for shading, or the sheet would read as a flat mirror.
+    // Keep a contribution from the real slope, especially near the calm edge.
     // Taken from the position within its world: a thousand metres from the scene's origin the
     // differences between neighbouring pixels drown in rounding, and the glints turn to grain.
     vec3 n = cross(dFdx(vNear), dFdy(vNear));
     n = normalize(n.y < 0.0 ? -n : n);
-    n = normalize(vec3(n.x * 5.0, n.y, n.z * 5.0));
+    bool lava = uCeiling < 100.0;
+    vec4 detail = vec4(0.0, 0.0, 0.5, 0.0);
+    if (lava) {
+      n = normalize(vec3(n.x * 5.0, n.y, n.z * 5.0));
+    } else {
+      detail = waterDetail(vNear.xz, uTime);
+      vec2 slope = detail.xy * (0.66 + 0.28 * uSwell);
+      if (uDetail > 0.5) {
+        // Resolve the swell even between vertices on the broad, coarser ocean grid.
+        float pixel = length(fwidth(vNear.xz));
+        slope += 1.55 * uSwell * zemanisterSlope(vWorld.xz, uTime) * (1.0 - smoothstep(0.45, 2.0, pixel));
+      }
+      n = normalize(vec3(n.x, 1.0, n.z) - vec3(slope.x, 0.0, slope.y) * vCalm);
+    }
     // (vWorld is the point as it stands in its world: the eye is taken the same way. On a ring
     // vLook turns it into the eye's direction as the picture has it; it is zero everywhere else.)
     vec3 view = normalize(cameraPosition - zemanisterSunk - vWorld + vLook);
@@ -206,21 +230,33 @@ const FRAGMENT = /* glsl */ `
     float body = 1.0 - exp(-max(depth, 0.0) * 0.95);
     vec3 color = mix(uShallow, uDeep, body);
     float alpha = mix(uAlpha.x, uAlpha.y, body);
-    color *= 0.78 + 0.44 * max(dot(n, uSunDir), 0.0);
+    float incidence = max(dot(n, uSunDir), 0.0);
+    color *= 0.78 + 0.44 * incidence;
 
     // Towards the horizon the water turns to sky sheen and hides what lies under it.
-    float graze = pow(1.0 - max(dot(n, view), 0.0), 3.0);
-    color = mix(color, uSheen, graze * 0.5);
+    float graze = pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 3.0);
+    if (lava) {
+      color = mix(color, uSheen, graze * 0.5);
+    } else {
+      // Light passing through the thin high parts gives the crests their shallower colour.
+      float crest = smoothstep(0.02, 0.15, vWave + (detail.b - 0.5) * 0.18);
+      color += uShallow * crest * body * (0.06 + 0.22 * incidence);
+      color = mix(color, waterReflection(n, view), 0.035 + 0.74 * graze);
+    }
     alpha = mix(alpha, uAlpha.z, graze * 0.75);
 
     // Shoreline: a bright band at the water's edge and one fainter line lapping a little way out.
-    float foam = 1.0 - smoothstep(0.02, 0.2 + 0.25 * surf, depth);
+    float froth = (detail.b - 0.5) + detail.a * 0.32;
+    float shore = depth - froth * (0.3 + 0.25 * surf);
+    float foam = 1.0 - smoothstep(0.02, 0.2 + 0.25 * surf, shore);
     float lap = 0.42 + 0.1 * sin(uTime * 0.7 + vWorld.x * 0.21 + vWorld.z * 0.17);
-    foam = max(foam, 0.4 * (1.0 - smoothstep(0.0, 0.07, abs(depth - lap))));
+    foam = max(foam, 0.4 * (1.0 - smoothstep(0.0, 0.07, abs(shore - lap))));
     // Surf: two breakers run in over the shallows, one behind the other, arriving at
     // different times along the coast.
     float run = uTime * 0.085 + vWorld.x * 0.011 + vWorld.z * 0.007;
-    foam = max(foam, surf * 0.65 * max(breaker(depth, fract(run)), breaker(depth, fract(run + 0.5))));
+    foam = max(foam, surf * 0.85 * max(breaker(shore, fract(run)), breaker(shore, fract(run + 0.5))));
+    // Whitecaps on open water gather in clusters above the highest swells.
+    foam = max(foam, uSurf * smoothstep(0.04, 0.15, vWave) * smoothstep(0.26, 0.53, froth) * 0.8);
     color = mix(color, uFoam, foam);
     alpha = mix(alpha, uAlpha.w, foam) * smoothstep(-0.03, 0.03, depth);
     // The rim of a sea hides its bed, so the edge of the ground under it never shows.
@@ -231,12 +267,12 @@ const FRAGMENT = /* glsl */ `
     #include <tonemapping_fragment>
     // Glints go in after the tone curve, so they stay above white and the bloom picks them up:
     // a tight one from the sun, a broad path of planet-shine under the home planet.
-    float sun = pow(max(dot(n, normalize(uSunDir + view)), 0.0), 300.0);
+    float sun = waterGlint(n, view);
     float planet = pow(max(dot(n, normalize(uPlanetDir + view)), 0.0), 70.0);
     // Where a sea lies flat (its rim and its skirt) no facets break the glint up: left whole it
     // would be one blinding mirror of the sun from above, so there it is only a soft sheen.
     float flatness = max(vSkirt, rim);
-    gl_FragColor.rgb += (uSunGlint * sun + uPlanetGlint * planet) * (1.0 - foam) * (1.0 - 0.9 * flatness);
+    gl_FragColor.rgb += (uSunGlint * sun * (1.0 - uSolarCover) + uPlanetGlint * planet) * (1.0 - foam) * (1.0 - 0.9 * flatness);
     // A body that glows (lava) is lifted towards white and then held under its ceiling by
     // scaling, which keeps its hue. Each facet breathes between hot and crusted over by itself
     // (a crust in the body's sheen colour), and the troughs of the swell run hotter than the crests.
@@ -248,6 +284,13 @@ const FRAGMENT = /* glsl */ `
     float crust = glows * 0.6 * (1.0 - smoothstep(0.3, 0.8, heat)) * (1.0 - foam);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, uSheen, crust);
     #include <colorspace_fragment>
+    if (!lava) {
+      gl_FragColor.rgb *= 1.0 - 0.46 * uSolarCover;
+      if (uTrace && graze > 0.015 && flatness < 0.5) {
+        vec4 reflected = screenReflection(vWorld + zemanisterSunk, reflect(-view, n));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, reflected.rgb, reflected.a * (0.14 + 0.55 * graze) * (1.0 - foam));
+      }
+    }
     #include <fog_fragment>
     #ifdef USE_FOG
       // A sea that runs to the horizon ends in the haze: wholly its colour before the skirt
@@ -468,7 +511,9 @@ function* build(ctx: GameContext, def: WaterBodyDef, shade: WaterShade): Generat
  * slices of the frame's background time (`ctx.stream.breath`) and appears when it is whole:
  * `ready` says when. A lake takes a frame or two, a sea to the horizon about a tenth of a second.
  */
-export function createWaterSurface(ctx: GameContext, def: WaterBodyDef, shade: WaterShade, parent: THREE.Object3D): WaterSurface {
+export function createWaterSurface(
+  ctx: GameContext, def: WaterBodyDef, shade: WaterShade, parent: THREE.Object3D, ripples: THREE.Texture | null,
+): WaterSurface {
   const skirt = hasSkirt(def);
   const centre = ctx.worlds.at(def.x, def.z).center;
   const material = new THREE.ShaderMaterial({
@@ -482,6 +527,8 @@ export function createWaterSurface(ctx: GameContext, def: WaterBodyDef, shade: W
         uShallow: { value: shade.shallow },
         uDeep: { value: shade.deep },
         uSheen: { value: shade.sheen },
+        uSkyTop: { value: shade.skyTop },
+        uDetail: { value: ctx.quality.settings.detail },
         uFoam: { value: shade.foam },
         uAlpha: { value: shade.alpha },
         uGlow: { value: shade.glow },
@@ -510,12 +557,17 @@ export function createWaterSurface(ctx: GameContext, def: WaterBodyDef, shade: W
     // its bed altogether (lava) writes it, so nothing drawn later shows through from below.
     depthWrite: shade.alpha.x >= 1 && shade.alpha.y >= 1,
     side: THREE.DoubleSide,
+    // Height field with an upward normal on both sides. Draw front and back together.
+    forceSinglePass: true,
     fog: true,
   });
   // Not through the merge, which copies what it is given: the bend's uniform is the one every
   // program shares, and so is the vector a sunk world is drawn off its place by.
   material.uniforms.zemanisterBend = BEND_UNIFORM;
   material.uniforms.zemanisterSunk = SUNK_UNIFORM;
+  material.uniforms.uRipples = { value: ripples };
+  material.uniforms.uSolarCover = SOLAR_COVER;
+  Object.assign(material.uniforms, SCREEN_HISTORY);
 
   let mesh: THREE.Mesh | null = null;
   let built: Built | null = null;
@@ -574,6 +626,7 @@ export function createWaterSurface(ctx: GameContext, def: WaterBodyDef, shade: W
     setTime(now) {
       time = now;
       material.uniforms.uTime.value = now * shade.pace;
+      material.uniforms.uDetail.value = ctx.quality.settings.detail;
     },
     dispose() {
       disposed = true;

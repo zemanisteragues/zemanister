@@ -71,7 +71,7 @@ Every model, texture and sound is made in code. There is no backend. Dynamic imp
 | Language | TypeScript, `strict`, checked but not emitted (`noEmit`), module resolution `bundler`, target ES2022 | `tsconfig.json` |
 | Build and dev server | Vite | `vite.config.ts`, the scripts in `package.json` |
 | 3D rendering | three.js (the `three` package) on WebGL | `src/core/game.ts`, `src/render` |
-| Physics | Rapier, the `@dimforge/rapier3d-compat` package: its WebAssembly is inlined in the bundle, which is why `vite.config.ts` raises `chunkSizeWarningLimit` | `src/core/physics.ts` |
+| Physics | Rapier, the `@dimforge/rapier3d-compat` package: its WebAssembly is inlined in a separately cached physics module | `src/core/physics.ts` |
 | Fonts | Two variable fonts bundled through `@fontsource-variable/space-grotesk` and `@fontsource-variable/jetbrains-mono`, so no font is fetched from another host | `src/main.ts`, `FONTS` in `src/config.ts` |
 | Audio | The Web Audio API; every sound is synthesised, there are no audio files | `src/audio` |
 | Interface | Plain DOM elements and CSS, no framework | `src/ui`, helpers in `src/ui/dom.ts` |
@@ -275,7 +275,8 @@ flowchart TD
   b4["Game.create(canvas, params)"]
   bfail["showUnsupported, the page view stands in"]
   b5["game.add of the interface, createUI(ctx)"]
-  b6["loadFonts()"]
+  b6["Wait for the fonts"]
+  fonts["loadFonts()"]
   b7["game.setTotalSteps, then install input, sky, terrain, water"]
   b7f["install flight, handed the two ships, the space,<br/>the pad effects and the factory of the rover's own flight"]
   b8["game.home(MOON_PACK)"]
@@ -291,6 +292,8 @@ flowchart TD
   bm --> b2
   b2 --> b3
   b3 --> b4
+  b3 --> fonts
+  fonts --> b6
   b4 -->|"throws"| bfail
   b4 --> b5
   b5 --> b6
@@ -312,7 +315,7 @@ Step by step:
 1. **The college link.** `adoptCollegeLink` (`src/core/college.ts`) looks for `?for=college` or the fragment `#college` and, if it finds either, writes it into the parameters the game is created with. Unless the address already has a `rocket` parameter it also sets that one to the full count of the Moon lander's sections, so the visit starts with the lander complete: only then does the Mars ship stand on the pad of the world the rover is put on, and an unfinished lander would leave the reader with an empty pad. It runs before the game is made because the game reads those parameters. Nothing is stored: from then on `isCollegeVisit(ctx.params)` is how anyone asks.
 2. **`Game.create`** (`src/core/game.ts`) makes the renderer, the scene, the camera, the physics world and the core services, and assembles the game context. Its own order is the next diagram. If it throws (no WebGL, the physics engine failed to load), `boot()` calls `showUnsupported` from `src/ui/index.ts`, which removes the loading shell and shows the page view with a notice. Nothing else is built.
 3. **The interface first.** `createUI(ctx)` is added before any world system so that it can show loading progress. For that reason nothing in `src/ui` may touch a slot that is filled later (`ctx.input`, `ctx.sky`, `ctx.terrain`, `ctx.water`, `ctx.flight`, `ctx.rover`, `ctx.cameraRig`, `ctx.audio`) before the `ready` event; the rule is written on `GameContext` in `src/types.ts`.
-4. **Fonts.** `loadFonts()` waits for the bundled fonts (with a time limit), because text inside the world is drawn onto canvases and must not be drawn in a fallback face.
+4. **Fonts.** `loadFonts()` starts alongside game creation, overlapping the physics download and initialization. World installation waits for the bundled fonts (with a time limit) because text inside the world is drawn onto canvases.
 5. **The installs.** `game.setTotalSteps` tells the loading card how many steps will follow, and then the systems are installed one at a time (the table below).
 6. **The home pack.** `game.home(MOON_PACK)` builds the Moon's pack at the point in the update order where every world's systems belong.
 7. **The post chain.** `createPostFX(ctx)` (`src/render/postfx.ts`) returns the `RenderPipeline` the game draws through. If it throws, the game draws straight to the canvas.
@@ -877,6 +880,8 @@ stateDiagram-v2
 
 ### Travelling and carried
 
+`ctx.worlds.canQuickTravel(id)` checks map access. For local testing, it allows every destination on the loopback development server at port 5173 or with `?unlock=all` on a loopback host. Use `?unlock=0` to check normal access. `ctx.worlds.unlocked(id)` still reflects open destinations and real landings. Previewing the map grants no progress. Entering a world saves that visit as usual.
+
 Two words of the loader exist for trips between worlds ([section 14](#14-travel-between-the-worlds)), and the rest of the game reads them.
 
 **`ctx.worlds.travelling`** is true while a trip is in the air: a ship's from lift-off to touchdown, the rover's own flight from wheels up to wheels down. `src/world/space` sets it (`Space.open`) and clears it (`Space.close`), and every way out of a trip goes through that `close`. While it is true:
@@ -1024,7 +1029,21 @@ What hangs in the scene:
 - inside a world's group, its terrain, whatever its pack installed, and one hidden-until-ready group per site;
 - at the root, what belongs to no world: the `sky` group and the lights, the rover, the two ships, the launch plate, the companion, and what a trip hangs there for its length.
 
-Lighting, fog and tone mapping belong to the sky ([section 7](#7-the-shared-building-blocks-under-srcworld)). The tone curve is a custom one (`src/render/tonemap.ts`, installed by `createSky`): it leaves colours below a knee as authored and rolls only the highlights off, because the scene is flat-shaded and painted from a fixed palette.
+Lighting, fog and tone mapping belong to the sky ([section 7](#7-the-shared-building-blocks-under-srcworld)). The tone curve in `src/render/tonemap.ts` preserves the palette below the knee and leaves headroom for bright reflections.
+
+On medium and high, `src/world/sky/environment.ts` draws a shared HDR panorama and filters it for different surface roughnesses with three.js’s PMREM generator. The sky balances that light against the hemisphere fill as the look changes. The sun casts filtered shadows in a box that follows the rover or the current focus. Low uses the fill alone for indirect light and skips the shadow map.
+
+The nebula in `src/world/sky/nebula.ts` integrates light and absorption through a volume once per quality change. The dome samples that image along the star band, fading it with the stars. Near the black hole it inverts the stars’ lens equation to find which part of the gas each ray sees.
+
+For worlds with an `atmosphere`, `src/world/sky/atmosphere.ts` integrates the scattering of sunlight through layers of gas and suspended particles. The sun holds a fixed elevation, so each world needs just two rows of a shared texture. The dome reads them by elevation, applies the Rayleigh and Henyey–Greenstein phase functions for the current direction and fades the result out on ascent.
+
+Where `cloudCover` is positive, `src/world/sky/clouds.ts` traces rays through a curved cloud layer. Samples toward the sun put the lower clouds in shade. The layer shares one 128 KiB density texture across worlds. The low, medium and high tiers take 5, 8 and 12 view samples respectively when building the cache. `src/world/sky/cloudCache.ts` stores optical depth and light for three layers, with both clear and storm values packed into each texture. The display shader moves the layers and blends the weather each frame. Reduced motion holds the wind still.
+
+The field terrain packs directional erosion into the alpha channel of its grain texture. `src/world/terrain/erosion.ts` accumulates runoff on a seeded tile, and the ground shader aligns the channels to the slope. This changes colour, normals and roughness while preserving the height grid under the wheels.
+
+Water uses the same swell clock and wave coefficients as the physics. Shorter ripples, foam and sky reflections come from `src/world/water/ripples.ts`. The sea and Earth's breaking wave share a mipmapped texture. The lava shader keeps its crust and glow.
+
+The rover packs roughness, metalness and emission into its merged geometry (`src/vehicle/finish.ts`). Its boost and lift plumes share geometry within each set of nozzles. The loose asteroids around Ceres also use instancing. The vertex shader turns and moves them from fixed instance data, while the climbable rocks keep their landing surfaces level. Each belt uses a coarser mesh once all its rocks are small in the view. Near and far thresholds differ to avoid rapid switching. Moon and Mars rubble each use a single instanced batch. The visible instances occupy the front of the buffer, so the renderer can skip distant rubble without rewriting the entire array.
 
 ### The render path
 
@@ -1040,8 +1059,8 @@ flowchart TD
   shadow["Shadow map<br/>from the world as it stands, unbent and upright,<br/>on a ring unrolled round the roll's centre"]
   draw["Main pass<br/>bent, leant and rolled in the vertex stage,<br/>tone-mapped and sRGB-encoded in each material"]
   buffer["Half-float scene buffer, encoded like the canvas<br/>multisampled on the high tier where it is affordable"]
-  bloom["BloomPass<br/>keeps what is brighter than white and blurs it"]
-  comp["CompositePass<br/>adds the glow, smooths edges where the buffer is not multisampled"]
+  bloom["BloomPass<br/>selects bright highlights gradually and blurs them"]
+  comp["CompositePass<br/>smooths edges if needed, adds glow and grades the image"]
   screen["The canvas"]
   frame --> upload
   upload --> pipe
@@ -1060,17 +1079,24 @@ The three middle boxes are three.js's own `renderer.render`, drawn apart because
 
 ### The post chain
 
-`createPostFX` (`src/render/postfx.ts`) returns the `RenderPipeline` the game draws through. With bloom on, the scene is drawn into a floating-point buffer that is display-encoded exactly like the canvas: materials tone-map and convert to sRGB in their own shaders, and fog and blending happen in the same space. The only differences from the canvas are that nothing is clamped at white and there is more precision. Two things follow:
+`createPostFX` (`src/render/postfx.ts`) returns the `RenderPipeline` the game draws through. With bloom on, materials tone-map and convert to sRGB in their own shaders as they do on the canvas. The half-float scene buffer preserves values above white from bright reflections, the sun, plasma and luminous materials.
 
-- With bloom off, plain `renderer.render` produces the same image minus the glow. There is no second colour pipeline to keep in sync. A place may ask for that plain path while the chain stays built (`claimPostAside` in `src/render/postfx.ts`): Ceres's workshop does, to show what the chain adds. `postDrawnBy` says which way the last frame went.
-- Lit surfaces sit at or below white. Only the unlit materials made by `glow` and `holo`, and the sun's disc, go above it. So "brighter than white" is all the bloom has to look for, and sunlit ground can never bloom.
+After the `RenderPass`, `CinemaPass` in `src/render/cinema.ts` reads scene depth for ambient occlusion, sunbeams and lens effects. `BloomPass` selects highlights with a soft knee around the current look’s `GLOW.threshold` and blurs them down and back up a small pyramid. `CompositePass` combines the glow with the scene in linear light, rolls off highlights and applies a warm highlight and cool shadow grade, a vignette and dithering. The latter two passes live in `src/render/bloom.ts`.
 
-The chain is three passes on three.js's `EffectComposer`: a `RenderPass`, the `BloomPass` and the `CompositePass` (both in `src/render/bloom.ts`). The bloom is a small pyramid of downsamples and upsamples; what glows and how strongly is the shared object `GLOW`, which the sky writes from the look on show.
+On high quality, the previous view provides visible reflections for water, camera motion blur and temporal smoothing. Water falls back to the sky where tracing fails. Camera cuts and scene changes invalidate history. The scene, depth and temporal history use the same pixel grid as the drawing buffer. Only the adaptive resolution controller changes its size. The final display pass restores fine contrast while keeping the history unsharpened. Low quality and sustained pressure bypass the depth effects and temporal passes. Reduced motion suppresses jitter, blur, shafts and automatic solar crossings.
 
-The chain is built on first use, so a device that never enables bloom never allocates its buffers. It protects itself in several ways:
+`src/render/lettering.ts` cancels camera jitter for signs, labels and painted text. It samples a sharper mip level up close and returns to normal filtering at a distance. Dedicated opaque screens use display-space filtering. The float scene buffer marks opaque lettering surfaces with `SCREEN_INK_ALPHA` to skip edge smoothing, motion blur and temporal blending. Transparent lettering keeps its normal coverage. The gate uses a constant blend factor for its fade as the rover drives through.
+
+**Settings → Sharpness** saves Off, Mid or High in `zemanister.sharpness`, with High as the default. High graphics uses the final display pass. Medium and the fallback under load reuse the edge filter's samples. Only one pass applies the effect per frame. Low graphics skips both passes.
+
+Each world sets its own exposure, contrast, saturation and temperature in `sky.grade`. Flights interpolate exposure in stops and the other controls linearly. The strongest saturation changes go to muted colours so the signs remain readable.
+
+With bloom off, plain `renderer.render` skips both glow and grading. A place can request this path while the chain stays built with `claimPostAside` in `src/render/postfx.ts`. Ceres’s workshop uses it to show what the chain adds. `postDrawnBy` says which way the last frame went.
+
+The chain is built on first use, so a device that never enables bloom never allocates its buffers. Where `EXT_color_buffer_float` is available the glow pyramid stores positive RGB in four bytes per pixel (R11F_G11F_B10F). The scene keeps its RGBA16F buffer and the half-float fallback remains available for bloom. It protects itself in several ways:
 
 - Rendering "like the canvas" into a target leans on an internal convention of three.js. `probeDisplayEncoding` checks that it still holds; if it does not, or if anything else fails, the pipeline falls back to drawing directly, for good.
-- Edges are smoothed by multisampling only on the high tier and only below a pixel count (`MSAA_MAX_PIXELS`); everything else is smoothed by FXAA inside the composite pass. A watchdog (`watchFrameTime`) drops multisampling if frames stay slow; it does not judge frames drawn while a world loads or while a place is `inspecting`.
+- Adaptive graphics uses FXAA inside the composite pass and starts bloom at 40% of the smaller of CSS and buffer dimensions. With adaptive graphics off, the bloom scale is 50% and high quality uses multisampling up to `MSAA_MAX_PIXELS`. A watchdog (`watchFrameTime`) drops multisampling if frames stay slow.
 - `?nofx=1` uses no chain at all, and `?aa=msaa|fxaa` pins the anti-aliasing mode.
 
 ### Compiling before showing
@@ -1086,11 +1112,33 @@ The first draw of a shader program stalls the frame. `src/render/prewarm.ts` com
 - **Coming back.** The reach comes back by itself after a stretch of easy frames. A tier, once given up, does not.
 - **Who follows.** A change of tier emits `quality:change`. The game resizes the renderer, the post chain reconfigures or releases its buffers, and the sky and other systems re-read the settings.
 
+### Adaptive graphics and timing
+
+The adaptive setting defaults to on and applies even to a pinned tier. The canvas starts at up to 2.3, 1.5 or 0.9 million pixels on high, medium or low, within the tier’s device pixel ratio cap. Shadow maps use 2048, 1536 or zero pixels per side. Switching adaptive graphics off restores the tier’s normal pixel ratio, anti-aliasing, bloom and shadow settings.
+
+After five consecutive seconds of good frame pacing and low measured CPU and GPU time, adaptive rendering can raise each dimension by up to 16% within the display and tier limits. This extra step requires GPU timing support. If the extra pixels put the GPU over budget, the controller drops the step and waits at least 45 seconds before retrying.
+
+`src/core/resolution.ts` tracks late frames against a 60 Hz target. Sustained pressure reduces each buffer dimension in steps to 88%, 76% and 65% of the cap. CPU-heavy frames can still shorten the background work budget, but the controller avoids cutting pixels for a clear CPU bottleneck. Recovery needs a run of easy frames and backs off after an unsuccessful increase. If a trial reduction leaves the browser at a steady 30 Hz with spare processing time, the controller restores detail. Uneven intervals or high costs end that exception. Each step sends a resize before drawing, preserving world detail, physics, camera framing and CSS layout.
+
+`src/core/performance.ts` keeps 300 frame intervals and CPU costs in typed arrays. Only a reader computes percentiles. GPU time comes from one reusable, asynchronously polled WebGL timer query sampled every 15 frames when available. A disjoint result is discarded. Loading, pausing, inspecting and hidden tabs interrupt measurement. A change of world or quality clears the history. A stationary pause menu limits the scene behind it to four draws per second. Photo mode, uploads, resizing and explicit test steps can still redraw immediately.
+
+### Expedition scenes and memory
+
+`src/expedition/index.ts` owns the equipment and the handover between the rover and a mission. Suit and drone pilots use the existing camera and a separate hold on the rover. An interior replaces the surface draw while the player is inside. The game keeps the world and its state in memory. The cave worker transfers its geometry buffers to the main thread. A launch ticket prevents an async load from reopening a cancelled mission. Interior rendering defaults to the existing WebGL renderer. The optional WebGPU renderer is imported on demand and owns a separate canvas until the player leaves or the device is lost.
+
+The Archive records poses at 12 Hz in a fixed eight-second ring. It draws a replay on demand. Live capture starts only from the recording control. The project lab, museum and local guide use the portfolio entries in `src/content.ts`.
+
+`src/render/residency.ts` tracks GPU copies of registered world-specific terrain and sign maps. Camera arrivals retain the last two, three or five worlds on low, medium or high quality. Eviction keeps the CPU sources for re-upload and leaves shared textures alone. The loader restores one texture per animation frame on a return trip.
+
 ### Far culling
+
+On the Moon, low quality selects a second index range for terrain tiles beyond 88 m. The detailed range returns inside 76 m. The ranges share vertices and all border segments, so switching or re-cutting a crater preserves the seams. The regular height grid, collision shapes and the ground beside the rover stay at full detail.
+
+`src/core/occlusion.ts` builds a hierarchy of minimum terrain heights. When the camera and world transforms allow a conservative test, a ridge can hide a distant object's full bounds. Active shadow casters stay available to the shadow pass.
 
 `createFarCull` (`src/core/farcull.ts`) is the last system in the update order. From any place the view runs right across the map, and without it every bench and lamp of every other place would be drawn as a speck. It leaves a thing out once it is both far away and small for that distance; large things (a place's landmark, its merged batches) always stay, so the skyline keeps its shape.
 
-- It works on whatever is in the shown world's group, so places need not know about it.
+- It searches the shown world once a second. Newly discovered objects get one draw to establish their world matrices before the next frame judges them.
 - It hides a thing through its layer mask, never through `visible`, which belongs to the thing's owner.
 - It skips subtrees that cull themselves (the terrain, the sky, the scatter's sectors, the rover, and anything marked `userData.selfCulled`).
 - It judges everything afresh each frame from where the camera is, which is why it keeps its turn in photo mode.

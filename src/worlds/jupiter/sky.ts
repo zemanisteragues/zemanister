@@ -17,6 +17,11 @@ function moon(ground: string, dark: string, light: string): RockBodyDef {
 }
 
 export const SKY: WorldSkyDef = {
+  atmosphere: {
+    molecular: [0.175, 0.093, 0.038], aerosol: [0.18, 0.115, 0.065],
+    forward: 0.57, sunlight: 2.35, amount: 0.37,
+  },
+  grade: { exposure: 0, contrast: 0.18, saturation: 1.035, temperature: 0.012 },
   // The zenith was nearly black-brown in the first draft; the brief asks for a pale sky.
   top: '#a5825a',
   mid: '#c9a878',
@@ -43,6 +48,7 @@ export const SKY: WorldSkyDef = {
   cloudLit: '#e0d0b0',
   cloudShade: '#a88860',
   cloudStretch: 5,
+  cloudDrift: [0.95, 0.05],
   // The sky flashes; the pack answers 'sky:flash' with the 'thunder' one-shot.
   lightning: true,
   bodies: [

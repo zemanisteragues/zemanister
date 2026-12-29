@@ -1,5 +1,5 @@
 /**
- * The light rig: one shadow-casting sun, a hemisphere fill and a faint second light from
+ * The light rig: one shadow-casting sun, a filtered HDR sky probe, a hemisphere fill and a second light from
  * wherever the look says (the Earth over the moon, a big moon, a glow), plus the distance fog.
  *
  * The sun's shadow box follows the rover. It moves in whole shadow-map texels (so edges do
@@ -14,12 +14,14 @@
  */
 import * as THREE from 'three';
 import { edge } from '../../core/edge';
+import { SOLAR_COVER } from '../../render/screen';
 import type { GameContext, QualitySettings, SkyLight, Vec3Like } from '../../types';
+import { bakeEnvironment } from './environment';
 import type { SkyLook } from './looks';
 import { PLANET_DIRECTION, SUN_DIRECTION } from './shared';
 
 /** Edge length of the shadow box per coverage level, metres. Level 0 is the driving view. */
-const SHADOW_SPANS = [110, 220, 660] as const;
+const SHADOW_SPANS = [94, 220, 660] as const;
 /** Camera-to-rover distance above which the next level takes over, and the factor for dropping back. */
 const LEVEL_UP = [58, 150] as const;
 const LEVEL_HYSTERESIS = 0.8;
@@ -54,6 +56,12 @@ function installShadowEdgeFade(): void {
 }
 
 export interface Lighting {
+  readonly debug: {
+    readonly environment: boolean;
+    readonly radiance: number;
+    readonly shadowResolution: number;
+    readonly shadowTexel: number;
+  };
   update(): void;
   applyQuality(settings: Readonly<QualitySettings>): void;
   /**
@@ -67,6 +75,7 @@ export interface Lighting {
    * no light is added, so nothing is recompiled.
    */
   setFlash(amount: number): void;
+  setEclipse(): void;
   /** The lights as they are now: live objects, for shaders that light themselves. */
   readonly light: SkyLight;
   /** Centre the shadows on `point` (read every frame, so a moving object is followed); null follows the rover. */
@@ -102,7 +111,25 @@ export function createLighting(ctx: GameContext): Lighting {
   const shadow = sun.shadow;
   shadow.camera.near = SHADOW_NEAR;
   shadow.camera.far = SHADOW_FAR;
-  shadow.radius = 1.3;
+  const previousEnvironment = scene.environment;
+  const previousIntensity = scene.environmentIntensity;
+  let reflection: THREE.WebGLCubeRenderTarget | null = null;
+  let probeTried = false;
+  let fill = 1;
+  let sunPower = 1;
+  const fogColor = new THREE.Color();
+  let flash = 0;
+  let reflected = false;
+  function updateFill(): void {
+    // Split the indirect light between the coloured sky fill and the HDR probe.
+    // Switching to a tier without the probe gives that energy back to the fill.
+    const strength = fill * (1 + FLASH_FILL * flash) * (1 - 0.47 * SOLAR_COVER.value);
+    // The probe contains a solar glint. As the sun fades, leave the local sky
+    // and ground colours in charge, particularly around the black hole.
+    const share = reflected ? THREE.MathUtils.smoothstep(sun.intensity, 1.1, 3.4) : 0;
+    hemisphere.intensity = strength * (1 - 0.52 * share);
+    scene.environmentIntensity = reflected ? 0.28 * strength * share : previousIntensity;
+  }
 
   const previousFog = scene.fog;
   const fog = new THREE.Fog(0x000000);
@@ -139,8 +166,8 @@ export function createLighting(ctx: GameContext): Lighting {
 
     texel = SHADOW_SPANS[level] / shadow.mapSize.x;
     // Both biases scale with the texel: enough to stop acne under a low sun, no more.
-    shadow.normalBias = texel * 1.7 + 0.008;
-    shadow.bias = -(texel * 1.3 + 0.01) / (SHADOW_FAR - SHADOW_NEAR);
+    shadow.normalBias = texel * 1.28 + 0.004;
+    shadow.bias = -(texel * 0.92 + 0.004) / (SHADOW_FAR - SHADOW_NEAR);
   };
 
   const pickLevel = (distance: number): number => {
@@ -151,37 +178,60 @@ export function createLighting(ctx: GameContext): Lighting {
   };
 
   const applyQuality = (settings: Readonly<QualitySettings>): void => {
+    if (!probeTried && settings.tier !== 'low') {
+      probeTried = true;
+      reflection = bakeEnvironment(ctx.renderer);
+    }
+    const probe = settings.tier === 'low' ? null : reflection;
+    reflected = probe !== null;
+    scene.environment = probe?.texture ?? previousEnvironment;
+    updateFill();
     // Toggling castShadow (not just renderer.shadowMap.enabled) is what makes three rebuild the lit programs.
     sun.castShadow = settings.shadows;
     if (settings.shadows) {
-      if (shadow.mapSize.x !== settings.shadowMapSize) shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
+      const size = Math.min(settings.shadowMapSize, ctx.renderer.capabilities.maxTextureSize);
+      shadow.mapSize.set(size, size);
+      // Keep the penumbra about the same size in metres at driving distance.
+      shadow.radius = THREE.MathUtils.clamp(size / 1850, 1, 2.2);
     } else if (shadow.map) {
       shadow.map.dispose();
+      shadow.map = null;
     }
     setLevel(Math.max(level, 0));
   };
   applyQuality(ctx.quality.settings);
+  const restore = (): void => {
+    // The reflection has no CPU image to re-upload after a context loss.
+    reflection?.dispose();
+    reflection = null;
+    probeTried = false;
+    applyQuality(ctx.quality.settings);
+  };
+  ctx.canvas.addEventListener('webglcontextrestored', restore);
 
-  let fill = 1;
-  let flash = 0;
   /** How dark the look's shadows are; what is drawn is this less the bend's weight (see the header). */
   let shadowStrength = 1;
   /** 1 on the plain, 0 where the rover is on its own dome. (A weight that is no number takes nothing away.) */
   const shadowShare = (): number => (edge.weight > 0 ? 1 - Math.min(edge.weight, 1) : 1);
+  function setEclipse(): void {
+    sun.intensity = sunPower * (1 - 0.966 * SOLAR_COVER.value);
+    fog.color.copy(fogColor).multiplyScalar(1 - 0.80 * SOLAR_COVER.value);
+    updateFill();
+  }
   const apply = (look: Readonly<SkyLook>): void => {
     sun.color.copy(look.sunColor);
-    sun.intensity = look.sunIntensity;
+    sunPower = look.sunIntensity;
     shadowStrength = look.shadow;
     shadow.intensity = shadowStrength * shadowShare();
     hemisphere.color.copy(look.fillSky);
     hemisphere.groundColor.copy(look.fillGround);
     fill = look.fillIntensity;
-    hemisphere.intensity = fill * (1 + FLASH_FILL * flash);
+    fogColor.copy(look.fog);
+    setEclipse();
     planetShine.color.copy(look.shineColor);
     planetShine.intensity = look.shineIntensity;
     shineDirection.copy(look.shineDirection);
     planetShine.position.copy(shineDirection).multiplyScalar(SHINE_DISTANCE);
-    fog.color.copy(look.fog);
     fogNear = look.fogNear;
     fogFar = look.fogFar;
     // At once, not at the next update: a look can change while the game is paused.
@@ -202,11 +252,18 @@ export function createLighting(ctx: GameContext): Lighting {
   };
 
   return {
+    debug: {
+      get environment() { return reflected; },
+      get radiance() { return reflected ? scene.environmentIntensity : 0; },
+      get shadowResolution() { return shadow.map?.width ?? 0; },
+      get shadowTexel() { return sun.castShadow ? texel : 0; },
+    },
     applyQuality,
     apply,
+    setEclipse,
     setFlash(amount) {
       flash = amount;
-      hemisphere.intensity = fill * (1 + FLASH_FILL * flash);
+      updateFill();
     },
     light,
     setFocus(point) {
@@ -248,8 +305,12 @@ export function createLighting(ctx: GameContext): Lighting {
       sun.position.copy(sun.target.position).addScaledVector(SUN_DIRECTION, SUN_DISTANCE);
     },
     dispose() {
+      ctx.canvas.removeEventListener('webglcontextrestored', restore);
       scene.remove(sun, sun.target, hemisphere, planetShine);
       scene.fog = previousFog;
+      scene.environment = previousEnvironment;
+      scene.environmentIntensity = previousIntensity;
+      reflection?.dispose();
       sun.dispose();
       hemisphere.dispose();
       planetShine.dispose();

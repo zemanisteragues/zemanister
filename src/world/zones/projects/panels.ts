@@ -8,6 +8,7 @@
  * fits in up to three lines.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS, PALETTE } from '../../../config';
 import type { Project } from '../../../content';
 import { makeTextMaterial } from '../../text';
@@ -78,8 +79,9 @@ export function alpha(hex: string, a: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }
 
-/** Same filtering as the kit's text textures: sRGB, mip-mapped, anisotropic. */
+/** Use display-space mips for opaque screens and premultiplied coverage for decals. */
 export function canvasTexture(canvas: HTMLCanvasElement, transparent: boolean): THREE.CanvasTexture {
+  if (!transparent) return new InkTexture(canvas);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
@@ -87,7 +89,7 @@ export function canvasTexture(canvas: HTMLCanvasElement, transparent: boolean): 
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   // Straight alpha would filter the (black) transparent texels into the glyph edges.
-  texture.premultiplyAlpha = transparent;
+  texture.premultiplyAlpha = true;
   return texture;
 }
 

@@ -1,0 +1,135 @@
+.arc, .arc-body, .arc-card {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.arc-card {
+  --arc-color: var(--accent-2);
+  align-content: start;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  padding: clamp(15px, 3vw, 24px);
+  background: radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--arc-color) 12%, transparent), transparent 65%), var(--raise);
+}
+.arc-card h2 {
+  font-size: clamp(21px, 3vw, 30px);
+  line-height: 1.12;
+}
+.arc-card p {
+  max-width: 73ch;
+  white-space: pre-line;
+}
+.arc-label {
+  color: var(--arc-color, var(--accent-2));
+  font: 600 11px/1.35 var(--font-mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.arc-label + .arc-label { margin-left: auto; }
+.arc-card summary {
+  cursor: pointer;
+  color: var(--accent-2);
+  font-weight: 600;
+}
+.arc-card details[open] summary { margin-bottom: 7px; }
+.arc-flow, .arc-timeline {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.arc-flow li, .ui .arc-timeline .btn {
+  position: relative;
+  display: grid;
+  justify-content: start;
+  text-align: left;
+  gap: 6px;
+  padding: 15px;
+  border-radius: 12px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+}
+.arc-flow li + li::before, .arc-timeline button + button::before {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 1px;
+  top: 50%;
+  right: 100%;
+  background: var(--arc-color, var(--accent-2));
+}
+.arc input[type=search] {
+  min-width: 0;
+  flex: auto;
+  padding: 12px 14px;
+  color: var(--ink);
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font: inherit;
+}
+.arc input::placeholder { color: var(--ink-soft); }
+.arc-tabs, .arc-row, .arc-picks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.ui .arc .btn {
+  min-height: 38px;
+  padding: 8px 13px;
+  font-size: 13px;
+}
+.ui .arc .btn[aria-pressed=true] {
+  border-color: var(--accent-2);
+  background: color-mix(in srgb, var(--accent-2) 16%, var(--bg));
+  color: var(--accent-2);
+}
+.arc-stage {
+  position: relative;
+}
+.arc-view {
+  width: 100%;
+  aspect-ratio: 960 / 500;
+  max-height: 52vh;
+  display: block;
+  background: #040b18;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  object-fit: contain;
+}
+.arc-picks {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+}
+.ui .arc-picks .btn {
+  background: var(--glass-solid);
+}
+.arc-fine {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.arc input[type=range] {
+  flex: 1 1 120px;
+  min-width: 70px;
+  accent-color: var(--accent-2);
+}
+@media (max-width: 610px) {
+  .arc-flow, .arc-timeline { grid-template-columns: 1fr; gap: 10px; }
+  .arc-flow li, .ui .arc-timeline .btn { padding: 10px 12px; gap: 4px; }
+  .arc-flow li + li::before, .arc-timeline button + button::before {
+    height: 10px;
+    width: 1px;
+    left: 20px;
+    top: auto;
+    bottom: 100%;
+  }
+  .arc-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0,1fr));
+  }
+  .arc-picks {
+    position: static;
+    margin-top: 10px;
+  }
+}

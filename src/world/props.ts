@@ -54,6 +54,7 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { PALETTE, WORLDS } from '../config';
+import { PaintedLetteringMaterial } from '../render/lettering';
 import { livePieces } from './breakage';
 import type { LiveBreakOptions, LivePieces } from './breakage';
 import { glow, HaloMaterial, holo, HoloMaterial, mat } from './materials';
@@ -405,11 +406,44 @@ function ownMaterial<T extends THREE.Material>(key: string, create: () => T): T 
   return material;
 }
 
-/** The one lit material every painted part shares: `mat()` with per-vertex colour. */
+// The kit is welded by colour. Recover each hardware finish from the original,
+// linear vertex paint before an instance, livery or lighting tints it. Unrelated
+// colours keep the ordinary matte finish. No extra buffers or material groups.
+const HARDWARE = [
+  [C.foil, 0.29, 0.73],
+  [C.trim, 0.43, 0.32],
+  [C.trimLight, 0.35, 0.5],
+  [C.hull, 0.46, 0.13],
+  [C.shade, 0.38, 0.26],
+  [C.glass, 0.19, 0.18],
+  [C.orange, 0.4, 0.1],
+] as const;
+
+/** The one lit material shared by the kit's solids. Flat markings use a plain clone. */
 export function paintMaterial(): THREE.MeshStandardMaterial {
   return ownMaterial('paint', () => {
     const material = mat('#ffffff').clone();
     material.vertexColors = true;
+    const finishes = HARDWARE.map(([hex, rough, metal]) => {
+      const rgb = new THREE.Color(hex).toArray().map((v) => v.toFixed(6)).join(', ');
+      return `if (all(lessThan(abs(color.rgb - vec3(${rgb})), vec3(0.0021)))) vHardware = vec2(${rough}, ${metal});`;
+    }).join('\n');
+    material.customProgramCacheKey = () => 'zemanister-hardware';
+    material.onBeforeCompile = (shader) => {
+      const declaration = 'varying vec2 vHardware;\n';
+      shader.vertexShader = declaration + shader.vertexShader.replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+        vHardware = vec2(0.85, 0.0);
+        ${finishes}`,
+      );
+      shader.fragmentShader = declaration + shader.fragmentShader.replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+        roughnessFactor = vHardware.x;
+        metalnessFactor = vHardware.y;`,
+      );
+    };
     return material;
   });
 }
@@ -2492,7 +2526,7 @@ export function makeFlag(opts: { height?: number; color?: string; label?: string
       aspect: banner ? h / w : w / h,
       fontSize: 80,
     });
-    material = mat('#ffffff').clone();
+    material = new PaintedLetteringMaterial().copy(mat('#ffffff'));
     material.map = print.texture;
     own(group, material, print);
   } else {
@@ -3452,6 +3486,8 @@ export interface BeaconPadOptions {
   color?: string;
   /** Floating diamond above the pad, visible from far away. Default true. */
   marker?: boolean;
+  /** Idle height of the diamond's centre. Lower it in front of a readable screen. */
+  markerHeight?: number;
   /** Multiplies what a focused pad adds to its light column. Default 1; about 0.5 on bright ground, where the full column hides what stands behind it. */
   focusGlow?: number;
 }
@@ -3537,9 +3573,10 @@ export function makeBeaconPad(opts: BeaconPadOptions = {}): BeaconPad {
   const group = new THREE.Group();
   group.add(flat);
   let marker: THREE.Mesh | null = null;
+  const markerHeight = opts.markerHeight ?? 1.7;
   if (opts.marker ?? true) {
     marker = keepLive(new THREE.Mesh(geo.marker, ringMaterial));
-    marker.position.y = 1.7;
+    marker.position.y = markerHeight;
     group.add(marker);
   }
   finish(group, 'beacon-pad');
@@ -3581,7 +3618,7 @@ export function makeBeaconPad(opts: BeaconPadOptions = {}): BeaconPad {
       }
       if (marker) {
         marker.rotation.y += dt * (0.9 + 2.6 * k);
-        marker.position.y = 1.7 + Math.sin(elapsed * 1.7 + phase) * 0.12 + 0.3 * k;
+        marker.position.y = markerHeight + Math.sin(elapsed * 1.7 + phase) * 0.12 + 0.3 * k;
       }
     },
   };
@@ -3757,6 +3794,8 @@ function contentSlot(
 }
 
 export interface HoloScreenOptions extends ScreenContent {
+  /** Keep small text still and omit the moving scan lines. */
+  steady?: boolean;
   /** Panel size in metres. Default 4 × 2.25. */
   width?: number;
   height?: number;
@@ -3769,7 +3808,7 @@ export interface HoloScreenOptions extends ScreenContent {
 export interface HoloScreen {
   object: THREE.Group;
   /** The mesh showing the content (faces -Z). */
-  screen: THREE.Mesh;
+  screen: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   readonly width: number;
   readonly height: number;
   setTexture(texture: THREE.Texture | null): void;
@@ -3847,7 +3886,7 @@ export function makeHoloScreen(opts: HoloScreenOptions = {}): HoloScreen {
   screen.position.z = -0.03;
   screen.visible = false;
   panel.add(backdrop, screen, lit(geo.frame, color, 1.6));
-  if (KIT.lod > 0) {
+  if (KIT.lod > 0 && !opts.steady) {
     const scan = new THREE.Mesh(
       geo.scan,
       ownMaterial(
@@ -3897,7 +3936,7 @@ export function makeHoloScreen(opts: HoloScreenOptions = {}): HoloScreen {
       k += (target - k) * (1 - Math.exp(-dt * 6));
       beamMat.opacity = 0.3 + 0.35 * k;
       panel.scale.setScalar(1 + 0.03 * k);
-      if (KIT.reducedMotion) return;
+      if (KIT.reducedMotion || opts.steady) return;
       panel.position.y = centre + Math.sin(elapsed * 0.9 + phase) * 0.045;
       // One shared texture: every screen writes the same value, so the lines drift in step.
       scanTexture().offset.y = elapsed * 0.11;

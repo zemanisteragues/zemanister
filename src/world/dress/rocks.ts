@@ -29,7 +29,8 @@ import { cellKey, cellRandom, makeCell } from '../../core/stream/cells';
 import { createInstancePool, type InstancePool, type PoolRun } from '../../core/stream/pool';
 import type { DynamicHandle, GameContext, StreamCell, StreamChunk, StreamLayer, WorldId } from '../../types';
 import { sliceDue, sliced, type Fence } from '../life/fence';
-import { addStaticColliders, makeBoulders, makeRock, paintMaterial, pebbleGeometry, rockTones, spawnProp, type PropMeta, type RockTones } from '../props';
+import { addStaticColliders, makeBoulders, makeRock, pebbleGeometry, rockTones, spawnProp, type PropMeta, type RockTones } from '../props';
+import { rockMaterial } from '../rockSurface';
 import { CLAIM_REACH, CLAIM_SLACK, groundQuaternion, meshesOf } from '../scatter/shared';
 import { createNoise2D } from '../terrain/noise';
 
@@ -174,7 +175,7 @@ export function createRockField(ctx: GameContext, world: WorldId, fence: Fence, 
   const id = spec.id ?? `${world}:rocks`;
   const tones = spec.tones ?? rockTones(world);
   const terrain = ctx.terrain;
-  const paint = paintMaterial();
+  const paint = rockMaterial();
   const [cx, cz] = def.center;
   const area = (STREAM.cell * STREAM.cell) / HECTARE;
   const boulderRate = (spec.boulders ?? 6) * area;
@@ -749,6 +750,7 @@ export function createRockField(ctx: GameContext, world: WorldId, fence: Fence, 
       // Layers first (they hand their slots, colliders and bodies back), then the pools.
       for (const remove of removals) remove();
       for (const pool of [...rockPools, pilePool, loosePool, bitPool]) pool.dispose();
+      paint.dispose();
       plans.clear();
       live.clear();
     },

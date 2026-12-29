@@ -31,7 +31,7 @@ export interface MapDialogState {
   zone: ZoneId | null;
   /** The world the rover is on. */
   world: WorldId;
-  /** Its places are fast-travel stops: the visitor has landed there, or the world is open to all. */
+  /** Its places are quick-trip stops, including temporary local map access. */
   unlocked(id: WorldId): boolean;
   /** The visitor has stood on it. */
   visited(id: WorldId): boolean;

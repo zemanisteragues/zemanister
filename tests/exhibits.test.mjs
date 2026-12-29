@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import RAPIER from '@dimforge/rapier3d-compat';
 import { Scene } from 'three';
 import { runnerImport } from 'vite';
 
@@ -18,7 +19,7 @@ const tools = { camera: 'album', guitar: 'music', turntable: 'music' };
 async function setup(t, world) {
   const scene = new Scene();
   const events = new game.EventBus();
-  const physics = await game.Physics.create(scene, events);
+  const physics = await game.Physics.create(scene, events, RAPIER);
   t.after(() => physics.world.free());
   const interactions = new game.Interactions();
   const ctx = {

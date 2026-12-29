@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import RAPIER from '@dimforge/rapier3d-compat';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import { CONFIG, worldAt, type WorldDef } from '../config';
 import { EDGE, edgeFall } from '../contract/edge';
 import { RING, ringLength } from '../contract/ring';
@@ -96,7 +96,6 @@ function strayLimit(world: WorldDef): number {
 }
 
 export class Physics implements PhysicsApi {
-  readonly rapier = RAPIER;
   readonly world: RAPIER.World;
 
   private readonly queue: RAPIER.EventQueue;
@@ -121,15 +120,16 @@ export class Physics implements PhysicsApi {
   private constructor(
     private readonly scene: THREE.Scene,
     private readonly events: EventBus<GameEvents>,
+    readonly rapier: typeof RAPIER,
   ) {
-    this.world = new RAPIER.World({ x: 0, y: CONFIG.physics.gravity, z: 0 });
+    this.world = new rapier.World({ x: 0, y: CONFIG.physics.gravity, z: 0 });
     this.world.timestep = CONFIG.physics.fixedDt;
-    this.queue = new RAPIER.EventQueue(true);
+    this.queue = new rapier.EventQueue(true);
   }
 
-  static async create(scene: THREE.Scene, events: EventBus<GameEvents>): Promise<Physics> {
-    await RAPIER.init();
-    return new Physics(scene, events);
+  static async create(scene: THREE.Scene, events: EventBus<GameEvents>, engine: typeof RAPIER): Promise<Physics> {
+    await engine.init();
+    return new Physics(scene, events, engine);
   }
 
   /** Tell the physics where the ground is, so loose props pushed under it can be fetched back. */
@@ -158,7 +158,7 @@ export class Physics implements PhysicsApi {
   }
 
   addStaticBox(center: Vec3Like, halfExtents: Vec3Like, rotationY = 0): RAPIER.Collider {
-    const desc = RAPIER.ColliderDesc.cuboid(halfExtents.x, halfExtents.y, halfExtents.z);
+    const desc = this.rapier.ColliderDesc.cuboid(halfExtents.x, halfExtents.y, halfExtents.z);
     desc.setTranslation(center.x, center.y, center.z);
     if (rotationY !== 0) {
       _quat.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, rotationY);
@@ -187,7 +187,7 @@ export class Physics implements PhysicsApi {
       indices = new Uint32Array(position.count);
       for (let i = 0; i < position.count; i++) indices[i] = i;
     }
-    return this.world.createCollider(RAPIER.ColliderDesc.trimesh(vertices, indices));
+    return this.world.createCollider(this.rapier.ColliderDesc.trimesh(vertices, indices));
   }
 
   /* ------------------------------------------------------------ dynamics */
@@ -206,7 +206,7 @@ export class Physics implements PhysicsApi {
     object.updateWorldMatrix(true, false);
     object.matrixWorld.decompose(_pos, _quat, _scale);
 
-    const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
+    const bodyDesc = this.rapier.RigidBodyDesc.dynamic()
       .setTranslation(_pos.x, _pos.y, _pos.z)
       .setRotation({ x: _quat.x, y: _quat.y, z: _quat.z, w: _quat.w })
       .setLinearDamping(opts.linearDamping ?? 0.05)
@@ -332,19 +332,19 @@ export class Physics implements PhysicsApi {
     // Six times its own weight where it stands: a heavier world must not report resting contacts.
     const at = collider.translation();
     const limit = threshold ?? Math.max(40, collider.mass() * Math.abs(worldAt(at.x, at.z).gravity) * 6);
-    collider.setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS);
+    collider.setActiveEvents(this.rapier.ActiveEvents.CONTACT_FORCE_EVENTS);
     collider.setContactForceEventThreshold(limit);
     this.impacts.set(collider.handle, { kind, last: -1 });
   }
 
   castRay(origin: Vec3Like, direction: Vec3Like, maxDistance: number, excludeBody?: RAPIER.RigidBody): RayHit | null {
-    const ray = new RAPIER.Ray(origin, direction);
+    const ray = new this.rapier.Ray(origin, direction);
     // Solid things only: a trigger volume is not something to stand on or stop at.
     const hit = this.world.castRayAndGetNormal(
       ray,
       maxDistance,
       true,
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      this.rapier.QueryFilterFlags.EXCLUDE_SENSORS,
       undefined,
       undefined,
       excludeBody,

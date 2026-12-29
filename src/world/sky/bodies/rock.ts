@@ -184,19 +184,25 @@ void main() {
 
 		Facet facet = facetsFor( normal, footprint, uTilt );
 
-		// Broad dark country and pale country, one flat tone to a facet.
-		float region = broad( facet.at * uCountry.x + uCountry.y );
+		// Coasts have finer relief than bare rock. Filter the last islands out on small discs.
+		vec3 land = uSeaLevel > 0.0 ? normal : facet.at;
+		float region = broad( land * uCountry.x + uCountry.y );
+		if ( uSeaLevel > 0.0 && uDetail > 0.6 ) {
+			float detail = 1.0 - smoothstep( 0.01, 0.08, footprint );
+			region += ( skyFbm( normal * 15.0 ) - 0.5 ) * 0.31 * detail;
+		}
 		float cover = region;
 		float sea = 0.0;
 		if ( uSeaLevel > 0.0 ) {
 			// Where the lie of the land is low there is sea; what covers the land varies by itself.
-			sea = 1.0 - step( uSeaLevel, region );
-			cover = skyNoise( facet.at * 3.1 + 7.0 );
+			float coast = clamp( footprint * 0.45, 0.002, 0.04 );
+			sea = 1.0 - smoothstep( uSeaLevel - coast, uSeaLevel + coast, region );
+			cover = skyNoise( normal * 3.1 + 7.0 );
 		}
 		vec3 albedo = mix( uDark, uGround, smoothstep( uDarkEdge.x, uDarkEdge.y, cover ) );
 		albedo = mix( albedo, uLight, smoothstep( uPaleEdge.x, uPaleEdge.y, cover ) * uPaleEdge.z );
 		if ( uSandAmount > 0.0 ) albedo = mix( albedo, uSand, smoothstep( 0.6, 0.78, skyNoise( facet.at * 4.3 + 9.0 ) ) * uSandAmount );
-		if ( sea > 0.0 ) albedo = mix( uSeaDeep, uSeaShallow, smoothstep( uSeaLevel - 0.13, uSeaLevel, region ) );
+		if ( sea > 0.0 ) albedo = mix( albedo, mix( uSeaDeep, uSeaShallow, smoothstep( uSeaLevel - 0.13, uSeaLevel, region ) ), sea );
 		// The more a body's facets tip, the more their tones differ.
 		float range = 0.0875 + 0.125 * uTilt;
 		albedo *= 1.0 - 0.5 * range + range * facet.tone;
@@ -232,7 +238,7 @@ void main() {
 
 		vec3 shadeNormal = facet.normal;
 		// Water lies flatter than land.
-		if ( sea > 0.0 ) shadeNormal = normalize( mix( facet.normal, facet.at, 0.7 ) );
+		if ( sea > 0.0 ) shadeNormal = normalize( mix( facet.normal, normal, 0.95 * sea ) );
 		float floors = 0.0;
 		float rims = 0.0;
 		float pitted = uPits * ( 1.0 - cap ) * ( 1.0 - sea ) * ( 1.0 - 0.85 * heart );
@@ -243,16 +249,18 @@ void main() {
 			albedo = mix( albedo, uLight, rims * ( 0.05 + 0.4 * uPits ) );
 		}
 
-		// A swirl of cloud over land and sea alike, in facets like the ground.
+		// Sheared cloud bands curl over both land and water.
 		float cloud = 0.0;
 		if ( uCloudCover > 0.0 ) {
-			float warp = broad( facet.at * 1.5 + 31.0 ) - 0.5;
-			float swirl = broad( vec3( facet.at.x * 2.5, facet.at.y * 6.0, facet.at.z * 2.5 ) + vec3( warp * 3.2, 0.0, - warp * 3.2 ) + 13.0 );
+			float warp = broad( normal * 2.5 + 31.0 ) - 0.5;
+			vec3 drift = normal * vec3( 3.5, 10.0, 3.5 ) + vec3( warp * 3.2, warp * 2.0, - warp * 3.2 ) + 13.0;
+			float swirl = broad( drift );
+			if ( uDetail > 0.6 ) swirl += ( skyFbm( drift * 4.7 ) - 0.5 ) * 0.52 * ( 1.0 - smoothstep( 0.02, 0.07, footprint ) );
 			// As much of the globe as the cover says: the noise is spread about a half.
 			float edge = 0.79 - 0.46 * uCloudCover;
-			cloud = smoothstep( edge, edge + 0.05, swirl ) * 0.95;
-			albedo = mix( albedo, uCloud * ( 0.95 + 0.1 * facet.tone ), cloud );
-			shadeNormal = normalize( mix( shadeNormal, facet.at, cloud * 0.7 ) );
+			cloud = smoothstep( edge - 0.11, edge + 0.12, swirl ) * 0.96;
+			albedo = mix( albedo, uCloud * ( 0.76 + 0.37 * swirl ), cloud );
+			shadeNormal = normalize( mix( shadeNormal, normal, cloud ) );
 		}
 
 		float sun = clamp( dot( shadeNormal, uSunBody ), 0.0, 1.0 );
@@ -266,14 +274,18 @@ void main() {
 		// The sun glancing off open water.
 		if ( sea > 0.0 ) {
 			vec3 halfway = normalize( uSunBody + view );
-			float glint = pow( max( dot( normalize( facet.at + normal ), halfway ), 0.0 ), 42.0 );
-			shaded += vec3( 0.5 ) * glint * day * ( 1.0 - cloud );
+			float glint = pow( max( dot( normal, halfway ), 0.0 ), 64.0 );
+			shaded += vec3( 0.66, 0.79, 1.0 ) * glint * day * sea * ( 1.0 - cloud );
 		}
 
 		// Air seen edge-on: the limb pales, most on the sunlit side.
 		if ( uAirAmount > 0.0 ) {
-			float rim = pow( 1.0 - facing, 2.6 );
-			shaded = mix( shaded, uAir * ( 0.1 + 0.9 * day ), rim * uAirAmount );
+			float sunHeight = dot( normal, uSunBody );
+			float twilight = smoothstep( -0.28, 0.18, sunHeight );
+			float depth = slantDepth( facing ) * uAirAmount;
+			vec3 scatter = uAir * ( 0.09 + twilight * 1.35 );
+			scatter += vec3( 0.55, 0.18, 0.04 ) * exp( -85.0 * sunHeight * sunHeight );
+			shaded = mix( shaded, scatter, depth );
 		}
 
 		shaded = sink( skyCeiling( shaded ) );

@@ -68,7 +68,7 @@
 
 .hud-name {
   overflow: hidden;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.1;
   text-overflow: ellipsis;
@@ -77,9 +77,9 @@
 
 .hud-role {
   overflow: hidden;
-  color: var(--muted);
-  font: 500 9.5px/1.1 var(--font-mono);
-  letter-spacing: 0.14em;
+  color: var(--ink-soft);
+  font: 600 11px/1.1 var(--font-mono);
+  letter-spacing: 0.04em;
   text-overflow: ellipsis;
   text-transform: uppercase;
   white-space: nowrap;
@@ -122,8 +122,8 @@
 }
 
 .q-tier {
-  font: 700 10.5px/1 var(--font-mono);
-  letter-spacing: 0.06em;
+  font: 700 11px/1 var(--font-mono);
+  letter-spacing: 0.03em;
 }
 
 .q-pips {
@@ -158,8 +158,8 @@
     border-radius: 7px;
     background: var(--glass-solid);
     color: var(--ink);
-    font: 500 10px/1 var(--font-mono);
-    letter-spacing: 0.1em;
+    font: 600 11px/1 var(--font-mono);
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     white-space: nowrap;
     opacity: 0;
@@ -212,9 +212,9 @@
 .tel-unit,
 .tel-label,
 .readout-label {
-  color: var(--muted);
-  font: 500 10px/1 var(--font-mono);
-  letter-spacing: 0.16em;
+  color: var(--ink-soft);
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.09em;
   text-transform: uppercase;
 }
 
@@ -264,7 +264,7 @@
   bottom: calc(var(--safe-b) + var(--pad));
   width: var(--map-size);
   height: var(--map-size);
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid var(--line-strong);
   border-radius: 50%;
   box-shadow:
@@ -285,6 +285,27 @@
   display: block;
   width: 100%;
   height: 100%;
+  border-radius: inherit;
+}
+
+/* Keep north on the rim so it never covers the place names as they scroll. */
+.hud-map::after {
+  content: 'N';
+  position: absolute;
+  top: -15px;
+  left: calc(50% - 9px);
+  width: 18px;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 700 11px/16px var(--font-mono);
+  text-align: center;
+  pointer-events: none;
+}
+
+.is-top .hud-map::after {
+  top: -8px;
+  font: 700 10px/12px var(--font-mono);
 }
 
 /* ----------------------------------------------------------- zone banner */
@@ -350,8 +371,8 @@
 .toast-kicker {
   flex: none;
   color: var(--zone, var(--accent));
-  font: 600 9.5px/1 var(--font-mono);
-  letter-spacing: 0.2em;
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.09em;
   text-transform: uppercase;
 }
 
@@ -433,9 +454,9 @@
 }
 
 .sig-text span {
-  color: var(--muted);
-  font: 500 10px/1 var(--font-mono);
-  letter-spacing: 0.16em;
+  color: var(--ink-soft);
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.09em;
   text-transform: uppercase;
 }
 
@@ -549,20 +570,15 @@
   }
 }
 
-/* The run panel's title, but a readout's may be a whole sentence: closer set, so that the
-   longest there is, the tesseract's "1 second in here · 1 year outside" (33 glyphs, each
-   0.6 em wide and 0.08 em from the next), is 235.6 px at 10.5 px, inside the 238 px the panel
-   has between its padding and border, and keeps to one row. (Reckoned, not driven.) A longer
-   one goes on a second row rather than be cut short. The run panel's own rule for the top
-   arrangement (.is-top .run-title in activity.css, which is read after this file) names a
-   grid area this panel does not have: that would stand the title in a column of its own and
-   leave the values none. One class more than that rule has takes the placement back; the
-   size it sets there is left to apply. */
+/* The tesseract readout "1 second in here · 1 year outside" takes about 236 px
+   at 11 px with 0.05 em tracking, inside the panel's 238 px. Longer titles wrap.
+   The extra class overrides the named grid area in activity.css, which the readout lacks. */
 .ui .readout .run-title {
   grid-area: auto;
   align-self: auto;
   margin-right: 0;
-  letter-spacing: 0.08em;
+  font-size: 11px;
+  letter-spacing: 0.05em;
   white-space: normal;
   text-wrap: balance;
 }
@@ -601,8 +617,9 @@
 
 .readout-note {
   overflow: hidden;
-  color: var(--muted);
+  color: var(--ink-soft);
   font-size: 12px;
+  font-weight: 500;
   line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -718,8 +735,8 @@
 
 .card-kicker {
   color: var(--card-accent, var(--accent-2));
-  font: 600 10.5px/1.2 var(--font-mono);
-  letter-spacing: 0.16em;
+  font: 600 11px/1.2 var(--font-mono);
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
@@ -739,6 +756,7 @@
   overflow: hidden;
   color: var(--ink-soft);
   font-size: 14px;
+  font-weight: 500;
   line-height: 1.45;
 }
 
@@ -769,9 +787,9 @@
 }
 
 .card-fact dt {
-  color: var(--muted);
-  font: 500 10px/1 var(--font-mono);
-  letter-spacing: 0.14em;
+  color: var(--ink-soft);
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.07em;
   text-transform: uppercase;
 }
 
@@ -787,7 +805,7 @@
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--ink-soft);
-  font: 500 10.5px/1.2 var(--font-mono);
+  font: 600 11px/1.2 var(--font-mono);
 }
 
 .card-foot {
@@ -916,7 +934,8 @@
 }
 
 .is-top .tel-unit {
-  font-size: 9px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
 }
 
 .is-top .tel-boost {
@@ -1062,7 +1081,6 @@
 
   .is-top .card-text {
     --card-lines: 6;
-    font-size: 13.5px;
   }
 
   .is-top .card-foot {
@@ -1121,12 +1139,13 @@
   .is-top .card-text {
     --card-lines: 3;
     max-height: calc(var(--card-lines) * 1.35em);
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 1.35;
   }
 
   .is-top .card-kicker {
-    font-size: 9.5px;
+    font-size: 10px;
+    letter-spacing: 0.1em;
   }
 
   .is-top :is(.card-facts, .card-tags) {
@@ -1276,19 +1295,28 @@
   }
 }
 
-/* The ?debug readout: one line, out of the way of everything a visitor uses. */
+/* Optional performance panel, below the toolbar. */
 .dbg {
-  position: absolute;
-  bottom: calc(var(--safe-b) + 4px);
-  left: 50%;
+  position: fixed;
+  top: calc(var(--safe-t) + var(--pad) + var(--btn) + var(--gap));
+  right: calc(var(--safe-r) + var(--pad));
   z-index: 2;
-  padding: 3px 8px;
+  margin: 0;
+  padding: 5px 8px;
   border-radius: 7px;
   background: color-mix(in srgb, var(--bg) 80%, transparent);
   color: var(--ink-soft);
-  font: 500 10.5px/1.4 var(--font-mono);
+  font: 600 11px/1.4 var(--font-mono);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  transform: translateX(-50%);
+  white-space: pre;
+  text-align: right;
   pointer-events: none;
+}
+
+/* On compact layouts the map sits under the toolbar. Join the hints instead. */
+.ui.is-top .dbg {
+  position: static;
+  max-width: 100%;
+  white-space: pre-line;
+  text-align: center;
 }

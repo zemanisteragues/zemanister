@@ -6,11 +6,11 @@
  *   OUTPOST_PORT=5181 npm run dev:test
  *   node scripts/perf.mjs --url "http://localhost:5181/" --worlds moon,mars --quality high --out /abs/perf.json
  *
- * WHAT IT MEASURES. Headless Chrome has no real GPU, so GPU time is NOT measured: a frame
- * that is cheap here can still be slow to draw on a real machine. What is measured is what
- * the page itself can count: draw calls and triangles of every frame (all passes), the time
- * spent in the game's own JavaScript, and the background building of `ctx.stream`. Timings
- * are noisy when the machine is busy: repeat a failing run before believing it.
+ * WHAT IT MEASURES. Animation-clock intervals during the lap, draw calls and triangles of
+ * every frame (all passes), the game's own JavaScript and background work in `ctx.stream`.
+ * The game's optional profiler gives a separate rolling snapshot at the end of the lap.
+ * GPU timings require a working WebGL timer query. A headless run can use software rendering
+ * and timings are noisy on a busy machine. Repeat a failing run before believing it.
  *
  * Options
  *   --url <url>         The running game. Query parameters are kept (streamlab=1, bare=1,
@@ -25,6 +25,7 @@
  *                       (a world named here that cannot be loaded is a failure).
  *   --quality <tier>    high | medium | low | all. Default high.
  *   --seconds <n>       Length of the lap on each world. Default 40.
+ *   --dpr <n>           Device pixels per CSS pixel. Default 1. Use 2 for high-DPI checks.
  *   --out <json>        Where to write the numbers and the frame log. Default: not written.
  *   --lap <x,z;x,z;…>   Drive these points instead of the lap worked out from the world's
  *                       data (scene coordinates; only with one world).
@@ -143,6 +144,11 @@ const worlds = asked ? asked.split(',').map((id) => id.trim()).filter(Boolean) :
 const qualityArg = arg('quality', 'high');
 const tiers = qualityArg === 'all' ? ['high', 'medium', 'low'] : [qualityArg];
 const seconds = Number(arg('seconds', '40'));
+const deviceScaleFactor = Number(arg('dpr', '1'));
+if (!(deviceScaleFactor > 0 && deviceScaleFactor <= 4)) {
+  console.error('perf.mjs: --dpr must be a positive device pixel ratio up to 4');
+  process.exit(2);
+}
 const out = arg('out', null);
 const timeout = Number(arg('timeout', '90000'));
 const lapArg = arg('lap', null);
@@ -392,7 +398,7 @@ async function driveLap({ world, seconds, ahead, fixedLap, loadTimeout, hitchMs,
   info.autoReset = false;
   info.reset();
   window.__perf.js = 0;
-  const log = { t: [], dt: [], js: [], bg: [], unbudgeted: [], budget: [], step: [], calls: [], triangles: [], cells: [], waiting: [], solid: [], ready: [], grace: [], x: [], z: [], speed: [] };
+  const log = { t: [], dt: [], js: [], width: [], height: [], bg: [], unbudgeted: [], budget: [], step: [], calls: [], triangles: [], cells: [], waiting: [], solid: [], ready: [], grace: [], x: [], z: [], speed: [] };
   const stepLabels = {};
   const first = stream.stats();
   const builtAtStart = first.built ?? 0;
@@ -505,6 +511,8 @@ async function driveLap({ world, seconds, ahead, fixedLap, loadTimeout, hitchMs,
     log.t.push(Math.round(now - started));
     log.dt.push(+dt.toFixed(2));
     log.js.push(+window.__perf.js.toFixed(2));
+    log.width.push(ctx.canvas.width);
+    log.height.push(ctx.canvas.height);
     log.bg.push(+s.ms.toFixed(2));
     log.unbudgeted.push(+(s.unbudgeted ?? 0).toFixed(2));
     log.budget.push(s.budget ?? 0);
@@ -529,6 +537,8 @@ async function driveLap({ world, seconds, ahead, fixedLap, loadTimeout, hitchMs,
   offTeleport();
   offRespawn();
   const end = { ...stream.stats() };
+  // Take the rolling sample here, before the spawn checks replace the measured drive.
+  const profile = zemanister.performance?.() ?? null;
 
   /* The views: from every zone's spawn, four ways. The lap keeps clear of the places. */
   const views = [];
@@ -562,6 +572,7 @@ async function driveLap({ world, seconds, ahead, fixedLap, loadTimeout, hitchMs,
   info.autoReset = wasAutoReset;
   return {
     log,
+    profile,
     lap: lap.map((point) => [Math.round(point.x), Math.round(point.z)]),
     lapKind,
     tier: ctx.quality.settings.tier,
@@ -599,6 +610,22 @@ const max = (values) => values.reduce((a, b) => Math.max(a, b), 0);
 const fixed = (value, digits = 1) => value.toFixed(digits);
 const thousands = (value) => `${Math.round(value / 1000)}k`;
 
+/** Match FrameHistory's nearest-rank percentiles. The 1% low is the rate over the slowest
+ * 1% of intervals, so a long hitch still counts even when p99 misses it. */
+function frameTiming(intervals) {
+  const sorted = intervals.filter((ms) => Number.isFinite(ms) && ms > 0).sort((a, b) => a - b);
+  const n = sorted.length;
+  const average = sorted.reduce((sum, ms) => sum + ms, 0) / Math.max(n, 1);
+  const tail = Math.ceil(n / 100);
+  const slow = sorted.slice(n - tail).reduce((sum, ms) => sum + ms, 0);
+  const at = (share) => sorted[Math.ceil(n * share) - 1] ?? 0;
+  return {
+    fps: average ? +(1000 / average).toFixed(1) : 0,
+    low1: slow ? +(1000 * tail / slow).toFixed(1) : 0,
+    frameMs: { samples: n, average, p50: at(0.5), p95: at(0.95), p99: at(0.99), worst: at(1) },
+  };
+}
+
 function judge(world, tier, run) {
   const { log } = run;
   const n = log.t.length;
@@ -617,8 +644,8 @@ function judge(world, tier, run) {
     world,
     quality: run.tier,
     frames: n,
-    fps: n > 0 ? +(1000 / (log.dt.reduce((a, b) => a + b, 0) / n)).toFixed(1) : 0,
-    frameMs: { p50: percentile(keep(log.dt), 0.5), p95: percentile(keep(log.dt), 0.95), worst: max(keep(log.dt)) },
+    ...frameTiming(keep(log.dt)),
+    performance: run.profile ?? null,
     jsMs: { p50: percentile(keep(log.js), 0.5), p95: percentile(keep(log.js), 0.95), worst: max(keep(log.js)) },
     backgroundMs: { p50: percentile(bg, 0.5), p95: percentile(bg, 0.95), worst: max(bg), overBudgetShare: bg.length ? bg.filter((ms) => ms > limits.budget).length / bg.length : 0 },
     worstStepMs: max(steps),
@@ -671,9 +698,16 @@ function judge(world, tier, run) {
 function print(summary, failures) {
   const s = summary;
   const row = (name, text) => console.log(`  ${name.padEnd(18)}${text}`);
-  console.log(`\n${s.world}  (${s.quality})  ${s.frames} frames at ${s.fps} fps, ${s.lap.metres} m driven on ${s.lap.points.length} points (${s.lap.kind})`);
-  row('frame ms', `p50 ${fixed(s.frameMs.p50)}   p95 ${fixed(s.frameMs.p95)}   worst ${fixed(s.frameMs.worst)}`);
+  console.log(`\n${s.world}  (${s.quality})  ${s.frames} frames at ${s.fps} fps (1% low ${s.low1} fps), ${s.lap.metres} m driven on ${s.lap.points.length} points (${s.lap.kind})`);
+  row('frame ms', `avg ${fixed(s.frameMs.average)}   p50 ${fixed(s.frameMs.p50)}   p95 ${fixed(s.frameMs.p95)}   p99 ${fixed(s.frameMs.p99)}   worst ${fixed(s.frameMs.worst)}   (${s.frameMs.samples} samples)`);
   row('js frame ms', `p50 ${fixed(s.jsMs.p50)}   p95 ${fixed(s.jsMs.p95)}   worst ${fixed(s.jsMs.worst)}`);
+  const p = s.performance;
+  if (p) {
+    const gpu = Number.isFinite(p.gpuMs) ? `${fixed(p.gpuMs, 2)} ms` : 'unavailable';
+    row('rolling profile', `${p.samples} frames   CPU ${fixed(p.cpuMs, 2)} ms   GPU ${gpu}   limiter ${p.limiter}`);
+    if (p.phases) row('CPU phases ms', Object.entries(p.phases).map(([name, ms]) => `${name} ${fixed(ms, 2)}`).join('   '));
+    row('drawing buffer', `${p.width}×${p.height}   scale ${fixed(p.scale * 100, 0)}%   ${p.adaptive ? 'adaptive' : 'fixed'}   ${p.geometries} geometries   ${p.textures} textures`);
+  }
   row('background ms', `p50 ${fixed(s.backgroundMs.p50, 2)}   p95 ${fixed(s.backgroundMs.p95, 2)}   worst ${fixed(s.backgroundMs.worst, 2)}   over budget in ${fixed(s.backgroundMs.overBudgetShare * 100)}% of frames`);
   row('worst step ms', `${fixed(s.worstStepMs, 2)}${s.worstStepLabel ? `  (${s.worstStepLabel})` : ''}`);
   row('draw calls', `peak ${s.drawCalls.peak}   p95 ${s.drawCalls.p95}   budget ${s.drawCalls.budget}`);
@@ -697,7 +731,8 @@ function print(summary, failures) {
   else console.log('  ok');
 }
 
-console.log('[perf] Headless Chrome has no real GPU: GPU time is NOT measured, only draw calls, triangles and JavaScript time.');
+const note = 'Headless Chrome may use software rendering. GPU timing is reported only when a WebGL timer query returns a sample.';
+console.log(`[perf] ${note}`);
 
 const browser = await chromium.launch({
   channel: 'chrome',
@@ -724,7 +759,7 @@ try {
     url.searchParams.set('autostart', '1');
     url.searchParams.set('mute', '1');
     url.searchParams.set('q', tier);
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor });
     await context.addInitScript(installFrameTimer);
     const page = await context.newPage();
     page.on('console', (message) => {
@@ -766,9 +801,10 @@ if (out) {
   writeFileSync(
     out,
     JSON.stringify({
-      note: 'Headless Chrome has no real GPU: GPU time is not measured, only draw calls, triangles and JavaScript time.',
+      note,
       url: baseUrl,
       seconds,
+      deviceScaleFactor,
       budgets: { view: VIEW_BUDGET, stream: STREAM, aheadMetres: AHEAD, crawlMetresPerSecond: CRAWL, drivenShare: DRIVEN_SHARE },
       runs,
       skipped,
@@ -782,7 +818,8 @@ if (messages.length) {
   for (const message of messages.slice(0, 40)) console.log(message);
 }
 const failed = runs.filter((run) => run.failures.length > 0);
+const timed = runs.filter((run) => Number.isFinite(run.summary.performance?.gpuMs)).length;
 console.log(
-  `\n[perf] ${runs.length} lap(s), ${failed.length} failed${skipped.length ? `, ${skipped.length} world(s) not driven` : ''}. GPU time was not measured (headless Chrome).`,
+  `\n[perf] ${runs.length} lap(s), ${failed.length} failed${skipped.length ? `, ${skipped.length} world(s) not driven` : ''}. GPU timing available on ${timed} lap(s).`,
 );
 process.exit(exitCode);

@@ -5,6 +5,7 @@
  *                           every fork, and the stud trails that lead off them
  *   scatter/discoveries.ts  eight things to find off the roads, each with a beacon and a card
  *   scatter/rocks.ts        rock gardens on crater lips, boulders, pebbles, loose stones
+ *   scatter/rubble.ts       the pebbles in one batch, thinned by size and distance
  *   scatter/stones.ts       the boulders themselves: kit shapes with their colliders
  *   scatter/ambient.ts      survey drones on patrol, marker lights on the far rises
  *   scatter/markers.ts      rim markers for any world (what `dressWorld` stands; the moon's are in ambient.ts)
@@ -97,7 +98,7 @@ export function createScatter(ctx: GameContext): ScatterSystem {
   const stones = createStones(ctx, sectors, { site });
   const discoveries = createDiscoveries(ctx, site, stones, props, glints, wayfinding, root);
   wayfinding.seal();
-  const rocks = createRocks(ctx, site, sectors, stones, props, wayfinding.tracks, wayfinding.forks, root);
+  const rocks = createRocks(ctx, site, stones, props, wayfinding.tracks, wayfinding.forks, root);
   const ambient = createAmbient(ctx, site, sectors, glints, wayfinding, discoveries.sites, root);
   sectors.build(root);
   glints.seal();

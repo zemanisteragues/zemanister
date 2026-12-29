@@ -58,8 +58,8 @@
 
 .boot-role {
   color: var(--accent-2);
-  font: 500 11px/1.2 var(--font-mono);
-  letter-spacing: 0.16em;
+  font: 600 12px/1.2 var(--font-mono);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 

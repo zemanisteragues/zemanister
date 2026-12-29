@@ -1,3 +1,4 @@
+import { residency } from '../render/residency';
 import * as THREE from 'three';
 import { ALL_ACTIVITIES, ALL_ZONES, CONFIG, WORLD_IDS, checkWorlds, worldAt, zoneById } from '../config';
 import { CONTENT } from '../content';
@@ -20,6 +21,8 @@ import { bugSummary } from '../world/zones/bughunt/store';
 import { radioProgress } from '../worlds/jupiter/pack/radio-store';
 import { trailProgress } from '../worlds/mercury/pack/trail-store';
 import { notesProgress } from '../worlds/saturn/pack/notes-store';
+import { assetInventory } from '../render/assets';
+import { FrameHistory, GpuTimer } from './performance';
 import type {
   ControlState,
   GameContext,
@@ -50,8 +53,8 @@ interface InstallOptions {
 /** Frames per second below which the quality tier is lowered automatically. */
 const SLOW_FPS = 27;
 /**
- * The top tier is given up sooner. Its extras (pixel ratio 2, a 4096 shadow map) are the first
- * thing an integrated GPU cannot afford, and medium at 60 fps beats high at 40.
+ * The top tier is given up sooner. Its larger buffers and shadows can tax integrated GPUs
+ * even after resolution and background work have been reduced.
  */
 const SLOW_FPS_HIGH_TIER = 45;
 const SLOW_SECONDS_BEFORE_STEP_DOWN = 4;
@@ -110,6 +113,10 @@ export class Game {
   private fpsFrames = 0;
   private fpsTime = 0;
   private slowSeconds = 0;
+  private contextLost = false;
+  private wasMeasured = false;
+  private scaleDue = false;
+  private lastDraw = -Infinity;
   /** Draw calls and triangles of the last frame drawn, all passes together. */
   private readonly drawn = { calls: 0, triangles: 0 };
   /** The far-cull's place in `entries`: the one system that keeps its turn in photo mode (see `frame`). */
@@ -124,6 +131,8 @@ export class Game {
     private readonly breakables: BreakablesSystem,
     private readonly stream: StreamSystem,
     private readonly worlds: WorldsSystem,
+    private readonly history: FrameHistory,
+    private readonly timer: GpuTimer,
   ) {}
 
   /** Creates the renderer, scene, camera and physics world. Throws if WebGL is unavailable. */
@@ -148,7 +157,10 @@ export class Game {
     camera.position.set(0, 12, 24);
     camera.lookAt(0, 0, 0);
 
-    const physics = await Physics.create(scene, events);
+    // Load the engine's embedded WebAssembly separately, once the renderer
+    // exists. The page view can still start on a browser without WebGL.
+    const { default: engine } = await import('@dimforge/rapier3d-compat');
+    const physics = await Physics.create(scene, events, engine);
     if (params.has('physdebug')) physics.enableDebugDraw();
     const interactions = new Interactions();
     const activities = createActivities(events);
@@ -158,6 +170,8 @@ export class Game {
     physics.setRoots((id, object) => worlds.parentOf(id, object));
     const breakables = createBreakables(scene, physics, events);
     const stream = createStream();
+    const history = new FrameHistory();
+    const timer = new GpuTimer(renderer.getContext() as WebGL2RenderingContext);
 
     const ctx = {
       canvas,
@@ -169,6 +183,10 @@ export class Game {
       rapier: physics.rapier,
       interactions,
       quality,
+      performance: {
+        visible: debug || params.get('stats') === '1',
+        read: () => history.read(timer.ms),
+      },
       activities,
       worlds,
       breakables,
@@ -181,7 +199,7 @@ export class Game {
       reducedMotion,
     } as unknown as GameContext;
 
-    const game = new Game(ctx, physics, quality, interactions, activities, breakables, stream, worlds);
+    const game = new Game(ctx, physics, quality, interactions, activities, breakables, stream, worlds, history, timer);
     game.skipped = new Set((params.get('skip') ?? '').split(',').filter(Boolean));
     interactions.attach(ctx);
     breakables.attach(ctx);
@@ -351,12 +369,21 @@ export class Game {
     requestAnimationFrame(this.frame);
 
     const ctx = this.ctx;
-    const dt = Math.min(Math.max((now - this.last) / 1000, 0), 0.1);
+    const interval = now - this.last;
+    const dt = Math.min(Math.max(interval / 1000, 0), 0.1);
     this.last = now;
+    const begin = performance.now();
+    // Resize before drawing. Resizing after the composite clears the presented frame.
+    if (this.scaleDue) {
+      this.scaleDue = false;
+      this.resize();
+    }
     // Background building has its turn every frame, also behind a pause: a world loads there too.
     this.stream.tick(now);
     // Which places are awake, and which is built next.
     this.worlds.frame();
+    const streamed = performance.now();
+    let physicsEnd = streamed;
 
     // A test's steps for this frame, if it asked for any (`__zemanister.step`): they are this frame's or nobody's.
     const stepping = this.stepping;
@@ -376,6 +403,7 @@ export class Game {
       }
       if (this.accumulator >= fixed) this.accumulator = 0; // too slow to keep up: drop time, never spiral
       this.physics.sync(this.accumulator / fixed);
+      physicsEnd = performance.now();
       this.updateAll(dt);
     } else if (stepping) {
       // Paused, and stepped by hand: the steps and the update of a running frame, by the count
@@ -399,19 +427,45 @@ export class Game {
       }
     }
 
+    const updated = performance.now();
+    const measured = this.ready && !this.contextLost && ctx.state.started && !ctx.state.paused && !ctx.state.inspecting &&
+      !this.worlds.settling && !document.hidden && ctx.canvas.style.visibility !== 'hidden';
     // The UI hides the canvas while the page view is open; drawing the world behind it would
     // only burn battery. The first frames are drawn regardless: they compile the shaders, and
     // `ready` waits for them.
     // What a world or a place being built wants on the GPU before it shows: a few objects a frame.
-    if (this.worlds.drawDue) this.stream.step('upload', this.beforeDraw);
-    if (!this.ready || ctx.canvas.style.visibility !== 'hidden') {
+    const upload = this.worlds.drawDue;
+    if (upload) this.stream.step('upload', this.beforeDraw);
+    // A stationary view under a modal can reuse the last presented frame. Keep
+    // the UI, streaming, photo orbit, testing steps and world uploads responsive.
+    const idle = ctx.state.paused && !ctx.state.photo && !ctx.state.transit && !stepping &&
+      !upload && !this.worlds.loading && now - this.lastDraw < 250;
+    if (!this.ready || (!idle && ctx.canvas.style.visibility !== 'hidden')) {
+      this.lastDraw = now;
       const info = ctx.renderer.info;
       info.reset();
-      if (this.pipeline) this.pipeline.render(dt);
-      else ctx.renderer.render(ctx.scene, ctx.camera);
+      const gpuTiming = measured && !ctx.expedition?.webgpu;
+      if (gpuTiming) this.timer.begin();
+      try {
+        if (ctx.expedition?.inside) ctx.expedition.render();
+        else if (this.pipeline) this.pipeline.render(dt);
+        else ctx.renderer.render(ctx.scene, ctx.camera);
+      } finally {
+        if (gpuTiming) this.timer.end();
+      }
       this.drawn.calls = info.render.calls;
       this.drawn.triangles = info.render.triangles;
     }
+
+    if (measured && this.wasMeasured) {
+      const end = performance.now();
+      this.history.add(interval, streamed - begin, physicsEnd - streamed, updated - physicsEnd, end - updated);
+      if (this.quality.adaptive && this.quality.resolution.observe(interval, end - begin, this.timer.ms)) {
+        this.scaleDue = true;
+        this.slowSeconds = 0;
+      }
+    } else if (!measured && this.wasMeasured) this.interruptMeasurements();
+    this.wasMeasured = measured;
 
     this.renderedFrames++;
     if (!this.ready && this.renderedFrames >= 3) {
@@ -480,6 +534,13 @@ export class Game {
     if (entry.world !== undefined && entry.faults >= 3) entry.dead = true;
   }
 
+  private interruptMeasurements(): void {
+    this.wasMeasured = false;
+    this.quality.resolution.interrupt();
+    this.timer.reset();
+    this.slowSeconds = 0;
+  }
+
   private measure(dt: number): void {
     this.fpsFrames++;
     this.fpsTime += dt;
@@ -491,7 +552,7 @@ export class Game {
     const ctx = this.ctx;
     // A world being built is not a slow machine: no verdict while one loads, nor just after.
     // Nor is a picture drawn as lines by the workshop's lever (`state.inspecting`): it is slower by design.
-    if (this.quality.pinned || ctx.debug || !ctx.state.started || ctx.state.paused || ctx.state.inspecting || this.worlds.settling) {
+    if (this.quality.pinned || this.quality.resolution.limitedByClock || ctx.debug || !this.wasMeasured) {
       this.slowSeconds = 0;
       return;
     }
@@ -514,13 +575,22 @@ export class Game {
     events.on('pause', ({ paused }) => {
       state.paused = paused;
     });
+    events.on('expedition:scene', () => {
+      this.lastDraw = -Infinity;
+      this.interruptMeasurements();
+      this.history.reset();
+    });
     events.on('quality:change', ({ settings }) => {
+      this.interruptMeasurements();
+      this.history.reset();
       renderer.shadowMap.enabled = settings.shadows;
       this.resize();
     });
     // An inspection belongs to the world it was thrown on (Ceres's workshop): it never outlives a change of world.
     events.on('world:change', () => {
       state.inspecting = false;
+      this.interruptMeasurements();
+      this.history.reset();
     });
 
     window.addEventListener('resize', () => this.resize());
@@ -529,20 +599,32 @@ export class Game {
       // Avoid a huge first step when the tab comes back, and do not hold the frames a hidden
       // tab was throttled to against the quality tier.
       this.last = performance.now();
+      this.interruptMeasurements();
       this.fpsFrames = 0;
       this.fpsTime = 0;
       this.slowSeconds = 0;
     });
-    this.ctx.canvas.addEventListener('webglcontextlost', (event) => event.preventDefault());
+    this.ctx.canvas.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      this.contextLost = true;
+      this.interruptMeasurements();
+      this.history.reset();
+    });
+    this.ctx.canvas.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      this.lastDraw = -Infinity;
+      this.timer.restore();
+      this.interruptMeasurements();
+    });
   }
 
   private resize(): void {
-    const { renderer, camera, events, quality } = this.ctx;
+    this.lastDraw = -Infinity;
+    const { renderer, camera, events } = this.ctx;
     const width = Math.max(1, window.innerWidth);
     const height = Math.max(1, window.innerHeight);
-    const pixelRatio = quality.settings.pixelRatio;
-    renderer.setPixelRatio(pixelRatio);
-    renderer.setSize(width, height, false);
+    const pixelRatio = this.quality.viewport(width, height);
+    renderer.setDrawingBufferSize(width, height, pixelRatio);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     this.pipeline?.setSize(width, height, pixelRatio);
@@ -583,6 +665,14 @@ export class Game {
       },
       ctx,
       failures: this.failures,
+      assets: () => ({ ...assetInventory(ctx, game.drawn), residency: residency(ctx) }),
+      performance: () => ({
+        ...ctx.performance.read(), ...game.drawn, ...ctx.renderer.info.memory,
+        tier: ctx.quality.settings.tier, adaptive: ctx.quality.adaptive, scale: ctx.quality.scale,
+        sharpness: ctx.quality.sharpness,
+        pressure: ctx.quality.pressure, limitedByClock: game.quality.resolution.limitedByClock,
+        width: ctx.canvas.width, height: ctx.canvas.height,
+      }),
       /** Every installed system by the name it was installed under (e.g. 'zone:lake'). */
       get systems(): Record<string, System> {
         return Object.fromEntries(game.entries.map((entry) => [entry.name, entry.system]));
@@ -604,6 +694,7 @@ export class Game {
       renderStats(): { calls: number; triangles: number } & PromiseLike<{ calls: number; triangles: number }> {
         const next = (): Promise<{ calls: number; triangles: number }> =>
           new Promise((resolve) => {
+            game.lastDraw = -Infinity;
             const frames = game.renderedFrames;
             const read = (): void => {
               if (game.renderedFrames === frames) {

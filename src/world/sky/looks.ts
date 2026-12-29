@@ -5,10 +5,9 @@
  * A look is every colour, light level and haze distance the sky owns. The sky shows one look
  * or a blend of two; nothing here is read per frame except through `mixLook`.
  *
- * Colours are in three's linear working space, ready for uniforms and lights; some are scaled
- * above 1 (the sun disc), which is what the bloom pass picks up. The sky itself is drawn
- * without tone mapping and held under the bloom threshold (see SKY_CEILING), so only what a
- * world's data writes above 1 on purpose glows.
+ * Colours are in three's linear working space, ready for uniforms and lights. The sky skips
+ * tone mapping. SKY_CEILING keeps its broad gradients below the midpoint of the default
+ * bloom knee, leaving room for brilliant highlights such as the sun's disc.
  */
 import * as THREE from 'three';
 import { HOME_PLANET, HOME_WORLD, WORLDS, WORLD_IDS } from '../../config';
@@ -85,6 +84,10 @@ export interface SkyLook {
   /** What is bright enough to glow, and how strongly the glow is added back. */
   bloomThreshold: number;
   bloomStrength: number;
+  exposure: number;
+  contrast: number;
+  saturation: number;
+  temperature: number;
   /** Star lensing 0 … 1, and the radius (metres) of the sphere at the world's centre the stars bend round. */
   lens: number;
   lensRadius: number;
@@ -104,6 +107,7 @@ const DEFAULTS = {
   cloudShade: '#8f98a8',
   bloomThreshold: 0.95,
   bloomStrength: 0.9,
+  grade: { exposure: 0, contrast: 0.16, saturation: 1, temperature: 0 },
 } as const;
 
 /** One world's look, from its data. */
@@ -114,6 +118,7 @@ function compileLook(id: WorldId): SkyLook {
   const shine = def.shineFrom ?? [HOME_PLANET.bearing, HOME_PLANET.elevation];
   const moteDrift = def.moteDrift ?? DEFAULTS.moteDrift;
   const cloudDrift = def.cloudDrift ?? [0, 0];
+  const grade = def.grade ?? DEFAULTS.grade;
   return {
     top: skyColor(def.top),
     mid: skyColor(def.mid),
@@ -163,6 +168,7 @@ function compileLook(id: WorldId): SkyLook {
     lightning: def.lightning ?? false,
     bloomThreshold: def.bloomThreshold ?? DEFAULTS.bloomThreshold,
     bloomStrength: def.bloomStrength ?? DEFAULTS.bloomStrength,
+    ...grade,
     lens: def.lens ?? 0,
     lensRadius: def.lensRadius ?? 0,
   };
@@ -226,6 +232,7 @@ function compileSpace(world: SkyLook, home: SkyLook): SkyLook {
     lightning: false,
     bloomThreshold: DEFAULTS.bloomThreshold,
     bloomStrength: DEFAULTS.bloomStrength,
+    ...DEFAULTS.grade,
     // The stars bend round a hole seen from space through the body the flight hangs there.
     lens: 0,
   };
@@ -278,6 +285,10 @@ const NUMBER_KEYS: readonly NumberKey[] = [
   'cloudStretch',
   'bloomThreshold',
   'bloomStrength',
+  'exposure',
+  'contrast',
+  'saturation',
+  'temperature',
   'lens',
 ];
 

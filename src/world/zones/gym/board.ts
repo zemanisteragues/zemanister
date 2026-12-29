@@ -3,6 +3,7 @@
  * a canvas texture in chalk on slate. It is redrawn only when something on it changes.
  */
 import * as THREE from 'three';
+import { InkTexture } from '../../../render/lettering';
 import { FONTS, PALETTE } from '../../../config';
 import type { Medal } from '../../../types';
 
@@ -37,9 +38,7 @@ export function makeChalkboard(accent: string): Chalkboard {
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  const texture = new InkTexture(canvas);
   let shown = '';
 
   const tracking = (em: number, px: number): void => {

@@ -23,6 +23,7 @@ import { RING } from '../../contract/ring';
 import type { WorldSkyDef } from '../../contract/sky';
 
 export const SKY: WorldSkyDef = {
+  grade: { exposure: 0, contrast: 0.17, saturation: 1.025, temperature: 0.003 },
   top: '#010207',
   mid: '#02040b',
   horizon: '#04070f',

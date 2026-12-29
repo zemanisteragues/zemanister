@@ -28,6 +28,8 @@ export const PLANET_DIRECTION: Readonly<THREE.Vector3> = skyDirection(HOME_PLANE
 
 /** Normal of the great circle the dense star band follows: it climbs out of the north-east and arcs over the planet. */
 export const STAR_BAND_NORMAL: Readonly<THREE.Vector3> = new THREE.Vector3(0.66, 0.6, 0.45).normalize();
+/** Apparent radius of a source behind the lens, in shadow radii. Shared by the stars and gas. */
+export const LENS_RING = 1.7;
 
 /** Draw order inside the opaque pass: after the whole world (so hidden sky pixels are never shaded), back to front. */
 export const SKY_ORDER = {
@@ -262,10 +264,8 @@ float skyNoise2( vec2 p ) {
 `;
 
 /**
- * Nothing in the sky may glow by accident: the bloom takes whatever passes its threshold
- * (0.95 by default), so sky colours that add up (a glow over a pale horizon, a flash) are
- * held under this, keeping their hue. Only the sun's disc and colours a world's data writes
- * above 1 on purpose go over.
+ * Hold overlapping colours such as a flash over a pale horizon below the middle of the
+ * default bloom knee (0.95) while preserving their hue. The disc is added afterwards.
  */
 export const SKY_CEILING = 0.93;
 

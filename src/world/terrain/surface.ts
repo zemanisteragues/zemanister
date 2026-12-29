@@ -48,6 +48,7 @@ import { PALETTE } from '../../config';
 import { EDGE } from '../../contract/edge';
 import { FRESH } from '../../contract/meteors';
 import { BEND_SLOTS, BEND_UNIFORM } from '../../render/bend';
+import { GROUND_FINISH, makeGrain } from './grain';
 import type { Crater } from './craters';
 import { TRACK_RANGE, bowlT, bowlWindow, building, finish, latticeLookup, sampleLattice, type BowlWindow, type Grid, type TerrainField } from './field';
 import { clamp01, createNoise2D, fbm, smoothstep } from './noise';
@@ -60,7 +61,7 @@ export interface TerrainSurface {
    * the field's centre: whoever adds it to the scene moves the group to the world's centre.
    */
   readonly object: THREE.Group;
-  /** The two textures, so they can be sent to the GPU before the world is first shown. */
+  /** The textures, uploaded before the world is first shown. */
   readonly textures: readonly THREE.Texture[];
   /**
    * The ground inside the vertex window was dug (`bowl`, the field's own space): cut its tiles
@@ -77,8 +78,7 @@ const FAR_AWAY = 1e6;
  * Glowing ground is emissive paint, not a lamp. Where it glows fully the ground gives up this
  * share of its lit colour (GLOW_DIMS) and takes this share of the glow colour instead
  * (GLOW_STRENGTH), in the same tone-mapped material as everything else on it. The two add up
- * to about the knee of the tone curve at the brightest, well under display white, which is
- * what the bloom looks for (0.95 on the largest channel): the ground glows, it never blooms.
+ * to about the knee of the tone curve at the brightest, below the default bloom range.
  */
 const GLOW_STRENGTH = 0.55;
 const GLOW_DIMS = 0.8;
@@ -242,6 +242,9 @@ export function* buildSurfaceSteps(field: TerrainField, look: SurfaceLook, maxAn
     glowMap.needsUpdate = true;
   }
 
+  building.stage = 'ground relief';
+  const grain = yield* makeGrain(look.seed, maxAnisotropy);
+  yield;
   // Texel centres of the paint sit on the grid vertices, and the grid is centred on the group's origin.
   const material = createMaterial(
     paint,
@@ -249,6 +252,7 @@ export function* buildSurfaceSteps(field: TerrainField, look: SurfaceLook, maxAn
     trackMap,
     1 / field.size,
     glowMap,
+    grain,
     look,
     // A world with another kind of edge has no far side: its radius for that lies far off the map.
     field.edge ? field.edge.radius : FAR_AWAY,
@@ -314,7 +318,7 @@ export function* buildSurfaceSteps(field: TerrainField, look: SurfaceLook, maxAn
 
   return {
     object,
-    textures: glowMap ? [paint, trackMap, glowMap] : [paint, trackMap],
+    textures: glowMap ? [paint, trackMap, glowMap, grain] : [paint, trackMap, grain],
     redraw,
     dispose() {
       // Each tile's geometry as it stands: a dug ground has swapped some since the build.
@@ -323,6 +327,7 @@ export function* buildSurfaceSteps(field: TerrainField, look: SurfaceLook, maxAn
       paint.dispose();
       trackMap.dispose();
       glowMap?.dispose();
+      grain.dispose();
     },
   };
 }
@@ -608,11 +613,13 @@ function createMaterial(
   trackMap: THREE.DataTexture,
   trackScale: number,
   glowMap: THREE.DataTexture | null,
+  grain: THREE.DataTexture,
   look: SurfaceLook,
   edgeRadius: number,
 ): THREE.MeshStandardMaterial {
   const zoneSlots = look.zoneSlots;
   const basinSlots = look.basinSlots;
+  const apron = new THREE.Vector3(look.apron.x, look.apron.z, look.apron.radius);
   // One program for every world: a list longer than the shader's would simply not be drawn.
   if (look.zones.length > zoneSlots || look.basins.length > basinSlots) {
     throw new Error(`The terrain shader has ${zoneSlots} discs and ${basinSlots} basins; this world needs ${look.zones.length} and ${look.basins.length}`);
@@ -650,6 +657,7 @@ function createMaterial(
   const glow = new THREE.Color(look.glow ?? '#000000').multiplyScalar(glowMap ? GLOW_STRENGTH : 0);
   // How strongly the layers of bare rock show, and how many there are to the metre.
   const strata = new THREE.Vector2(look.strata, STRATA_PITCH);
+  const erosion = look.erosion;
   // The far side's one colour: the plain as `paintGround` paints it where it is level and no
   // patch lies on it (linear light, like the paint once sampled), so the plain runs into it
   // without a step in tone.
@@ -665,6 +673,9 @@ function createMaterial(
     shader.uniforms.uEdgeColor = { value: edgeColor };
     shader.uniforms.uEdgeRadius = { value: edgeRadius };
     shader.uniforms.uPaint = { value: paint };
+    shader.uniforms.uGrain = { value: grain };
+    shader.uniforms.uErosion = { value: erosion };
+    shader.uniforms.uApron = { value: apron };
     shader.uniforms.uPaintScale = { value: paintScale };
     shader.uniforms.uTrackMap = { value: trackMap };
     shader.uniforms.uTrackColor = { value: road };
@@ -680,16 +691,19 @@ function createMaterial(
     shader.uniforms.uGlow = { value: glow };
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vGround;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGround;\nvarying vec2 vDownhill;')
       // Metres from the centre of this world's field: the tiles' own space, whatever the
       // group they hang in is moved by.
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position;\nvDownhill = normal.xz;');
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         /* glsl */ `#include <common>
         uniform sampler2D uPaint;
+        uniform sampler2D uGrain;
+        uniform float uErosion;
+        uniform vec3 uApron;
         uniform float uPaintScale;
         uniform sampler2D uTrackMap;
         uniform vec3 uTrackColor;
@@ -706,8 +720,10 @@ function createMaterial(
         uniform vec3 uEdgeColor;
         uniform float uEdgeRadius;
         ${bent ? '' : `uniform vec4 zemanisterBend[ ${BEND_SLOTS} ];`}
-        varying vec3 vGround;`,
+        varying vec3 vGround;
+        varying vec2 vDownhill;`,
       )
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + GROUND_FINISH)
       .replace(
         '#include <emissivemap_fragment>',
         /* glsl */ `#include <emissivemap_fragment>
@@ -718,6 +734,7 @@ function createMaterial(
         /* glsl */ `#include <color_fragment>
         // How much the ground glows here (a lava flow); read again where the emissive light is summed.
         float terrainGlow = 0.0;
+        float exposedSlope = 0.0;
         {
           vec2 groundXZ = vGround.xz;
           vec4 paint = texture2D(uPaint, groundXZ * uPaintScale + 0.5);
@@ -754,6 +771,7 @@ function createMaterial(
           ground *= 1.0 - 0.14 * (1.0 - smoothstep(0.0, 2.2, padDistance)) * (1.0 - onPad);
           float scrape = (1.0 - smoothstep(0.25, 0.6 + padAA, abs(padDistance + 1.2))) * 0.11;
           ground = mix(ground, mix(uPadColor, regolith, 0.15) * (1.0 - scrape), onPad);
+          exposedSlope = smoothstep(0.0, 2.0, padDistance) * smoothstep(1.02, 1.4, across);
 
           for (int i = 0; i < ${basinSlots}; i++) {
             // A negative radius turns the circle inside out: the sea round an island.
@@ -765,6 +783,7 @@ function createMaterial(
             float above = vGround.y - uBasins[i].w;
             float lineAA = fwidth(above);
             float wet = 1.0 - smoothstep(0.02 - lineAA, 0.1 + lineAA, above);
+            exposedSlope *= 1.0 - inBasin * wet;
             // Palest where the water last reached, easing into the pad colour up the beach.
             vec3 beach = mix(mix(uShoreColor, regolith, 0.12), ground, smoothstep(0.1, max(0.3, -uBasins[i].w), above));
             vec3 bed = mix(uDampColor, uDeepColor, smoothstep(0.0, 2.4, -above));

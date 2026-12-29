@@ -1,11 +1,9 @@
 /**
  * The tone curve for the whole world.
  *
- * None of three's built-in operators suit a flat-shaded scene painted from a fixed
- * palette: ACES and AgX bend the lavender ground and wash out the orange and teal accents,
- * Neutral crushes the dark trim colours, and no tone mapping at all clips the sunlit hull
- * panels to a flat white. This curve leaves every colour below the knee exactly as authored
- * and only rolls the highlights off towards white, keeping their hue.
+ * Keep the base paint intact, roll the highlights towards white and reserve a little
+ * headroom for real glints. The direct canvas saturates those. The float buffer keeps
+ * their energy for the lens glow before the final grade.
  *
  * It is installed through three's `CustomToneMapping` hook, which means replacing a
  * function in a shader chunk before any material is compiled.
@@ -16,13 +14,15 @@ const STOCK = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
 const MARK = 'zemanisterToneKnee';
 
 const CURVE = /* glsl */ `vec3 CustomToneMapping( vec3 color ) {
-	const float ${MARK} = 0.78;
+	const float ${MARK} = 0.68;
 	// Interpolation can dip a hair below zero, and a negative turns into NaN in the sRGB curve.
 	color = max( color, 0.0 ) * toneMappingExposure;
 	float peak = max( color.r, max( color.g, color.b ) );
 	if ( peak < ${MARK} ) return color;
 	float headroom = 1.0 - ${MARK};
 	float newPeak = 1.0 - headroom * headroom / ( peak + headroom - ${MARK} );
+	// Ordinary sunlit paint stays on the shoulder. Bound even a mirror of the sun.
+	newPeak += 2.4 * smoothstep( 1.68, 7.5, peak );
 	color *= newPeak / peak;
 	float whiten = 1.0 - 1.0 / ( 0.12 * ( peak - newPeak ) + 1.0 );
 	return mix( color, vec3( newPeak ), whiten );

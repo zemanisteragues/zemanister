@@ -1,12 +1,12 @@
 /**
  * Pause / help overlay: controls for every device, settings, fast travel, the page view.
  *
- * The settings, top to bottom: Sound, Music, Graphics, View, Companion, Ghost runs, the college
+ * The settings include Sound, Music, Graphics, Sharpness, View, Companion, Ghost runs, the college
  * link, the reader's checklist. Music, View, Companion and Ghost runs are each offered only once
  * `sync` has been told how they stand (their systems speak first); the checklist's row is its
  * own (checklist.ts) and is there only on the college link.
  */
-import type { ActivitiesApi, CameraView, InputDevice, MusicLevel, QualityTier, WorldId, ZoneId } from '../types';
+import type { ActivitiesApi, CameraView, InputDevice, MusicLevel, QualityTier, Sharpness, WorldId, ZoneId } from '../types';
 import { checklistRow } from './checklist';
 import { collegeLinkRow } from './college';
 import { CONTROLS, DEVICES, DEVICE_LABEL, INTERACT_CONTROL, bindingList } from './controls';
@@ -29,6 +29,9 @@ export interface PauseMenu {
     /** The view of the rover that is chosen; left out or null: the rig has not said, and no control is offered. */
     view?: CameraView | null;
     tier: QualityTier;
+    sharpness: Sharpness | null;
+    adaptive: boolean;
+    stats: boolean;
     zone: ZoneId | null;
     world: WorldId;
     /** Places of `world` that are not built yet. */
@@ -56,6 +59,9 @@ export interface PauseOptions {
   /** Throw the "Ghost runs" switch. Left out, the row is still drawn once `sync` is told of ghosts, and does nothing. */
   onGhosts?(): void;
   onQuality(tier: QualityTier): void;
+  onSharpness(level: Sharpness): void;
+  onAdaptive(on: boolean): void;
+  onStats(on: boolean): void;
   onTravel(id: ZoneId): void;
   onRecall(): void;
   onMap(): void;
@@ -178,6 +184,40 @@ export function createPauseMenu(options: PauseOptions): PauseMenu {
       segments,
     ),
   );
+  const detail = h('div', 'seg');
+  const sharpnessRadios = ([0, 1, 2] as const).map(level => {
+    const input = h('input', { attrs: { type: 'radio', name: 'zemanister-sharpness', value: String(level) } });
+    input.addEventListener('change', () => {
+      if (input.checked) options.onSharpness(level);
+    });
+    detail.append(h('label', 'seg-item', input, h('span', { text: ['Off', 'Mid', 'High'][level] })));
+    return input;
+  });
+  const sharpnessRow = h('div', { class: 'setting', attrs: { role: 'radiogroup', 'aria-labelledby': 'set-sharpness' } },
+    h('span', { class: 'setting-label', text: 'Sharpness', attrs: { id: 'set-sharpness' } }), detail);
+  settings.append(sharpnessRow);
+  function switchSetting(id: string, label: string, change: (on: boolean) => void) {
+    const state = h('span', 'switch-text');
+    const button = h(
+      'button',
+      { class: 'switch', attrs: { type: 'button', role: 'switch', 'aria-checked': false, 'aria-labelledby': id } },
+      h('span', 'switch-track', h('span', 'switch-knob')),
+      state,
+    );
+    function show(on: boolean) {
+      button.setAttribute('aria-checked', String(on));
+      state.textContent = on ? 'On' : 'Off';
+    }
+    button.addEventListener('click', () => {
+      const on = button.getAttribute('aria-checked') !== 'true';
+      show(on);
+      change(on);
+    });
+    settings.append(h('div', 'setting', h('span', { class: 'setting-label', text: label, attrs: { id } }), button));
+    return show;
+  }
+  const showAdaptive = switchSetting('set-adaptive', 'Adaptive graphics', options.onAdaptive);
+  const showStats = switchSetting('set-stats', 'Performance stats', options.onStats);
   // The score's own level, apart from Sound: offered once `sync` has been told there is one.
   const musicRadios = new Map<MusicLevel, HTMLInputElement>();
   const musicSegments = h('div', 'seg');
@@ -312,8 +352,12 @@ export function createPauseMenu(options: PauseOptions): PauseMenu {
 
   return {
     modal,
-    sync({ muted, music, view, tier, zone, world, waking, device, companion: along, ghosts: drawn }) {
+    sync({ muted, music, view, tier, sharpness, adaptive, stats, zone, world, waking, device, companion: along, ghosts: drawn }) {
       if (device) showDevice(device);
+      sharpnessRow.hidden = sharpness === null;
+      if (sharpness !== null) sharpnessRadios[sharpness].checked = true;
+      showAdaptive(adaptive);
+      showStats(stats);
       sound.setAttribute('aria-checked', String(!muted));
       soundState.textContent = muted ? 'Off' : 'On';
       musicRow.hidden = music === undefined || music === null || options.onMusic === undefined;
