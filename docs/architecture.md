@@ -1132,6 +1132,8 @@ The Archive records poses at 12 Hz in a fixed eight-second ring. It draws a repl
 
 ### Far culling
 
+Field tiles use their bounding boxes for camera and shadow visibility. Each box spans the standing terrain and the full drop of the curved rim. It moves with the world during flight. While the rover's dome, lean or ring roll displaces vertices beyond that range, the tiles use the existing sphere test.
+
 On the Moon, low quality selects a second index range for terrain tiles beyond 88 m. The detailed range returns inside 76 m. The ranges share vertices and all border segments, so switching or re-cutting a crater preserves the seams. The regular height grid, collision shapes and the ground beside the rover stay at full detail.
 
 `src/core/occlusion.ts` builds a hierarchy of minimum terrain heights. When the camera and world transforms allow a conservative test, a ridge can hide a distant object's full bounds. Active shadow casters stay available to the shadow pass.

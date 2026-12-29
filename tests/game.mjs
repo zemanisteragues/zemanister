@@ -5,6 +5,10 @@
  */
 export { checkWorlds } from '../src/worlds/check.ts';
 export { WORLD_IDS, WORLD_LIST, WORLDS } from '../src/config.ts';
+export { BEND } from '../src/render/bend.ts';
+export { worldSpec } from '../src/world/terrain/spec.ts';
+export { buildField } from '../src/world/terrain/field.ts';
+export { buildSurface } from '../src/world/terrain/surface.ts';
 export { createAtmosphere } from '../src/world/sky/atmosphere.ts';
 export { createClouds } from '../src/world/sky/clouds.ts';
 export { cloneLook, lookOf, mixLook, spaceNear } from '../src/world/sky/looks.ts';

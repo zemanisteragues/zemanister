@@ -47,7 +47,7 @@ import * as THREE from 'three';
 import { PALETTE } from '../../config';
 import { EDGE } from '../../contract/edge';
 import { FRESH } from '../../contract/meteors';
-import { BEND_SLOTS, BEND_UNIFORM } from '../../render/bend';
+import { BEND, BEND_SLOTS, BEND_UNIFORM } from '../../render/bend';
 import { GROUND_FINISH, makeGrain } from './grain';
 import type { Crater } from './craters';
 import { TRACK_RANGE, bowlT, bowlWindow, building, finish, latticeLookup, sampleLattice, type BowlWindow, type Grid, type TerrainField } from './field';
@@ -196,6 +196,20 @@ export function buildSurface(field: TerrainField, look: SurfaceLook, maxAnisotro
   return finish(buildSurfaceSteps(field, look, maxAnisotropy));
 }
 
+// A sphere around a tile that drops away at the horizon can reach far back into
+// view. The cutter's box already contains the whole tile, from the flat shadow
+// pass down to its deepest curve. Only translation changes, even during flight.
+const tileBox = new THREE.Box3();
+const tileOffset = new THREE.Vector3();
+function tileInView(this: THREE.Mesh, frustum: THREE.Frustum | THREE.FrustumArray): boolean {
+  const box = this.geometry.boundingBox;
+  // The rover's dome, the lean and the roll can move vertices outside that
+  // box. Keep the existing sphere test and its view corrections in those cases.
+  if (!box || BEND[2] || BEND[11] || BEND[21]) return frustum.intersectsObject(this);
+  tileOffset.setFromMatrixPosition(this.matrixWorld);
+  return frustum.intersectsBox(tileBox.copy(box).translate(tileOffset));
+}
+
 /**
  * `buildSurface` in pieces of about a millisecond or less: it yields between them. `diggable`:
  * the ground may be dug while the game runs (`craters.fresh` in its data), so the surface keeps
@@ -279,6 +293,7 @@ export function* buildSurfaceSteps(field: TerrainField, look: SurfaceLook, maxAn
       continue;
     }
     const tile = new THREE.Mesh(geometry, material);
+    tile.intersectsFrustum = tileInView;
     tile.receiveShadow = true;
     // Open ground throws no shadow worth a pass. A canyon wall or a mesa does: without it the
     // canyon floor is lit as if the walls were not there. Only the tiles such a shape stands on cast.

@@ -399,13 +399,12 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
     const x0 = (tile % tilesPerSide) * tileCells * cellSize - half;
     const z0 = Math.floor(tile / tilesPerSide) * tileCells * cellSize - half;
     const span = tileCells * cellSize;
-    // Three culls a tile on this box (on the sphere round it), as the tile stands. The bend
+    // The surface tests the tile against this box, as the tile stands. The bend
     // draws it lower, never higher, so on a curve world the box of a tile that reaches past
     // the radius runs down to the lowest the world's own curve draws any of its vertices
     // (`minY`, see `vertexAt`): a tile whose ground the curve has brought into view is then
-    // not culled. The rover's dome needs no such room: what it shows it lowers by a few
-    // metres, far less than a tile's sphere reaches (58 m), and what it lowers further lies
-    // behind nearer ground of the same dome.
+    // not culled. On the rover's dome the surface keeps the sphere round the box.
+    // It reaches well beyond the few metres the dome lowers the visible ground.
     geometry.boundingBox = new THREE.Box3(new THREE.Vector3(x0, minY, z0), new THREE.Vector3(x0 + span, maxY, z0 + span));
     geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
     return geometry;

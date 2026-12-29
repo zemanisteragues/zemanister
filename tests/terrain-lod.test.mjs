@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Frustum, Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import { runnerImport } from 'vite';
 
 const {
@@ -65,4 +66,55 @@ test('distant lunar terrain saves triangles with identical tile boundaries befor
   }
   for (const g of tiles) g?.dispose();
   cutter.release();
+});
+
+test('field tiles skip offscreen terrain without losing the curved rim or its shadow casters', async t => {
+  const { module: { BEND, WORLDS, buildField, buildSurface, worldDrop, worldSpec } } =
+    await runnerImport('./tests/game.mjs', { configFile: false });
+  const world = WORLDS.mars;
+  const spec = worldSpec(world);
+  const surface = buildSurface(buildField(spec.field), spec.look, 1);
+  t.after(() => {
+    surface.dispose();
+    BEND.fill(0);
+  });
+
+  // Include the slide and drop used in flight as well as the world's own offset.
+  const offset = new Vector3(75, -10, 20);
+  const origin = surface.object.position.set(world.center[0], 0, world.center[1]).add(offset);
+  surface.object.updateMatrix();
+  surface.object.updateMatrixWorld(true);
+  BEND.set([origin.x, origin.z, world.radius, world.rim.fall], 4);
+  const camera = new PerspectiveCamera(42, 16 / 9, 0.2, 1800);
+  const view = new Frustum();
+  const point = new Vector3();
+  let saved = 0;
+  for (const { spawn: { x, z, heading } } of world.zones) {
+    camera.position.set(x + 12 * Math.sin(heading), 4, z + 12 * Math.cos(heading)).add(offset);
+    camera.lookAt(x + offset.x, 1.2 + offset.y, z + offset.z);
+    camera.updateMatrixWorld();
+    view.setFromProjectionMatrix(new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const tile of surface.object.children) {
+      if (tile.intersectsFrustum(view)) continue;
+      if (view.intersectsObject(tile)) {
+        saved += tile.geometry.drawRange.count / 3;
+        // These deformations still need the original sphere-based view test.
+        for (const slot of [2, 11, 21]) {
+          BEND[slot] = 1;
+          assert.ok(tile.intersectsFrustum(view));
+          BEND[slot] = 0;
+        }
+      }
+      const positions = tile.geometry.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        point.fromBufferAttribute(positions, i);
+        const drop = worldDrop(Math.hypot(point.x, point.z) - world.radius, world.rim.fall);
+        point.add(origin);
+        assert.ok(!view.containsPoint(point), 'flat vertex visible');
+        point.y -= drop;
+        assert.ok(!view.containsPoint(point), 'curved vertex visible');
+      }
+    }
+  }
+  assert.ok(saved > 0, 'the former sphere test kept additional tiles');
 });
