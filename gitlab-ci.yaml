@@ -45,19 +45,5 @@ browser-smoke:
   needs: [build]
   script:
     - ./node_modules/.bin/playwright-core install --with-deps --only-shell chromium
-    # Use the build artifact in one local preview. Run both viewports sequentially.
-    - |
-      ./node_modules/.bin/vite preview --config scripts/site.config.ts --host 127.0.0.1 --port 5191 --strictPort &
-      server=$!
-      trap 'kill "$server" 2>/dev/null || true' EXIT
-      node --input-type=module <<'NODE'
-      import { setTimeout as wait } from 'node:timers/promises';
-      for (let attempt = 0; attempt < 60; attempt++) {
-        const response = await fetch('http://127.0.0.1:5191/').catch(() => null);
-        if (response?.ok) process.exit(0);
-        await wait(250);
-      }
-      throw new Error('The preview did not start');
-      NODE
-      node scripts/demos.mjs --bundled --url 'http://127.0.0.1:5191/?q=low'
-      node scripts/demos.mjs --bundled --url 'http://127.0.0.1:5191/?q=low' --mobile --reduced
+    # One preview for startup, Cucumber journeys and both project-pad runs.
+    - npm run test:browser -- --built --bundled

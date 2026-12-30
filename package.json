@@ -9,7 +9,13 @@
     "build": "tsc --noEmit && vite build --config scripts/site.config.ts",
     "preview": "vite preview --config scripts/site.config.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-concurrency=1 --test-reporter=spec tests/*.test.mjs",
+    "test": "node --test --test-concurrency=1 --test-reporter=spec tests/*.test.mjs tests/unit/*.test.mjs tests/integration/*.test.mjs",
+    "test:unit": "node --test --test-concurrency=1 --test-reporter=spec tests/unit/*.test.mjs",
+    "test:integration": "node --test --test-concurrency=1 --test-reporter=spec tests/integration/*.test.mjs",
+    "test:smoke": "node scripts/browser-tests.mjs smoke",
+    "test:bdd": "node scripts/browser-tests.mjs bdd",
+    "test:browser": "node scripts/browser-tests.mjs all",
+    "test:all": "npm test && npm run build && npm run check:site && node scripts/delivery.mjs --dist dist && npm run test:browser -- --built",
     "check:site": "node scripts/check-site.mjs dist",
     "check:vitals": "node scripts/vitals.mjs",
     "shot": "node scripts/shot.mjs"
@@ -22,6 +28,7 @@
     "web-vitals": "^5.1.0"
   },
   "devDependencies": {
+    "@cucumber/cucumber": "^13.3.0",
     "@types/three": "^0.187.0",
     "parse5": "^8.1.1",
     "playwright-core": "^1.65.2",
