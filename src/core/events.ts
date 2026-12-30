@@ -18,7 +18,11 @@ export class EventBus<E extends Record<string, unknown>> {
   }
 
   once<K extends keyof E>(type: K, handler: Handler<E[K]>): () => void {
+    // A nested emit can consume this listener while it is still in the outer snapshot.
+    let fired = false;
     const off = this.on(type, (payload) => {
+      if (fired) return;
+      fired = true;
       off();
       handler(payload);
     });
