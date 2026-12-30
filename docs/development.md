@@ -78,20 +78,22 @@ Diagram notation used in this file:
 
 | Need | Why | Where it is stated |
 | --- | --- | --- |
-| Node.js, in the range Vite asks for (`^20.19.0` or `>=22.12.0`) | Vite and the scripts run on it | the `engines` field of `vite` in `package-lock.json` |
+| Node.js 22.12+ on the 22.x line, 24.x or 26+ | Vite and Cucumber both support these versions. GitLab uses Node 22 | The `engines` fields in `package-lock.json` |
 | npm | Installs the dependencies (`npm install`) | `package.json`, `package-lock.json` |
-| A browser with WebGL | The game draws with three.js on a `<canvas id="scene">`. Without WebGL `Game.create` throws, `boot()` catches it and `showUnsupported` shows the written page view instead | `src/main.ts`, `showUnsupported` in `src/ui/index.ts`, `index.html` |
-| Google Chrome, installed on the machine | The scripts launch it through `playwright-core` with `channel: 'chrome'`. `playwright-core` does not bring a browser of its own | every script under `scripts/` |
+| A browser with WebGL 2 | The game draws on `<canvas id="scene">`. If `Game.createRenderer` fails, `boot()` calls `showUnsupported` to open the written page | `src/main.ts`, `showUnsupported` in `src/ui/index.ts`, `index.html` |
+| Google Chrome or a separately installed Chromium headless shell | The browser suites use Chrome by default. Pass `--bundled` for Playwright's Chromium | `tests/browser.mjs`, `scripts/demos.mjs` |
 
 Every model, texture and sound in the game is made in code. The files in `public/`
 include the favicon, preview images, résumé PDF, crawler and hosting files and the 404 page.
 `src/entry.ts` imports the fonts from the two local Fontsource packages. `loadFonts()` in
-`src/main.ts` starts loading fonts alongside physics and waits for them before drawing the
-world’s text to canvases.
+`src/main.ts` starts before renderer creation. The game waits for the fonts or a timeout
+before drawing the world’s text to canvases. Once the renderer is ready, `Game.create`
+and `prepareHomeTerrain` run in parallel. The terrain install adds the Moon’s collider
+and uploads its textures.
 
-Runtime dependencies include `three`, `@dimforge/rapier3d-compat` (physics with inlined
-WebAssembly), the two fonts and the optional `web-vitals` observer. Development uses
-`vite`, `typescript`, `@types/three`, `playwright-core` and `parse5`.
+Runtime dependencies include `three`, `@dimforge/rapier3d-compat` (physics),
+the two fonts and the optional `web-vitals` observer. Development uses
+`vite`, `typescript`, `@types/three`, `playwright-core`, `@cucumber/cucumber` and `parse5`.
 
 ### Commands
 
@@ -104,11 +106,17 @@ Run the commands from `package.json`. They pass `--config scripts/site.config.ts
 | `npm run build` | `tsc --noEmit && vite build` | Type-checks, then builds the site into `dist/`. A type error stops the build |
 | `npm run preview` | `vite preview` | Serves the built `dist/` to check the production build |
 | `npm run typecheck` | `tsc --noEmit` | Type-checks `src/` only (`include` in `tsconfig.json`). Nothing is emitted |
-| `npm test` | Node's built-in test runner | Checks gameplay, world data and exhibits without starting a browser or server |
+| `npm test` | All Node tests | Runs the existing gameplay and site checks together with the unit and integration suites |
+| `npm run test:unit` | `tests/unit/` | Events, progress, outfits, storage migration and planting |
+| `npm run test:integration` | `tests/integration/` | Rapier simulations, generated HTML, metadata and the observer's connection to the worker |
+| `npm run test:smoke` | Playwright and Node | Startup, parallel downloads, redirects, missing assets, fallback pages and tool loading |
+| `npm run test:bdd` | Cucumber and Playwright | Executable reader and player scenarios in `tests/bdd/*.feature` |
+| `npm run test:browser` | Browser suites in sequence | Smoke tests, Cucumber and all project pads on desktop and mobile |
+| `npm run test:all` | Local CI checks | Runs the Node suites, type-checks and builds once, checks pages and delivery sizes, then tests that build in a browser |
 | `npm run check:site` | `node scripts/check-site.mjs dist` | Checks the production HTML, metadata, sitemap, crawler access and links |
 | `npm run shot` | `node scripts/shot.mjs` | The screenshot and scripted-drive harness (section 4). Pass its options after `--` |
 
-GitLab runs tests, builds the site, checks crawlability and file sizes, and exercises the project pads on desktop and mobile. See [hosting.md](hosting.md) for local checks and deployment settings.
+See [hosting.md](hosting.md) for the GitLab jobs, local checks and deployment settings.
 
 ### What `vite.config.ts` does
 
@@ -138,8 +146,13 @@ Settings that hold in every mode:
 
 - `base: './'`: the built site uses relative paths, so it works from any folder of a host.
 - `build.target: 'es2022'`.
-- `build.chunkSizeWarningLimit` is raised because the physics package ships its WebAssembly
-  inlined as base64. The game loads that module separately after creating the WebGL renderer.
+- `build.chunkSizeWarningLimit` is set to 6000 kB.
+
+For game visits on browsers exposing WebGL 2, `src/entry.ts` loads Rapier alongside
+`src/main.ts`. The launcher and `Physics.create` share one promise in `src/core/boot.ts`.
+Development and Node tests use the package’s embedded WebAssembly. In production builds,
+`scripts/physics-build.ts` verifies that the embedded bytes match the companion file and
+gives Rapier a hashed `.wasm` URL for streaming initialization. A mismatch fails the build.
 
 Two facts about the build that come from the source, not from `vite.config.ts`:
 
@@ -392,8 +405,9 @@ there come from `src/main.ts` and `src/core/game.ts`:
 - added in `Game.create`: `activities`, `passport`;
 - added and installed in `boot()`, in this order: `ui`, `input`, `sky`, `terrain`, `water`,
   `flight`, the home pack's systems, `rover`, `camera`, `edge`, `lean`, `ring`, `audio`,
-  `ghosts`, `companion`, `mark`, `outfit`, `tour`, and with their parameters `gallery`,
-  `rocketlab`, `lifelab`, `soundlab`;
+  `ghosts`, `companion`, `mark`, `outfit`, `tour`, `route`, `demos`, `album`, `garage`,
+  `studio`, `weather`, `hunt`. The review aids `gallery`, `rocketlab`, `lifelab` and
+  `soundlab` are imported and installed only with their URL parameters.
 - added in `Game.start`: `interactions`, `breakables`, `farcull`.
 
 The camera system is installed under the name `camera`, but its slot in the context is
@@ -597,7 +611,7 @@ with `rocket=<count>` (section 2) for that.
 
 ## 4. The scripts in `scripts/`
 
-Run `npm test` for fast feedback first. The files in `tests/` use `node:test` and Vite's
+Run `npm test` for fast feedback first. The Node suites use `node:test` and Vite's
 `runnerImport` to load the game's TypeScript directly. They exercise activity results,
 ghost recording and replay, Grand Tour routes and saves, focus and activation, vehicle
 tuning, world boundaries, streamed cells and the boot validator. The exhibit tests build
@@ -605,15 +619,32 @@ the real Three.js meshes and query Rapier colliders on flat test ground. Use
 `node --test tests/exhibits.test.mjs` to run that file alone. For placement on the actual
 terrain, use `scripts/exhibits.mjs` with a test server.
 
-Twenty-eight Node scripts drive the game from outside. Three of them are general tools,
-`scripts/shot.mjs` (screenshots and scripted drives), `scripts/perf.mjs` (the performance lap)
-and `scripts/seam.mjs` (the carry round a world's edge). The other twenty-five check one or
-more features against what their code says they do. Every one of them launches a REAL browser
-(headless Google Chrome through `playwright-core`), opens a page of a running server, waits
-for `window.__zemanister.ready` and then works through `window.__zemanister`. None of them
-starts a server: start one first.
+### Browser suites
 
-**The rule of this project: one browser and one test server at a time.** Run one script,
+`scripts/browser-tests.mjs` builds the production site, serves it on a temporary loopback
+port and closes the preview on exit. The smoke tests and Cucumber scenarios each get a
+fresh browser context. Returning visits within a scenario share storage. Unexpected page
+errors and game system failures fail the test. Use `--built` only with a current `dist/`.
+
+```sh
+npm run test:bdd -- --tags '@game and @saves'
+npm run test:bdd -- --built --tags '@portfolio and @nojs'
+npm run test:smoke -- --built
+```
+
+Add reader or player journeys to the corresponding `.feature` file. Define new steps in
+the matching `.steps.mjs` module and import any new modules from `tests/bdd/steps.mjs`.
+The `@mobile` tag selects a 390 × 844 touch viewport and `@nojs` disables page scripts.
+The high quality photo scenario checks the exported PNG's native dimensions and samples
+its colors to detect blank frames. It allows GPU differences.
+
+### Standalone scripts
+
+For individual checks such as `scripts/shot.mjs` (screenshots and scripted drives),
+`scripts/perf.mjs` (the performance lap) and `scripts/seam.mjs` (world edges), start a
+test server first. These scripts use headless Chrome and the game's debug API.
+
+**Run one browser and one test server at a time.** Run one script,
 wait for it to end, then run the next. The scripts measure frame time and JavaScript time,
 and a second browser or a busy machine distorts both (the headers say "Run it alone"). Use a
 test server of its own (`OUTPOST_PORT=5181 npm run dev:test`), never the server somebody is
@@ -1316,6 +1347,11 @@ behaviour. **All tools** returns to the menu. Escape backs out one level. Each t
 registers with `registerTool(ctx, tool)` after UI creation. Its `mount` builds the controls
 and can return a function to release listeners and timers on close or when switching
 tools. Call the removal function returned by `registerTool` when disposing the system.
+
+The album, garage and studio read saved state at boot. Their panels and styles load on
+first use. Return the cleanup from `options.load(import(...), mount)` so a late download
+cannot overwrite another tool after the visitor closes the panel or switches tools.
+Project demos also load on demand through `src/ui/projectDemos.ts`.
 
 A pad can keep its primary interaction and offer a second action with
 `secondary: { label, activate }`. To open a particular tool, emit `ui:tool` with

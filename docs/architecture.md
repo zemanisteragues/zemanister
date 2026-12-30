@@ -62,7 +62,7 @@ There are three ways from one world to another, and a fourth between two of them
 
 Places on the worlds show the owner's portfolio (projects, skills, experience, contact), one chapter about the owner per world, and a college application. Round them are activities with records and medals and the ghosts of the visitor's best runs, a passport with one stamp per world (the stamps earn the rover its paints and fittings), a Grand Tour timed over every world, a generated score under each world's sound, seeds the visitor plants that grow between visits, a photo mode, a view from the rover's own seat, and a companion creature that travels with the rover. Everything the 3D world says is also available as the page view.
 
-Every model, texture and sound is made in code. The game runs locally. The optional metrics endpoint is described in [hosting.md](hosting.md). Dynamic imports bring in world packs as needed and the project demos the first time a visitor opens one. The review labs behind `?lifelab`, `?soundlab` and `?streamlab` load the same way. The browser's `localStorage` keeps progress and preferences (see [data-model.md](data-model.md)), including the rover setup, the visitor's music loop and the photos they choose to keep.
+Every model, texture and sound is made in code. The game runs locally. The optional metrics endpoint is described in [hosting.md](hosting.md). Dynamic imports bring in world packs as needed and the project demos, journal, garage and studio panels when opened. The review aids behind `?gallery`, `?rocketlab`, `?lifelab`, `?soundlab` and `?streamlab` load the same way. The browser's `localStorage` keeps progress and preferences (see [data-model.md](data-model.md)), including the rover setup, the visitor's music loop and the photos they choose to keep.
 
 ### The stack
 
@@ -71,7 +71,7 @@ Every model, texture and sound is made in code. The game runs locally. The optio
 | Language | TypeScript, `strict`, checked but not emitted (`noEmit`), module resolution `bundler`, target ES2022 | `tsconfig.json` |
 | Build and dev server | Vite | `scripts/site.config.ts`, `vite.config.ts`, the scripts in `package.json` |
 | 3D rendering | three.js (the `three` package) on WebGL | `src/core/game.ts`, `src/render` |
-| Physics | Rapier, the `@dimforge/rapier3d-compat` package: its WebAssembly is inlined in a separately cached physics module | `src/core/physics.ts` |
+| Physics | Rapier (`@dimforge/rapier3d-compat`). The production build serves its WebAssembly as a separate asset | `src/core/boot.ts`, `src/core/physics.ts`, `scripts/physics-build.ts` |
 | Fonts | Two variable fonts bundled through `@fontsource-variable/space-grotesk` and `@fontsource-variable/jetbrains-mono`, so no font is fetched from another host | `src/entry.ts`, `src/main.ts`, `FONTS` in `src/config.ts` |
 | Audio | The Web Audio API; every sound is synthesised, there are no audio files | `src/audio` |
 | Interface | Plain DOM elements and CSS, no framework | `src/ui`, helpers in `src/ui/dom.ts` |
@@ -260,9 +260,9 @@ This section says what is created, and in what order. The timing of it (what the
 
 ### The boot sequence
 
-`index.html` paints the start screen and `src/entry.ts` imports `src/main.ts`, whose `boot()` function does everything else. The diagram shows its steps in order; an arrow means "then".
+`index.html` paints the start screen. For game visits, `src/entry.ts` starts loading Rapier when the browser exposes WebGL 2 and imports `src/main.ts` in parallel. The diagram follows `boot()` from there.
 
-One thing happens before `boot()`: the migration of storage names. The first import of `src/main.ts` is `src/core/migrate.ts`, which runs as it is loaded, before anything has read the browser's storage. It moves every value a visitor's browser saved under the project's old `outpost.` names to the same name beginning with `zemanister.`, which is what the code reads now, unless something is already kept there, and takes the old name away. It goes through `localStorage` and `sessionStorage`, and it never throws: where storage is forbidden nothing is moved, and a value that could not be moved stays under its old name. What is kept under which key is in [data-model.md](data-model.md), section 4.
+Storage names are migrated before `boot()`. The first import of `src/main.ts` is `src/core/migrate.ts`, which runs as it is loaded, before anything has read the browser's storage. It moves every value a visitor's browser saved under the project's old `outpost.` names to the same name beginning with `zemanister.`, which is what the code reads now, unless something is already kept there, and takes the old name away. It goes through `localStorage` and `sessionStorage`, and it never throws: where storage is forbidden nothing is moved, and a value that could not be moved stays under its old name. What is kept under which key is in [data-model.md](data-model.md), section 4.
 
 ```mermaid
 flowchart TD
@@ -270,18 +270,21 @@ flowchart TD
   bm["src/core/migrate.ts runs, as the first import"]
   b2["boot() finds the canvas and reads the URL parameters"]
   b3["adoptCollegeLink(params)"]
-  b4["Game.create(canvas, params)"]
+  renderer["Game.createRenderer(canvas)"]
+  b4["Game.create(renderer, params)"]
+  ground["prepareHomeTerrain(renderer)"]
+  joined["Game created and Moon terrain prepared"]
   bfail["showUnsupported, the page view stands in"]
   b5["game.add of the interface, createUI(ctx)"]
   b6["Wait for the fonts"]
   fonts["loadFonts()"]
   b7["game.setTotalSteps, then install input, sky, terrain, water"]
+  pipeline["Install the render pipeline<br/>Start shader compilation where parallel linking is available"]
   b7f["install flight, handed the two ships, the space,<br/>the pad effects and the factory of the rover's own flight"]
   b8["game.home(MOON_PACK)"]
   b9["install rover, camera, edge, lean, ring, audio"]
-  b9f["install ghosts, companion, mark, outfit, tour"]
+  b9f["install ghosts, companion, mark, outfit, tour<br/>then register tools"]
   b10["Review aids, only when their URL parameter is present"]
-  b11["game.setPipeline(createPostFX(ctx))"]
   b12["startAt, only with a zone parameter or on the college link"]
   b13["game.start() adds interactions, breakables, farcull and starts the loop"]
   b14["First frames drawn, then the ready event"]
@@ -289,20 +292,26 @@ flowchart TD
   b1 --> bm
   bm --> b2
   b2 --> b3
-  b3 --> b4
+  b3 --> renderer
+  renderer --> b4
+  renderer --> ground
+  renderer -->|"throws"| bfail
+  ground -->|"fails"| bfail
+  ground --> joined
   b3 --> fonts
   fonts --> b6
   b4 -->|"throws"| bfail
-  b4 --> b5
+  b4 --> joined
+  joined --> b5
   b5 --> b6
   b6 --> b7
-  b7 --> b7f
+  b7 --> pipeline
+  pipeline --> b7f
   b7f --> b8
   b8 --> b9
   b9 --> b9f
   b9f --> b10
-  b10 --> b11
-  b11 --> b12
+  b10 --> b12
   b12 --> b13
   b13 --> b14
   b14 --> b15
@@ -311,12 +320,12 @@ flowchart TD
 Step by step:
 
 1. **The college link.** `adoptCollegeLink` (`src/core/college.ts`) looks for `?for=college` or the fragment `#college` and, if it finds either, writes it into the parameters the game is created with. Unless the address already has a `rocket` parameter it also sets that one to the full count of the Moon lander's sections, so the visit starts with the lander complete: only then does the Mars ship stand on the pad of the world the rover is put on, and an unfinished lander would leave the reader with an empty pad. It runs before the game is made because the game reads those parameters. Nothing is stored: from then on `isCollegeVisit(ctx.params)` is how anyone asks.
-2. **`Game.create`** (`src/core/game.ts`) makes the renderer, the scene, the camera, the physics world and the core services, and assembles the game context. Its own order is the next diagram. If it throws (no WebGL, the physics engine failed to load), `boot()` calls `showUnsupported` from `src/ui/index.ts`, which removes the loading shell and shows the page view with a notice. Nothing else is built.
+2. **Renderer, game and terrain.** `Game.createRenderer(canvas)` installs the bend and creates the WebGL renderer. Then `Game.create(renderer, params)` assembles the context while `prepareHomeTerrain(renderer)` builds the Moon’s height grid, paint and tiles. `Physics.create` awaits the shared `loadEngine()` promise. If renderer creation, game creation or terrain preparation fails, `boot()` calls `showUnsupported` in `src/ui/index.ts` to show the written page with a notice.
 3. **The interface first.** `createUI(ctx)` is added before any world system so that it can show loading progress. For that reason nothing in `src/ui` may touch a slot that is filled later (`ctx.input`, `ctx.sky`, `ctx.terrain`, `ctx.water`, `ctx.flight`, `ctx.rover`, `ctx.cameraRig`, `ctx.audio`) before the `ready` event; the rule is written on `GameContext` in `src/types.ts`.
 4. **Fonts.** `loadFonts()` starts alongside game creation, overlapping the physics download and initialization. World installation waits for the bundled fonts (with a time limit) because text inside the world is drawn onto canvases.
 5. **The installs.** `game.setTotalSteps` tells the loading card how many steps will follow, and then the systems are installed one at a time (the table below).
-6. **The home pack.** `game.home(MOON_PACK)` builds the Moon's pack at the point in the update order where every world's systems belong.
-7. **The post chain.** `createPostFX(ctx)` (`src/render/postfx.ts`) returns the `RenderPipeline` the game draws through. If it throws, the game draws straight to the canvas.
+6. **The post chain.** After water and before flight, `boot` installs the pipeline from `createPostFX(ctx)`. With `KHR_parallel_shader_compile`, it starts compiling sky, terrain and water shaders while the ships and places are built. If pipeline creation fails, the game draws straight to the canvas.
+7. **The home pack.** After flight, `game.home(MOON_PACK)` builds the Moon's pack at the point in the update order where every world's systems belong.
 8. **Test hooks.** `?zone=` with the id of a zone (and the college link, which names the zone `COLLEGE_ZONE`) starts the visit at another place: `startAt` loads that place's world, builds the place and the dressing round it, and teleports the rover, all behind the loading card. `?cam` pins the camera and `?mute` silences the visit. The full list of URL parameters is in [development.md](development.md).
 9. **`game.start()`** adds the last three systems and starts the frame loop with `requestAnimationFrame`.
 
@@ -329,9 +338,9 @@ flowchart TD
   c1["EventBus for GameEvents"]
   c2["Flags from the browser and the URL<br/>isTouch, reducedMotion, debug"]
   c3["Quality, the tier and its settings"]
-  c4["installBend(), before any shader is compiled"]
-  c5["WebGLRenderer, Scene, PerspectiveCamera"]
-  c6["Physics.create, which awaits RAPIER.init()"]
+  c4["Apply the quality tier to the renderer’s shadows"]
+  c5["Scene and PerspectiveCamera"]
+  c6["Physics.create awaits loadEngine()"]
   c7["Interactions"]
   c8["createActivities, registers ALL_ACTIVITIES"]
   c9["createWorlds, one empty group per world in the scene"]
@@ -370,7 +379,7 @@ Points that are easy to miss:
 
 `Game.install(name, label, factory, options)` is how a system joins the game behind the loading card. It:
 
-1. emits `load:progress` with the fraction of steps done and the `label`, and waits for a paint if the last one is older than `PAINT_EVERY` (so the loading card repaints on a slow machine without costing a frame per step on a fast one);
+1. emits `load:progress` with the fraction of steps done and the `label`, and yields for input and paint after `PAINT_EVERY` (so the loading card repaints on a slow machine without costing a frame per step on a fast one);
 2. skips the step if `?skip=` names it (never for a system that fills a context slot);
 3. calls the factory with the context (or, for a review aid that belongs to one world, with that world's context);
 4. writes the result into its context slot, if it has one, and for the terrain also tells the physics where the ground is (`physics.setGround`);
@@ -390,7 +399,7 @@ The loading card is part of the `#boot` shell in `index.html`, adopted by `src/u
 | --- | --- | --- | --- | --- |
 | 1 | `input` | Wiring the controls | `createInput` | `ctx.input` |
 | 2 | `sky` | Lighting the sky | `createSky` | `ctx.sky` |
-| 3 | `terrain` | Shaping the regolith | `createTerrain` | `ctx.terrain` |
+| 3 | `terrain` | Shaping the regolith | `createTerrain(ctx, ground)` | `ctx.terrain` |
 | 4 | `water` | Filling the lake | `createWater` | `ctx.water` |
 | 5 | `flight` | Fuelling the ships | `createFlight`, handed a `FlightKit` | `ctx.flight` |
 | then | the home pack | the pack's own labels | `MOON_PACK.build` | none |
@@ -420,9 +429,9 @@ The order is not arbitrary. A factory may rely only on what was installed before
 
 What each of the systems without a context slot does is in [section 4](#4-the-game-context-systems-and-events).
 
-The home pack (`src/worlds/moon/pack.ts`) installs the scatter, the bug hunt, the Moon's life and the Moon's meteor showers for the whole world, and declares each of the Moon's twelve places as a site. Its step count is `2 + BUGHUNT_STEPS + LIFE_STEPS + PLACES.length`.
+The home pack (`src/worlds/moon/pack.ts`) installs the scatter, the bug hunt, the Moon's life, its meteor showers and the prototype bay for the whole world, and declares each of the Moon's twelve places as a site. Its step count is `3 + BUGHUNT_STEPS + LIFE_STEPS + PLACES.length`.
 
-Four review aids may follow, each only when its URL parameter is present: `gallery`, `rocketlab`, `lifelab` and `soundlab` (the last two are fetched by a dynamic import, so no ordinary visit carries them).
+For each of `gallery`, `rocketlab`, `lifelab` and `soundlab`, `boot()` imports and installs the review aid only when its URL parameter is present.
 
 ### The first frame, `ready` and `start`
 
@@ -442,8 +451,9 @@ The two columns below are separate lists; the rows do not pair up.
 | The interface | What fills free ground by cell (plants, roaming beings, the dress kit's rock fields): built round the rover, on every world. The Moon's plants are streamed too; its own rocks and road furniture are the scatter, built at start |
 | The sky, the Moon's ground, the water service | The audio graph: nothing exists before the start gesture. The score's voices: each when it first sounds |
 | The Moon lander, whole (its cabin is part of its hull) | The Mars ship: its outside when the lander's last section is stacked (or at boot, if the visit starts with the lander complete), its rooms when the rover first goes aboard |
-| The Moon's pack: scatter, bug hunt, life, meteor showers, and all twelve places (every one is `eager`) | The buffers of the post chain: made on the first frame that needs them |
+| The Moon's pack: scatter, bug hunt, life, meteor showers, and all twelve places (every one is `eager`) | Post chain buffers, allocated when first needed for shader compilation or drawing |
 | The rover, camera rig, edge, lean, ring, audio system, companion, and the systems of the ghosts, the mark, the outfit and the tour | What those systems draw: a ghost when a kept run's world is shown or its countdown begins, the tour's ring of lights when a tour is first armed, the globes and the string of satellites of a trip when a trip first needs them |
+| Tool registration, saved rover setup, album and studio state | Project demos and the journal, garage and studio panels, loaded on first use |
 | | The Moon's settlement and the bug hunt's bugs: sites built in the background |
 
 ### Where to look
@@ -451,7 +461,8 @@ The two columns below are separate lists; the rows do not pair up.
 - `index.html` (the `#boot` shell)
 - `src/core/migrate.ts` (the move of old storage names)
 - `src/main.ts` (`boot`, `loadFonts`, `startAt`; the comment in `boot` lists the URL parameters and who reads each)
-- `src/core/game.ts` (`Game.create`, `install`, `add`, `home`, `start`, `frame`)
+- `src/core/boot.ts` (shared Rapier initialization), `src/world/terrain.ts` (`prepareHomeTerrain`)
+- `src/core/game.ts` (`Game.createRenderer`, `Game.create`, `install`, `add`, `home`, `start`, `frame`)
 - `src/core/college.ts` (`adoptCollegeLink`, `COLLEGE_ZONE`)
 - `src/ui/start.ts` (the loading card), `src/ui/index.ts` (`showUnsupported`, `onReady`, `onStart`)
 - `src/worlds/moon/pack.ts` (the home pack)
@@ -467,7 +478,7 @@ The two columns below are separate lists; the rows do not pair up.
 | Member | Type | Who creates and owns it |
 | --- | --- | --- |
 | `canvas` | `HTMLCanvasElement` | `index.html`; found by `src/main.ts` |
-| `renderer` | `THREE.WebGLRenderer` | `Game.create` |
+| `renderer` | `THREE.WebGLRenderer` | `Game.createRenderer` |
 | `scene` | `THREE.Scene` | `Game.create`. For a system built by a pack this is the world's own group standing in for the scene (see [section 6](#6-worlds-data-packs-loading-and-streaming)) |
 | `camera` | `THREE.PerspectiveCamera` | `Game.create` makes it; the camera rig moves it |
 | `events` | `EventBus<GameEvents>` | `Game.create` |
@@ -959,7 +970,7 @@ What fills free ground (plants, roaming beings, rock fields, pebbles) is never b
 | Companion | `src/world/companion.ts`, `src/world/companion/` | The creature that travels with the rover |
 | The prop kit | `src/world/props.ts`, `src/world/materials.ts`, `src/world/text.ts`, `src/world/breakage.ts` | The builders, materials and text every place is made from |
 
-**Terrain.** `createTerrain` owns the ground of every world and answers three questions for any point: `heightAt`, `normalAt` and `surfaceAt`. They answer for the world the point belongs to, built or not; over a world whose ground is not built they say `NO_GROUND`, straight up and `'void'`. A ground is raised from its `WorldDef` the first time `ensure` is called, in slices of a few milliseconds with a breath between them. There are three kinds. A `'field'` is one height grid (`src/world/terrain/field.ts`) that feeds three things which must agree to the centimetre: the drawn tiles (`src/world/terrain/surface.ts`), the Rapier heightfield and the lookup. Its layers are applied in a fixed order: plain and landforms, craters, level zone discs, basins, graded roads, the rim, and last the fresh craters kept from earlier visits. `'platforms'` are decks declared as data (`src/world/terrain/platforms.ts`): exact shapes with their own colliders, lookups and a plain default slab each, so a world is drivable before its art exists. `'custom'` is ground a pack supplies itself (`TerrainApi.provide`). The Wheel uses it: a strip is neither a disc on a square grid nor a set of level decks, so its pack lays its own height grid, collider and floor and hands the lookups over (`src/worlds/wheel/pack/ground.ts`). Everything is seeded (`src/world/terrain/noise.ts`), so the same world comes out on every device. `src/world/roads.ts` holds the smoothed road centre-lines that the terrain, the scatter and the map all read, so they agree on where the roads are.
+**Terrain.** `createTerrain` owns the ground of every world and answers three questions for any point: `heightAt`, `normalAt` and `surfaceAt`. They answer for the world the point belongs to, built or not; over a world whose ground is not built they say `NO_GROUND`, straight up and `'void'`. At boot, `prepareHomeTerrain` builds the Moon’s field and surface in slices with a 12 ms budget, yielding to the browser between slices. The terrain install attaches the collider and tiles and uploads the textures. Other field and platform worlds are raised from their `WorldDef` on the first `ensure` call, with `ctx.stream.breath()` between slices. There are three kinds. A `'field'` is one height grid (`src/world/terrain/field.ts`) that feeds three things which must agree to the centimetre: the drawn tiles (`src/world/terrain/surface.ts`), the Rapier heightfield and the lookup. Its layers are applied in a fixed order: plain and landforms, craters, level zone discs, basins, graded roads, the rim, and last the fresh craters kept from earlier visits. `'platforms'` are decks declared as data (`src/world/terrain/platforms.ts`): exact shapes with their own colliders, lookups and a plain default slab each, so a world is drivable before its art exists. `'custom'` is ground a pack supplies itself (`TerrainApi.provide`). The Wheel uses it: a strip is neither a disc on a square grid nor a set of level decks, so its pack lays its own height grid, collider and floor and hands the lookups over (`src/worlds/wheel/pack/ground.ts`). Everything is seeded (`src/world/terrain/noise.ts`), so the same world comes out on every device. `src/world/roads.ts` holds the smoothed road centre-lines that the terrain, the scatter and the map all read, so they agree on where the roads are.
 
 A field can also be dug while the game runs. Where a world's ground data says `craters.fresh`, its ground has a `dig` (`TerrainWorldApi.dig`): the height grid, the Rapier heightfield, the drawn tiles and the paint change together inside that one call, in a fixed step, so that a meteor's crater is real ground the rover drives into. The one collider stays and is given a new shape, because a collider swapped for another would leave the wheels' rays without ground for a step. Two files make the dig possible:
 
@@ -1099,7 +1110,7 @@ The chain is built on first use, so a device that never enables bloom never allo
 
 ### Compiling before showing
 
-The first draw of a shader program stalls the frame. `src/render/prewarm.ts` compiles programs before anything is drawn with them, under the very conditions of a frame (the scene's own lights and fog, and the target the scene is really drawn into), because three.js keys a program on those conditions. The pipeline uses it in two places: the scene warmer compiles the whole scene, hidden things included, with the first frame and after a change of tier; and `RenderPipeline.prewarm` is what the world loader calls for a world or a site before it shows.
+The first draw of a shader program stalls the frame. `src/render/prewarm.ts` compiles programs before anything is drawn with them, under the very conditions of a frame (the scene's own lights and fog, and the target the scene is really drawn into), because three.js keys a program on those conditions. On browsers with `KHR_parallel_shader_compile`, boot calls `RenderPipeline.prewarm` after water and continues immediately with flight. The scene warmer still compiles the whole scene, hidden things included, with the first frame and after a change of tier. The world loader calls `prewarm` for each new world or site before it shows.
 
 ### Quality tiers
 
@@ -1690,7 +1701,7 @@ flowchart TD
 | Planted panel | `src/ui/mark.ts` | In the passport: what the visitor has planted on the worlds. Read-only |
 | Checklist | `src/ui/checklist.ts` | On the college link: the HUD's marker (fed by `ui:checklist`), a row in the pause menu, and the page view's list |
 | Photo mode | `src/ui/photo.ts` | The world stands still and the HUD makes way. **Save** hands over a full-size PNG. **Keep in album** passes the frame to the journal |
-| Travel journal | `src/ui/album.ts`, `src/ui/albumPrint.ts` | Checks mission subjects against the camera frame, keeps a smaller image per world and draws postcards and a journal for export |
+| Travel journal | `src/ui/album.ts`, `src/ui/albumPanel.ts`, `src/ui/albumPrint.ts` | Checks mission subjects against the camera frame, keeps a smaller image per world and draws postcards and a journal for export |
 | Readout | `src/ui/readout.ts` | A small standing panel fed by `ui:readout` every frame; it goes by itself when it is not fed |
 | Toasts | `src/ui/toasts.ts` | The zone banner, the weak-signal warning, short notices |
 | Activity HUD | `src/ui/activity.ts` | Countdown numerals, the run panel and the result, from the `activity:*` events |

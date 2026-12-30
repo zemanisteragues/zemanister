@@ -86,7 +86,7 @@ There are six carriers. The tables name one of them for every flow.
 | Context | The object handed to every factory (`GameContext`): the renderer, the scene, the event bus, the core services, the content, the state flags and one slot per shared system. |
 | World | One of thirteen small grounds in the one scene, each round its own centre. Which world a point is on is a fact about its position (`worldAt` in `src/worlds/index.ts`). |
 | World data | The always-loaded description of a world (`WorldDef`, `src/contract/world.ts`): ground, sky, sound, feel, words, places, activities. |
-| World pack | A world's code (`WorldPack` in `src/types.ts`): fetched by dynamic import the first time the visitor goes there. Only the home world's is in the first bundle. |
+| World pack | A world's code (`WorldPack` in `src/types.ts`). The home pack loads with `src/main.ts`. Other packs load by dynamic import on demand. |
 | Zone | A named disc on a world (`ZoneDef`): a place. The zone a world's landing pad stands in is its port (`WorldDef.port`); a ship stands on the pad (`WorldDef.pad`). |
 | Site | A place as the loader sees it: declared by a pack with `host.site`, built when it is needed, asleep while the rover is far (`SiteDef` and `SiteHandle` in `src/contract/stream.ts`). |
 | Stream, cell, layer | The stream builds what fills free ground (plants, beings, rocks) by square cell round the rover and releases it behind. A layer is one kind of such dressing on one world (`StreamLayer`). |
@@ -203,7 +203,7 @@ flowchart LR
     E2_gpu -->|"picture"| E1
     E2_audio -->|"sound"| E1
     E3 -->|"content values, at build time"| P0
-    E4 -->|"index.html, the main bundle, font files, the code of a world on first arrival"| P0
+    E4 -->|"index.html, game modules, physics, fonts, tools and world packs on demand"| P0
 ```
 
 | # | From | To | Data | Carried by |
@@ -222,10 +222,10 @@ flowchart LR
 | 0.12 | Storage | Zemanister | Saved settings and progress | `localStorage.getItem`, by the keepers in the table below. Before any of them reads, `src/core/migrate.ts` has moved every value saved under the project's first prefix to its `zemanister.` name |
 | 0.13 | Zemanister | Storage | Settings and progress to keep | `localStorage.setItem`, by the same keepers |
 | 0.14 | Zemanister | Audio output | Synthesised sound (there are no audio files) | The Web Audio graph (`AudioGraph`, `src/audio/graph.ts`), built on the start gesture by `unlock()` in `src/audio/audio.ts` |
-| 0.15 | Zemanister | GPU | Draw calls, programs, buffers, textures | The `THREE.WebGLRenderer` made in `Game.create` (`src/core/game.ts`); each frame through `RenderPipeline.render` (`src/render/postfx.ts`) or `renderer.render` |
+| 0.15 | Zemanister | GPU | Draw calls, programs, buffers, textures | The `THREE.WebGLRenderer` made in `Game.createRenderer` (`src/core/game.ts`); each frame through `RenderPipeline.render` (`src/render/postfx.ts`) or `renderer.render` |
 | 0.16 | Owner | Zemanister | The content | `CONTENT` in `src/content.ts`, typed `PortfolioContent`; bundled at build time. `createUI` also writes the page's title and description from it (`content.site`) |
-| 0.17 | Static host | Zemanister | `index.html`, the main bundle, font files | The launcher `src/entry.ts` imports the two fonts from the `@fontsource-variable` packages and loads `src/main.ts` for game visits |
-| 0.18 | Static host | Zemanister | A world's code, on first arrival | The importers in `WORLD_PACKS` (`src/worlds/index.ts`), one dynamic import per world but the home world, called by `fetchPack` in `src/core/worlds.ts` |
+| 0.17 | Static host | Zemanister | `index.html`, game modules, physics and fonts | For game visits, `src/entry.ts` imports `src/main.ts` and starts `loadEngine()` when the browser exposes WebGL 2. Production builds serve Rapier’s WebAssembly as a separate asset. The fonts come from the `@fontsource-variable` packages |
+| 0.18 | Static host | Zemanister | World packs and tool panels on first use | `fetchPack` loads worlds beyond the Moon through `WORLD_PACKS`. The project demos, journal, garage and studio panels use dynamic imports in `src/ui/` |
 | 0.19 | Zemanister | Browser | A wish to be asked before the page is left | A `beforeunload` listener, set by `setGuard` in `src/core/tour.ts` from the second stop of a Grand Tour until its clock stops (see 4.13) |
 
 What is kept in the browser (flows 0.12 and 0.13). The shapes are in [data model](data-model.md).
@@ -277,11 +277,11 @@ What the context diagram makes plain:
 
 ### Where to look
 
-- `src/main.ts`: `boot`, the one entry point.
+- `src/entry.ts` launches the game through `boot` in `src/main.ts` and starts physics through `src/core/boot.ts`.
 - `src/core/migrate.ts`: what moves the keys of older visits to their present names.
 - `index.html`: the canvas `#scene`, the interface root `#ui`, the loading shell `#boot`.
 - `src/content.ts`: the owner's side.
-- `src/worlds/index.ts`: `WORLD_PACKS`, the only code fetched after the first bundle in an ordinary visit.
+- `src/worlds/index.ts` lists world pack imports in `WORLD_PACKS`. Tool registration and panel loading are in `src/ui/`.
 
 ---
 
@@ -699,7 +699,7 @@ flowchart TD
     E1["E1 Visitor"]
 
     P1_1("1.1 Read the address")
-    P1_2("1.2 Create the game and its context")
+    P1_2("1.2 Create the game and prepare the Moon’s terrain")
     P1_3("1.3 Install the shared systems")
     P1_4("1.4 Build the home world's pack")
     P1_5("1.5 Apply the start hooks")
@@ -714,7 +714,8 @@ flowchart TD
     D6[("D6 Browser storage")]
     D7[("D7 Update order")]
 
-    E4 -->|"index.html with the loading shell, the main bundle, fonts"| P1_1
+    E4 -->|"index.html with the loading shell, game modules, fonts"| P1_1
+    E4 -->|"Rapier and WebAssembly"| P1_2
     E2_url -->|"query string and fragment"| P1_1
     P1_1 -->|"canvas, parameters with the college link adopted"| P1_2
     D6 -->|"stored tier, worlds landed on, records"| P1_2
@@ -724,7 +725,7 @@ flowchart TD
     P1_2 -->|"all flags false"| D5
     P1_2 -->|"activities and passport, first in the order"| D7
     P1_2 -->|"the context, or the reason it could not start"| P12
-    P1_2 -->|"game and context"| P1_3
+    P1_2 -->|"game, context, prepared Moon grid and tiles"| P1_3
     P1_3 -->|"sky, ground, water, the two ships, rover, companion, camera pose"| D3
     P1_3 -->|"one entry per system"| D7
     P1_3 -->|"progress and label"| P12
@@ -746,23 +747,23 @@ flowchart TD
     P1_6 -->|"started"| D5
 ```
 
-Files. `boot`, `loadFonts` and `startAt` are in `src/main.ts`; `Game.create`, `add`,
-`install`, `home`, `start`, `frame` and `bind` are the class `Game` in `src/core/game.ts`;
+`src/main.ts` contains `boot`, `loadFonts` and `startAt`. The `Game` class in `src/core/game.ts`
+provides `createRenderer`, `create`, `add`, `install`, `home`, `start`, `frame` and `bind`.
 `requestStart` and `onReady` are in `src/ui/index.ts`.
 
 | # | From | To | Data | Carried by |
 | --- | --- | --- | --- | --- |
-| a1 | Static host | 1.1 | The page, the bundle, the fonts | `src/entry.ts` imports `src/main.ts`, whose first import, `src/core/migrate.ts`, moves what an earlier visit saved under the project's first prefix; `loadFonts` there waits for the faces named in `FONTS` (`src/config.ts`), with a timeout |
+| a1 | Static host | 1.1 and 1.2 | Page, game modules, fonts and physics | `src/entry.ts` starts Rapier alongside the game on WebGL 2 browsers. `src/main.ts` imports `src/core/migrate.ts` first to move earlier storage keys. `boot` starts `loadFonts` before creating the renderer and waits for the fonts or a timeout before installing systems |
 | a2 | Address bar | 1.1 | Query string, fragment | `new URLSearchParams(window.location.search)`; `adoptCollegeLink(params)` (`src/core/college.ts`) turns the college link into the parameters `for` and `rocket` |
-| a3 | 1.1 | 1.2 | Canvas and parameters | `Game.create(canvas, params)` (`src/core/game.ts`) |
+| a3 | 1.1 | 1.2 | Canvas and parameters | `Game.createRenderer(canvas)` supplies the renderer to both `Game.create(renderer, params)` and `prepareHomeTerrain(renderer)`, which run in parallel |
 | a4 | D6 | 1.2 | Stored tier; worlds landed on; records | `new Quality(events, params, isTouch)`; `readUnlocked` in `createWorlds`; `readStore` in `createActivities` |
 | a5 | D2 | 1.2 | World list; every activity | `createWorlds` makes one group per entry of `WORLD_LIST`; `activities.register(def)` for each of `ALL_ACTIVITIES`; `checkWorlds()` on a dev server or with `?debug` |
 | a6 | D1 | 1.2 | The content | `content: CONTENT` in the context object |
-| a7 | 1.2 | D3 | Renderer, scene, camera, physics world, world groups | `THREE.WebGLRenderer`, `THREE.Scene`, `Physics.create(scene, events)`, `createWorlds(scene, events, params)`; `installBend()` runs before the renderer is made (see 4.9) |
+| a7 | 1.2 | D3 | Renderer, scene, camera, physics world, world groups | `Game.createRenderer` calls `installBend()` before creating the WebGL renderer (see 4.9). `Game.create` builds the scene and camera, awaits `Physics.create(scene, events)` using the shared engine promise and calls `createWorlds(scene, events, params)` |
 | a8 | 1.2 | D5 | The flags | `state: { started: false, paused: false, inputLocked: false, zone: null, cinematic: false, transit: false, photo: false, inspecting: false }` |
 | a9 | 1.2 | D7 | The first two systems | `game.add('activities', activities)`, `game.add('passport', createPassport(ctx))` |
 | a10 | 1.2 | 12.0 | The context | `game.add('ui', createUI(ctx))` in `src/main.ts`: the interface is built first so that it can show progress |
-| a11 | 1.2 | 12.0 | Why the 3D world could not start | When `Game.create` throws, `boot` hands the error's message to `showUnsupported` (`src/ui/index.ts`): the page view alone, from `CONTENT`, and no game |
+| a11 | 1.2 | 12.0 | Why the 3D world could not start | If renderer creation, game creation or terrain preparation fails, `boot` passes the error to `showUnsupported` in `src/ui/index.ts` to show the written page with a notice |
 | a12 | 1.3 | D3 and D7 | Each shared system, and its slot on the context | `game.install(name, label, factory, options)` in `boot`, under the names `input`, `sky`, `terrain`, `water`, `flight`, then `rover`, `camera`, `edge`, `lean`, `ring`, `audio`, `ghosts`, `companion`, `mark`, `outfit`, `tour`. For eight of them the fourth argument names a slot of the context, which the system then fills: `ctx.input`, `ctx.sky`, `ctx.terrain`, `ctx.water`, `ctx.flight`, `ctx.rover`, `ctx.cameraRig`, `ctx.audio`. The flight is handed its parts as a kit (`FlightKit`, `src/contract/ship.ts`): `makeLander`, `makeLiner`, `createSpace`, `createPadEffects` and `createSolo`. Not all of them draw anything: the input, the edge, the lean, the ring, the audio and the outfit add nothing to the scene, and the ghosts and the tour nothing until a kept run or an armed tour needs it |
 | a13 | 1.3 and 1.4 | 12.0 | Progress 0 to 1 and a label | `'load:progress'`, shown by `start.setProgress` (`src/ui/start.ts`); the total is set by `game.setTotalSteps` from the number of installs and `MOON_PACK.steps` |
 | a14 | 1.3 | 1.4 | The context, at the right place in the order | `game.home(MOON_PACK)`, which calls `worlds.home(pack)` (`src/core/worlds.ts`) |
@@ -771,7 +772,7 @@ Files. `boot`, `loadFonts` and `startAt` are in `src/main.ts`; `Game.create`, `a
 | a17 | Address bar | 1.5 | `zone`, `cam`, `mute`; the college link | `params.get('zone')`, `params.get('cam')`, `params.has('mute')` in `boot` |
 | a18 | 1.5 | 4.0 | The world and the place to start at | `startAt` in `src/main.ts`: `ctx.worlds.load`, `ctx.worlds.site(id)?.ensure()`, `ctx.stream.warm`, then `ctx.rover.teleport` |
 | a19 | 1.5 | D3 | The camera pinned for a test | `ctx.cameraRig.setDebugView({ yaw, pitch, distance })`. The parameter `mute` goes to the audio instead (`ctx.audio.setMuted(true)`, see 4.8); that flow is not drawn here |
-| a20 | 1.3 | D3 | The post-processing chain | `game.setPipeline(createPostFX(ctx))` (`src/render/postfx.ts`) |
+| a20 | 1.3 | D3 | The post-processing chain | After water, `boot` passes the result of `createPostFX(ctx)` to `game.setPipeline`. With `KHR_parallel_shader_compile`, `pipeline.prewarm(ctx.scene)` starts shader compilation while flight and the home pack are built. The first frame still warms the full scene |
 | a21 | 1.5 | 1.6 | The loop starts | `game.start()`: adds `interactions`, `breakables` and `farcull` at the end of the order, then `requestAnimationFrame(this.frame)` |
 | a22 | 1.6 | 12.0 | The world is built and drawn | `'load:progress'` at 1, then `'ready'`, once the first few frames have been rendered; `onReady` in `src/ui/index.ts` offers the Start button |
 | a23 | Visitor | 12.0 | The start gesture | The Start button or Enter or Space; `requestStart` emits `'start'`. With `?autostart` the game emits it itself |
@@ -784,9 +785,12 @@ Notes.
   that block (`place` in `src/core/game.ts`).
 - A factory that throws is logged, recorded in `game.failures` and skipped: one broken module
   does not blank the page.
-- With the review parameters `gallery`, `rocketlab`, `lifelab` and `soundlab`, `boot` installs
-  one more system each; `lifelab` and `soundlab` are fetched by a dynamic import. They are
-  described in [development](development.md).
+- `prepareHomeTerrain` in `src/world/terrain.ts` yields to the browser between slices.
+  The terrain install takes the prepared Moon field and surface, attaches the collider
+  and tiles, and uploads the textures.
+- After the tour, `boot` registers the tools. Each review parameter (`gallery`, `rocketlab`,
+  `lifelab`, `soundlab`) triggers a dynamic import and one more install. See
+  [development](development.md).
 
 ### 4.2 (b) One frame
 
@@ -2004,7 +2008,7 @@ Files. `10.2` is `createEdge` in `src/core/edge.ts`, `10.3` `createLean` in
 
 | # | From | To | Data | Carried by |
 | --- | --- | --- | --- | --- |
-| i1 | D11 and 10.6 | D3 | The bend, in three's shader library | `installBend()` in `src/render/bend.ts`, called in `Game.create` before the renderer exists: `BEND_PARS` is appended to the `common` chunk, `project_vertex` projects through `zemanisterBent` and the sprite shader through `zemanisterBentAt`, and every material type's uniform table gets `BEND_UNIFORM`. The types listed in `UNBENT` are left out: the depth and distance materials (shadows are cast by the world as it stands) and the screen-filling background ones. The depth type reads a second array instead, `BEND_SHADOW` (see i18) |
+| i1 | D11 and 10.6 | D3 | The bend, in three's shader library | `installBend()` in `src/render/bend.ts`, called in `Game.createRenderer` before the renderer exists: `BEND_PARS` is appended to the `common` chunk, `project_vertex` projects through `zemanisterBent` and the sprite shader through `zemanisterBentAt`, and every material type's uniform table gets `BEND_UNIFORM`. The types listed in `UNBENT` are left out: the depth and distance materials (shadows are cast by the world as it stands) and the screen-filling background ones. The depth type reads a second array instead, `BEND_SHADOW` (see i18) |
 | i2 | D2 | 10.2 | Centre, radius, fall | `edgeFall(shown)` (`src/contract/edge.ts`); `null` for a world with no such edge |
 | i3 | 4.0 | 10.2 | The world in the picture; whether a trip is in the air | `ctx.worlds.shown`, `ctx.worlds.current`: during a trip the two differ, and with none on show (open space) nothing is bent at all. `ctx.worlds.travelling`: the weight is 0 from wheels up to wheels down |
 | i4 | 3.0 | 10.2 | Rover position; put away | `ctx.rover.position`, `ctx.rover.stowed` |
@@ -2688,7 +2692,7 @@ shower's code having a hand in it.
 
 | Diagram | Files |
 | --- | --- |
-| (a) Start-up | `src/main.ts`, `src/core/game.ts` (`Game.create`, `install`, `home`, `start`), `src/ui/start.ts`, `src/core/college.ts` |
+| (a) Start-up | `src/entry.ts`, `src/main.ts`, `src/core/boot.ts`, `src/world/terrain.ts`, `src/core/game.ts` (`Game.createRenderer`, `Game.create`, `install`, `home`, `start`), `src/ui/start.ts`, `src/core/college.ts` |
 | (b) One frame | `src/core/game.ts` (`frame`, `fixedStep`, `updateAll`), `src/input/input.ts`, `src/vehicle/rover.ts`, `src/core/physics.ts`, `src/core/camera.ts`, `src/core/camera/seat.ts`, `src/core/farcull.ts`, `src/render/postfx.ts`, `src/ui/hud.ts` |
 | (c) Worlds and stream | `src/core/worlds.ts`, `src/core/stream.ts`, `src/contract/stream.ts`, `src/world/terrain.ts`, `src/render/prewarm.ts`, `src/worlds/index.ts`, `src/worlds/moon/pack.ts` |
 | (d) An interaction | `src/core/interactions.ts`, `src/ui/card.ts`, `src/ui/page.ts`, `src/contract/words.ts`, `src/world/dress/boards.ts`, `src/world/props.ts`, `src/world/text.ts`, `src/world/zones/projects.ts` |

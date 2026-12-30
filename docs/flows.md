@@ -24,7 +24,7 @@ Tuning numbers change often, so this document names the constant and its file in
 | Fixed step | One step of the simulation, always `CONFIG.physics.fixedDt` seconds long (`src/config.ts`). |
 | Frame | One call of the browser's `requestAnimationFrame`: zero or more fixed steps, one update, one draw. |
 | World | One of the thirteen worlds. `ctx.worlds.current` is the world the rover is on; `ctx.worlds.shown` is the world that is drawn, or null in the open space of a trip. They differ only during a trip between worlds. |
-| Pack | A world's code (`WorldPack`), fetched the first time the visitor goes there. The home world's pack is part of the first bundle. |
+| Pack | A world's code (`WorldPack`). The home pack loads with `src/main.ts`. Other packs load on demand. |
 | Zone, place | A named disc on a world (`ZoneDef`). `ctx.state.zone` is the zone the rover is in. |
 | Port | The zone where a world's pad stands (`WorldDef.port`). A ship stands on the pad and the launch plate lies beside it. |
 | Site | A place as the loader sees it: declared by its pack, built when it is needed, asleep while the rover is far (`SiteDef`, `SiteHandle` in `src/contract/stream.ts`). |
@@ -80,12 +80,21 @@ sequenceDiagram
   participant Game as Game
   participant UI as Interface
   participant World as Systems and home pack
-  Page->>Main: bundle runs, loading card already painted
+  Page->>Page: entry.ts starts loadEngine() when WebGL 2 is available
+  Page->>Main: import main.ts with the loading card already painted
   Main->>Main: migrate moves what was kept under the old names
   Main->>Main: adoptCollegeLink(params)
   Main->>Main: begin loadFonts()
-  Main->>Game: Game.create(canvas, params)
-  Game-->>Main: renderer, scene, physics, services, context
+  Main->>Game: Game.createRenderer(canvas)
+  Game-->>Main: renderer
+  par create the game
+    Main->>Game: Game.create(renderer, params)
+    Game->>Game: Physics.create awaits the shared engine promise
+    Game-->>Main: scene, physics, services, context
+  and prepare the Moon
+    Main->>World: prepareHomeTerrain(renderer)
+    World-->>Main: field and surface
+  end
   Main->>UI: createUI(ctx)
   UI->>Page: adopt the loading card
   Main->>Main: await fonts
@@ -93,14 +102,22 @@ sequenceDiagram
     Main->>Game: game.install(name, label, factory)
     Game->>UI: load progress (share done, label)
     Game->>World: factory(ctx)
+    opt after water and before flight
+      Main->>Game: game.setPipeline(pipeline)
+      opt KHR_parallel_shader_compile available
+        Main->>Game: start pipeline.prewarm(ctx.scene) without waiting
+      end
+    end
+    opt after flight and before rover
+      Main->>Game: game.home(MOON_PACK)
+    end
   end
-  Main->>Game: game.home(MOON_PACK) between flight and rover
-  Main->>Game: game.setPipeline(createPostFX(ctx))
+  Main->>Game: register tools after the tour
   opt a zone parameter or the college link
     Main->>World: startAt loads that world and builds the place
   end
   Main->>Game: game.start()
-  Game->>Game: first frames drawn
+  Game->>Game: warm the full scene and draw the first frames
   Game->>UI: ready
   UI->>Page: Start button offered
   Page->>UI: click, Enter or Space
@@ -111,12 +128,12 @@ Step by step, in `src/main.ts`:
 
 1. The file's first import is `src/core/migrate.ts`, which runs as it is loaded, before anything reads the browser's storage: every value kept under a key that begins with `outpost.` is moved to the same key beginning with `zemanister.`, unless something is already kept there. It never throws.
 2. `adoptCollegeLink(params)` reads the address before the game exists (see "The college link" below).
-3. `Game.create` (`src/core/game.ts`) makes the event bus and the `Quality` service, installs the bend every material is drawn with (`installBend` in `src/render/bend.ts`), and makes the renderer, the scene, the camera, the physics, the interactions, the activities (every world's are registered from `ALL_ACTIVITIES`), the worlds service, the breakables and the stream, and puts them in the context. It adds the first two systems, `activities` and `passport`. If `Game.create` throws (the 3D renderer or the physics engine could not start), `boot` calls `showUnsupported` (`src/ui/index.ts`): the page view is shown in place of the world, with the reason.
+3. `Game.createRenderer` installs the bend and creates the WebGL renderer. Then `Game.create` builds the context, including the scene, camera, physics and core services, and adds `activities` and `passport`. In parallel, `prepareHomeTerrain` builds the Moon’s grid and tiles in short slices. If any of these steps fails, `showUnsupported` opens the written page with the reason.
 4. `game.add('ui', createUI(ctx))`. The interface must not touch the rover, the camera, the input or the audio before `'ready'`: they do not exist yet.
-5. `loadFonts()` waits for the bundled fonts (with a time limit), because in-world text is drawn to canvases.
-6. The shared systems are installed in a fixed order: `input`, `sky`, `terrain`, `water`, `flight`, then the home world's pack (`game.home(MOON_PACK)`), then `rover`, `camera`, `edge`, `lean`, `ring`, `audio`, `ghosts`, `companion`, `mark`, `outfit`, `tour`. Each `game.install` emits `'load:progress'` and waits for a paint when the last one is older than `PAINT_EVERY`, so the card repaints on a slow machine. A factory that throws is logged, its name goes into `game.failures`, and the boot goes on without it.
-7. The flight's factory is handed everything it flies, made in the same call (`FlightKit` in `src/contract/ship.ts`): the Moon lander (`makeLander`), the Mars ship (`makeLiner`), the space between the worlds (`createSpace`), the smoke and dust of a pad (`createPadEffects`) and the factory of the rover's own flight (`createSolo`). The lander is built whole at boot; nothing of the Mars ship is built by the call.
-8. `game.setPipeline(createPostFX(ctx))` installs the post-processing chain (`src/render/postfx.ts`).
+5. `boot` waits for the font loads started before renderer creation, with a timeout, because in-world text is drawn to canvases.
+6. The shared systems are installed in a fixed order: `input`, `sky`, `terrain`, `water`, `flight`, then the home world's pack (`game.home(MOON_PACK)`), then `rover`, `camera`, `edge`, `lean`, `ring`, `audio`, `ghosts`, `companion`, `mark`, `outfit`, `tour`. Each `game.install` emits `'load:progress'` and yields for input and paint after `PAINT_EVERY`, so the card repaints on a slow machine. A factory that throws is logged, its name goes into `game.failures`, and the boot goes on without it.
+7. After water, `boot` creates the pipeline with `createPostFX(ctx)` and calls `game.setPipeline(pipeline)`. With `KHR_parallel_shader_compile`, the browser can link the sky, water and terrain shaders while the game builds the ships and places. The first frame still warms the complete scene.
+8. The flight's factory is handed everything it flies, made in the same call (`FlightKit` in `src/contract/ship.ts`): the Moon lander (`makeLander`), the Mars ship (`makeLiner`), the space between the worlds (`createSpace`), the smoke and dust of a pad (`createPadEffects`) and the factory of the rover's own flight (`createSolo`). The lander is built whole at boot; nothing of the Mars ship is built by the call.
 9. The start-up parameters that `boot` reads itself are applied: the start zone (`?zone`, or the college link's), `?cam` and `?mute` (table below).
 10. `game.start()` adds the last three systems (`interactions`, `breakables`, `farcull`) and starts the frame loop.
 11. After its first few frames, which compile the shaders, the game sets `ready`, emits `'load:progress'` with the label `Ready`, then `'ready'`.
@@ -237,9 +254,9 @@ The list is built once, at boot, and both `fixedUpdate` and `update` walk it in 
 | --- | --- | --- | --- |
 | 1 | `activities` | `Game.create` | A run's clock has ticked before the places read it in their own step. |
 | 2 | `passport` | `Game.create` | It reads where the rover stood at the end of the last frame. |
-| 3 | `ui` | `boot` | Created before the world, to show the loading progress. |
+| 3 | `ui` | `boot` | Adopt the loading card before the system installs begin. |
 | 4 | `input` | `boot` | Before the rover: a dialog that locked the input must not leave one more step of throttle. |
-| 5 to 7 | `sky`, `terrain`, `water` | `boot` | A factory may rely only on what was installed before it. |
+| 5 to 7 | `sky`, `terrain`, `water` | `boot` | Terrain attaches the prepared tiles and collider and uploads the textures. |
 | 8 | `flight` | `boot` | Before the places, which ask it how far the lander is built, and before the rover: what a ship, a lift or a burn does to the rover is done before the rover's own step. It belongs to no world. |
 | 9 | the worlds' block | `game.home`, then `place` for each loaded world | The home pack's systems, then those of every world loaded later, each world's in the order its pack named them. |
 | 10 | `rover` | `boot` | After the worlds' block: a place's step and update come before the rover's. |
@@ -253,10 +270,11 @@ The list is built once, at boot, and both `fixedUpdate` and `update` walk it in 
 | 18 | `mark` | `boot` | After the rover it watches, the audio it plays through and the companion that cheers a planting. |
 | 19 | `outfit` | `boot` | After the rover it dresses. |
 | 20 | `tour` | `boot` | After the rover it watches and the audio it sounds through. |
-| 21 | review aids | `boot`, only with their URL parameters | |
-| 22 | `interactions` | `game.start` | After the rover and the places. |
-| 23 | `breakables` | `game.start` | Looks ahead of the rover for the step about to run. |
-| 24 | `farcull` | `game.start` | Last: it reads the camera where the rig has just put it. |
+| 21 | `route`, `demos`, `album`, `garage`, `studio`, `weather`, `hunt` | `boot` | Register the tools. Project demos and the journal, garage and studio panels load when opened. |
+| 22 | review aids | `boot` | Imported only with their URL parameters. |
+| 23 | `interactions` | `game.start` | After the rover and the places. |
+| 24 | `breakables` | `game.start` | Looks ahead of the rover for the step about to run. |
+| 25 | `farcull` | `game.start` | Last: it reads the camera where the rig has just put it. |
 
 The flight is one entry that steps several things in a fixed order of its own (`fixedUpdate` in `src/world/flight/index.ts`): first the net (the rover is found, and a trip puts one that is outside its ship back on a deck), then the trip, the push on a rover aboard, the two ships' own steps (lifts, what lies loose) and the rover's own flight. Each part runs in a `try` of its own.
 

@@ -10,7 +10,9 @@ loading the game. Game flags and college links keep the in-game reader.
 
 Use the npm scripts so Vite loads `scripts/site.config.ts`. The site config extends the
 game config, generates the static pages and sitemap, and fills in the home page metadata.
-Run the following from the repository root with Node 22.12 or newer.
+Run the following from the repository root with Node 22.12+ on the 22.x line, 24.x
+or 26+. With Chrome installed, `npm ci` followed by `npm run test:all` runs the entire
+sequence including browser tests. For just the Node and build checks, run
 
 ```sh
 npm ci
@@ -25,7 +27,19 @@ sitemap coverage, links, fragment targets, draft visibility, and gzip size limit
 `npm run check:site -- --external` separately to check the public destinations. Redirects,
 blocked requests and timeouts need individual review.
 
-For local browser tests start one production preview with
+After a build, `npm run test:browser -- --built` starts its own preview and runs the
+startup smoke tests, Cucumber scenarios and desktop and mobile project pad checks
+in sequence. The demo tests also cover the written site with scripting off, the legacy
+redirect and a missing URL. GitLab's `browser-smoke` job runs against the build artifact.
+To use the same browser option locally, run
+
+```sh
+./node_modules/.bin/playwright-core install --only-shell chromium
+npm run test:browser -- --built --bundled
+```
+
+See [development.md](development.md#browser-suites) for focused runs and Cucumber tags.
+To run the standalone scripts by hand instead, start one production preview with
 `npm run preview -- --host 127.0.0.1 --port 5191 --strictPort`.
 In another terminal run the following in order, then stop the preview.
 
@@ -35,15 +49,21 @@ node scripts/demos.mjs --url 'http://127.0.0.1:5191/?q=low' --mobile --reduced
 node scripts/tools.mjs --url http://127.0.0.1:5191/ --only route --quality low --recruiter
 ```
 
-The demo tests also check the written site with scripting off, the legacy redirect
-and a missing URL. GitLab runs both demo tests with its own headless Chromium.
-
 After stopping the preview, run `npm run check:vitals` to repeat three cold homepage
 visits in Chrome. This command starts and closes its own loopback server. It serves
 Brotli-compressed files and simulates a 390 × 844 phone with 3× CPU slowdown,
 4 Mbps download and 80 ms latency. Compare LCP, the time until Start is visible,
 Start tap latency and the slowest input across Start, Pause, Tools and the tour menu.
 Use `npm run check:vitals -- --dist path/to/another/build --runs 5` to compare a saved build.
+
+For a driving check, run `npm run check:vitals -- --drive --warm --runs 5`. Each pair
+uses a fresh browser context for the first visit and reuses its HTTP cache for the second.
+All times start at navigation except the input durations. `readyMs` records when the
+running game reveals Start. The test taps the visible button and presses W at
+`throttleAtMs`. It records `driveMs` when the rover has moved at least 10 cm with
+positive throttle. This includes the test's time to activate the controls. To measure
+desktop separately, add `--desktop` for a 1440 × 900 viewport, 40 Mbps download,
+20 ms latency and native CPU speed. Compare medians within the same profile.
 
 ## Editing
 
@@ -69,7 +89,8 @@ Use `npm run check:vitals -- --dist path/to/another/build --runs 5` to compare a
    and [redirect rules](https://developers.cloudflare.com/pages/configuration/redirects/) in the output.
    Other platforms need equivalent host and path rules. Redirect `/play` and `/play/` to `/`,
    and `/portfolio.html` to `/portfolio/`. Preserve query strings.
-3. Revalidate HTML on each visit, enable Brotli for scripts and styles, and cache only
+3. Revalidate HTML on each visit. Serve the physics binary as `application/wasm` for
+   streaming compilation. Enable Brotli for WebAssembly, scripts and styles, and cache
    fingerprinted files in `/assets/` as immutable for one year. Send `X-Robots-Tag: noindex`
    for the PDF so the web résumé is the search destination. Verify delivery after publication
    with `node scripts/delivery.mjs --url https://vimanyusharma.com/`.
