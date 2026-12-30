@@ -589,7 +589,11 @@ export function distanceOutside(zones: readonly Disc[]): (x: number, z: number) 
   return (x, z) => {
     let nearest = Infinity;
     for (const zone of zones) {
-      nearest = Math.min(nearest, Math.hypot(x - zone.x, z - zone.z) - zone.radius);
+      const dx = x - zone.x;
+      const dz = z - zone.z;
+      const reach = nearest + zone.radius;
+      if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue;
+      nearest = Math.min(nearest, Math.hypot(dx, dz) - zone.radius);
     }
     return nearest;
   };
@@ -1197,14 +1201,17 @@ function* raiseRim(heights: Float32Array, mountain: Float32Array, grid: Grid, sp
 function* levelEdge(heights: Float32Array, grid: Grid, radius: number): Generator<void, void, void> {
   const { verts, half, cellSize } = grid;
   const from = radius + EDGE.blendFrom;
-  const level = radius + EDGE.level;
+  const fromSq = from < 0 ? -1 : from * from;
+  const levelSq = (radius + EDGE.level) ** 2;
   for (let iz = 0; iz < verts; iz++) {
     if ((iz & 31) === 31) yield;
     const z = iz * cellSize - half;
     for (let ix = 0; ix < verts; ix++) {
-      const distance = Math.hypot(ix * cellSize - half, z);
-      if (distance <= from) continue;
-      const keep = distance < level ? 1 - edgeLevel(distance - radius) : 0;
+      // Only the narrow blend around the rim needs an actual distance.
+      const x = ix * cellSize - half;
+      const distanceSq = x * x + z * z;
+      if (distanceSq <= fromSq) continue;
+      const keep = distanceSq < levelSq ? 1 - edgeLevel(Math.hypot(x, z) - radius) : 0;
       // As on a disc: the explicit 0 leaves no -0 and no denormal behind. Level means level.
       const index = iz * verts + ix;
       heights[index] = keep > 0 ? heights[index] * keep : 0;

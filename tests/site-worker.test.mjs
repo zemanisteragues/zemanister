@@ -24,8 +24,8 @@ test('legacy game and portfolio links redirect on the current deployment', async
   }
 });
 
-test('hashed scripts, styles and fonts keep their bytes and metadata with immutable caching', async () => {
-  for (const file of ['main-Ab_cd123.js', 'index-aZ12_3.css', 'space-grotesk-latin-wght-normal-BhU9QXUp.woff2']) {
+test('hashed scripts, WebAssembly, styles and fonts have immutable caching', async () => {
+  for (const file of ['main-Ab_cd123.js', 'rapier_wasm3d_bg-C6GCbKVJ.wasm', 'index-aZ12_3.css', 'space-grotesk-latin-wght-normal-BhU9QXUp.woff2']) {
     const request = new Request(origin + '/assets/' + file);
     const asset = new Response('asset', { headers: { ETag: '"version"', 'Cache-Control': 'no-cache' } });
     const response = await worker.fetch(request, { ASSETS: { fetch(req) {
@@ -35,6 +35,7 @@ test('hashed scripts, styles and fonts keep their bytes and metadata with immuta
     assert.equal(response.status, 200);
     assert.equal(await response.text(), 'asset');
     assert.equal(response.headers.get('etag'), '"version"');
+    if (file.endsWith('.wasm')) assert.equal(response.headers.get('content-type'), 'application/wasm');
     assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
     assert.equal(asset.headers.get('cache-control'), 'no-cache');
   }

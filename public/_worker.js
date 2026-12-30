@@ -44,11 +44,14 @@ export default {
     }
     const asset = await env.ASSETS.fetch(request);
     const pdf = url.pathname === '/Vimanyu-Sharma-Resume.pdf';
-    const versioned = /^\/assets\/[\w.-]+-[\w-]{6,}\.(?:css|js|woff2)$/.test(url.pathname);
+    const versioned = /^\/assets\/[\w.-]+-[\w-]{6,}\.(?:css|js|wasm|woff2)$/.test(url.pathname);
     if (!asset.ok || !(pdf || versioned)) return asset;
     const response = new Response(asset.body, asset);
     if (pdf) response.headers.set('X-Robots-Tag', 'noindex');
-    else response.headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    else {
+      if (url.pathname.endsWith('.wasm')) response.headers.set('Content-Type', 'application/wasm');
+      response.headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    }
     return response;
   },
 };

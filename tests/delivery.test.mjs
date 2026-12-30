@@ -49,6 +49,31 @@ test('the split launcher resolves game JS, CSS and physics under the same asset 
   await assert.rejects(checkDelivery(root, { read: noPhysics }), /Rapier/);
 });
 
+test('parallel physics delivery requires a local, valid streaming binary with the correct MIME type', async () => {
+  const entry = launcher + ';' + script;
+  const wrapper = "new URL('rapier_wasm3d_bg-ABC123.wasm',import.meta.url).href";
+  const wasm = Buffer.from('0061736d01000000', 'hex');
+  const standard = responses({ entry });
+  function fixture(code, binary, mime = 'application/wasm') {
+    return async url => {
+      const result = await standard(url);
+      if (url.pathname.endsWith('rapier-AbC123.js')) result.body = brotliCompressSync(code);
+      if (url.pathname.endsWith('.wasm')) {
+        result.headers['content-type'] = mime;
+        result.body = brotliCompressSync(binary);
+      }
+      return result;
+    };
+  }
+  const files = await checkDelivery(root, { read: fixture(wrapper, wasm) });
+  assert.equal(files.at(-1).name, '/game/assets/rapier_wasm3d_bg-ABC123.wasm');
+  assert.equal(files.at(-1).decoded, wasm.length);
+  await assert.rejects(checkDelivery(root, { read: fixture(wrapper, wasm, 'text/html') }), /Content-Type/);
+  await assert.rejects(checkDelivery(root, { read: fixture(wrapper, 'corrupt') }), /Invalid physics/);
+  const external = wrapper.replace('rapier_', 'https://other.test/rapier_');
+  await assert.rejects(checkDelivery(root, { read: fixture(external, wasm) }), /hashed Rapier WebAssembly/);
+});
+
 test('local budgets cover the launcher, complete game and standalone portfolio separately', async () => {
   const files = {
     'dist/index.html': html,

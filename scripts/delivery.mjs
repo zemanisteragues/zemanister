@@ -49,7 +49,10 @@ export async function checkDelivery(address, { allowFallback = false, read = dow
     const mime = headers['content-type']?.split(';')[0].trim().toLowerCase();
     const encoding = headers['content-encoding']?.toLowerCase() ?? 'identity';
     const cache = (headers['cache-control'] ?? '').toLowerCase().split(',').map(s => s.trim());
-    const types = { html: ['text/html'], js: ['text/javascript', 'application/javascript'], css: ['text/css'] };
+    const types = {
+      html: ['text/html'], js: ['text/javascript', 'application/javascript'],
+      css: ['text/css'], wasm: ['application/wasm'],
+    };
     assert.ok(types[type].includes(mime), `${name} has unexpected Content-Type ${mime}`);
     if (type === 'html') {
       assert.ok(!cache.includes('immutable'), 'HTML must never be immutable');
@@ -93,12 +96,22 @@ async function walkGame(root, check) {
     source = (await check(game, 'js')).toString();
     await check(new URL(styles, entry), 'css');
   }
-  const physics = source.match(/import\(\s*["'`](\.\/rapier-[\w-]{6,}\.js)["'`]/)?.[1];
-  assert.ok(physics, 'Expected a hashed Rapier import in the game script');
-  await check(new URL(physics, game), 'js');
+  // New launchers request the engine alongside main. Older builds started it inside main.
+  const rapier = /import\(\s*["'`](\.\/rapier-[\w-]{6,}\.js)["'`]/;
+  const parallel = launcher.match(rapier)?.[1];
+  const physics = parallel ?? source.match(rapier)?.[1];
+  assert.ok(physics, 'Expected a hashed Rapier import');
+  const wrapper = new URL(physics, parallel ? entry : game);
+  const code = (await check(wrapper, 'js')).toString();
+  const wasm = code.match(/["'`]((?:\.\/)?rapier_wasm3d_bg-[\w-]{6,}\.wasm)["'`]/)?.[1];
+  if (main && parallel) assert.ok(wasm, 'Expected a hashed Rapier WebAssembly file');
+  if (wasm) {
+    const bytes = await check(new URL(wasm, wrapper), 'wasm');
+    assert.ok(WebAssembly.validate(bytes), 'Invalid physics WebAssembly');
+  }
 }
 
-/** The game previously cost 2.65 MB gzip. Allow modest growth while keeping the written route independent. */
+/** Keep the physics binary inside the core game budget and the written route independent. */
 export async function checkBuild(directory, read = readFile) {
   const files = [];
   async function measure(url) {
@@ -116,7 +129,7 @@ export async function checkBuild(directory, read = readFile) {
   await measure(new URL('portfolio/index.html', root));
   const portfolio = files.at(-1).gzip;
   assert.ok(launcher <= 64_000, `HTML and launcher exceed 64 kB gzip (${launcher} bytes)`);
-  assert.ok(game <= 2_800_000, `Core game files exceed 2.8 MB gzip (${game} bytes)`);
+  assert.ok(game <= 2_300_000, `Core game files exceed 2.3 MB gzip (${game} bytes)`);
   assert.ok(portfolio <= 32_000, `Written portfolio exceeds 32 kB gzip (${portfolio} bytes)`);
   return { files, launcher, game, portfolio };
 }

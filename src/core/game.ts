@@ -15,7 +15,8 @@ import { createPassport, passportDebug, passportState } from './passport';
 import { Physics } from './physics';
 import { Quality } from './quality';
 import { createStream, type StreamSystem } from './stream';
-import { createWorlds, nextPaint, type Engine, type Entry, type WorldsSystem } from './worlds';
+import { createWorlds, type Engine, type Entry, type WorldsSystem } from './worlds';
+import { yieldDuringBoot } from './boot';
 import type { Companion } from '../world/companion';
 import { bugSummary } from '../world/zones/bughunt/store';
 import { radioProgress } from '../worlds/jupiter/pack/radio-store';
@@ -59,9 +60,8 @@ const SLOW_FPS = 27;
 const SLOW_FPS_HIGH_TIER = 45;
 const SLOW_SECONDS_BEFORE_STEP_DOWN = 4;
 /**
- * Behind the loading card a step waits for a paint only if the last one is this old,
- * milliseconds: a slow machine still repaints the card after every step, a fast one does not
- * spend a whole frame on a step that took one millisecond.
+ * Give the browser a chance to paint the loading card and handle input after this
+ * much work in milliseconds. Keep short setup steps in the same task.
  */
 const PAINT_EVERY = 24;
 
@@ -139,8 +139,19 @@ export class Game {
     private readonly timer: GpuTimer,
   ) {}
 
-  /** Creates the renderer, scene, camera and physics world. Throws if WebGL is unavailable. */
-  static async create(canvas: HTMLCanvasElement, params: URLSearchParams): Promise<Game> {
+  /** Check WebGL before generating the terrain. Its textures need this renderer's limits. */
+  static createRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
+    // Before the first program is compiled: every material uses one bend uniform.
+    installBend();
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // A frame is several passes: the game resets the counts once a frame, so they add up.
+    renderer.info.autoReset = false;
+    return renderer;
+  }
+
+  static async create(renderer: THREE.WebGLRenderer, params: URLSearchParams): Promise<Game> {
+    const canvas = renderer.domElement;
     const events = new EventBus<GameEvents>();
     const isTouch = window.matchMedia('(pointer: coarse)').matches;
     const reducedMotion =
@@ -148,23 +159,14 @@ export class Game {
     const debug = params.has('debug');
     const quality = new Quality(events, params, isTouch);
 
-    // Before the first program is compiled: every material of the world is bent by one uniform (render/bend).
-    installBend();
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = quality.settings.shadows;
-    // A frame is several passes: the game resets the counts once a frame, so they add up.
-    renderer.info.autoReset = false;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, 1, CONFIG.camera.near, CONFIG.camera.far);
     camera.position.set(0, 12, 24);
     camera.lookAt(0, 0, 0);
 
-    // Load the engine's embedded WebAssembly separately, once the renderer
-    // exists. The page view can still start on a browser without WebGL.
-    const { default: engine } = await import('@dimforge/rapier3d-compat');
-    const physics = await Physics.create(scene, events, engine);
+    const physics = await Physics.create(scene, events);
     if (params.has('physdebug')) physics.enableDebugDraw();
     const interactions = new Interactions();
     const activities = createActivities(events);
@@ -302,10 +304,10 @@ export class Game {
 
   /* ---------------------------------------------------------------- worlds */
 
-  /** A paint, unless the last one is fresh (see PAINT_EVERY). */
+  /** Give the browser a turn once the boot task has used its budget. */
   private async paint(): Promise<void> {
     if (performance.now() - this.lastPaint < PAINT_EVERY) return;
-    await nextPaint();
+    await yieldDuringBoot();
     this.lastPaint = performance.now();
   }
 

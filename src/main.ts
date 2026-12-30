@@ -28,12 +28,10 @@ import { createFlight } from './world/flight';
 import { createSolo } from './world/flight/solo';
 import { makeLiner } from './world/liner';
 import { createMark } from './world/mark';
-import { createPropGallery } from './world/props-gallery';
 import { createPadEffects, makeLander } from './world/rocket';
-import { createRocketLab } from './world/rocket/lab';
 import { createSpace } from './world/space';
 import { createSky } from './world/sky';
-import { createTerrain } from './world/terrain';
+import { createTerrain, prepareHomeTerrain } from './world/terrain';
 import { createWater } from './world/water';
 import MOON_PACK from './worlds/moon/pack';
 import { FONTS, HOME_WORLD, isZoneId, zoneById } from './config';
@@ -63,8 +61,11 @@ async function boot(): Promise<void> {
   // Font downloads can overlap the physics module and its WebAssembly startup.
   const fonts = loadFonts();
   let game: Game;
+  let ground: Awaited<ReturnType<typeof prepareHomeTerrain>>;
   try {
-    game = await Game.create(canvas, params);
+    const renderer = Game.createRenderer(canvas);
+    // The home grid and its meshes do not depend on physics. Only the collider does.
+    [game, ground] = await Promise.all([Game.create(renderer, params), prepareHomeTerrain(renderer)]);
   } catch (err) {
     console.error('[zemanister] could not start the 3D world', err);
     showUnsupported(err instanceof Error ? err.message : String(err));
@@ -83,8 +84,19 @@ async function boot(): Promise<void> {
   game.setTotalSteps(16 + MOON_PACK.steps);
   await game.install('input', 'Wiring the controls', createInput, 'input');
   await game.install('sky', 'Lighting the sky', createSky, 'sky');
-  await game.install('terrain', 'Shaping the regolith', createTerrain, 'terrain');
+  await game.install('terrain', 'Shaping the regolith', ctx => createTerrain(ctx, ground), 'terrain');
   await game.install('water', 'Filling the lake', createWater, 'water');
+  try {
+    const pipeline = createPostFX(ctx);
+    game.setPipeline(pipeline);
+    // The light rig and render target are settled. Let the GPU link sky, water
+    // and terrain programs during construction of the ships and landing sites.
+    // The first frame still warms the complete scene, including hidden objects.
+    if (ctx.renderer.extensions.has('KHR_parallel_shader_compile')) void pipeline.prewarm?.(ctx.scene);
+  } catch (err) {
+    console.error('[zemanister] post-processing failed to initialise', err);
+  }
+
   // The two ships, on whichever pads they stand, and every trip between worlds. Before the places, which ask how far the lander is built; on no world's list.
   await game.install(
     'flight',
@@ -125,8 +137,12 @@ async function boot(): Promise<void> {
   game.add('hunt', createHunt(ctx));
   // Review aids: ?gallery=1 lays out every prop from the kit next to the landing pad;
   // ?rocketlab=1 stands a Moon lander on the moon pad (?rocketlab=mars: on Mars's, which is loaded for it).
-  if (params.has('gallery')) await game.install('gallery', 'Unpacking the prop kit', createPropGallery, home);
+  if (params.has('gallery')) {
+    const { createPropGallery } = await import('./world/props-gallery');
+    await game.install('gallery', 'Unpacking the prop kit', createPropGallery, home);
+  }
   if (params.has('rocketlab')) {
+    const { createRocketLab } = await import('./world/rocket/lab');
     if (params.get('rocketlab') === 'mars') await ctx.worlds.load('mars');
     await game.install('rocketlab', 'Rolling out the lander', createRocketLab);
   }
@@ -141,12 +157,6 @@ async function boot(): Promise<void> {
   if (params.has('soundlab')) {
     const { createSoundLab } = await import('./audio/lab');
     await game.install('soundlab', 'Opening the mixing desk', createSoundLab);
-  }
-
-  try {
-    game.setPipeline(createPostFX(ctx));
-  } catch (err) {
-    console.error('[zemanister] post-processing failed to initialise', err);
   }
 
   // Test hooks: ?zone=projects starts there (a place on another world has that world loaded

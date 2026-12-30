@@ -56,6 +56,7 @@ export function createCraters(seed: number, field: CraterField, layout: CraterLa
 
 /** `createCraters` in pieces: it yields after each bowl is placed, so the work can be spread over frames. */
 export function* placeCraters(seed: number, field: CraterField, layout: CraterLayout): Generator<void, Crater[], void> {
+  if (field.count === 0) return [];
   const random = createRandom(seed);
   const radii: number[] = [];
   for (let i = 0; i < field.count; i++) {
@@ -65,6 +66,7 @@ export function* placeCraters(seed: number, field: CraterField, layout: CraterLa
   radii.sort((a, b) => b - a);
 
   const craters: Crater[] = [];
+  const inTheWay = checkLayout(layout);
   for (const radius of radii) {
     const clear = radius * CLEARANCE;
     const limit = field.radius - 5 - clear;
@@ -73,7 +75,7 @@ export function* placeCraters(seed: number, field: CraterField, layout: CraterLa
       const angle = random() * Math.PI * 2;
       const x = Math.cos(angle) * distance;
       const z = Math.sin(angle) * distance;
-      if (inTheWay(x, z, clear, layout) || crowded(x, z, clear, craters)) continue;
+      if (inTheWay(x, z, clear) || crowded(x, z, clear, craters)) continue;
       const depth = radius * (0.27 - 0.007 * radius) * (0.85 + random() * 0.3);
       craters.push({ x, z, radius, depth, rim: depth * (0.24 + random() * 0.08) });
       break;
@@ -85,17 +87,36 @@ export function* placeCraters(seed: number, field: CraterField, layout: CraterLa
 
 /** The craters of a list that a layout leaves room for, in the same order. */
 export function keepClear(craters: readonly Crater[], layout: CraterLayout): Crater[] {
-  return craters.filter((crater) => !inTheWay(crater.x, crater.z, crater.radius * CLEARANCE, layout));
+  const inTheWay = checkLayout(layout);
+  return craters.filter((crater) => !inTheWay(crater.x, crater.z, crater.radius * CLEARANCE));
 }
 
-function inTheWay(x: number, z: number, clear: number, layout: CraterLayout): boolean {
-  for (const disc of layout.discs) {
-    if (Math.hypot(x - disc.x, z - disc.z) < disc.radius + layout.discMargin + clear) return true;
-  }
-  for (const road of layout.roads) {
-    if (distanceToRoad(road, x, z) < road.width / 2 + layout.roadMargin + clear) return true;
-  }
-  return layout.blocked ? layout.blocked(x, z, clear) : false;
+/** Bound each sampled road once so only nearby candidates need to check every segment. */
+function checkLayout(layout: CraterLayout): (x: number, z: number, clear: number) => boolean {
+  const roads = layout.roads.map((road) => {
+    let x0 = Infinity;
+    let z0 = Infinity;
+    let x1 = -Infinity;
+    let z1 = -Infinity;
+    for (const [x, z] of road.points) {
+      x0 = Math.min(x0, x);
+      z0 = Math.min(z0, z);
+      x1 = Math.max(x1, x);
+      z1 = Math.max(z1, z);
+    }
+    return { road, x0, z0, x1, z1, margin: road.width / 2 + layout.roadMargin };
+  });
+  return (x, z, clear) => {
+    for (const disc of layout.discs) {
+      if (Math.hypot(x - disc.x, z - disc.z) < disc.radius + layout.discMargin + clear) return true;
+    }
+    for (const box of roads) {
+      const reach = box.margin + clear;
+      if (x < box.x0 - reach || x > box.x1 + reach || z < box.z0 - reach || z > box.z1 + reach) continue;
+      if (distanceToRoad(box.road, x, z) < reach) return true;
+    }
+    return layout.blocked ? layout.blocked(x, z, clear) : false;
+  };
 }
 
 function crowded(x: number, z: number, clear: number, craters: readonly Crater[]): boolean {

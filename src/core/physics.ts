@@ -4,6 +4,7 @@ import { CONFIG, worldAt, type WorldDef } from '../config';
 import { EDGE, edgeFall } from '../contract/edge';
 import { RING, ringLength } from '../contract/ring';
 import type { EventBus } from './events';
+import { loadEngine } from './boot';
 import type {
   DynamicHandle,
   DynamicOptions,
@@ -127,9 +128,10 @@ export class Physics implements PhysicsApi {
     this.queue = new rapier.EventQueue(true);
   }
 
-  static async create(scene: THREE.Scene, events: EventBus<GameEvents>, engine: typeof RAPIER): Promise<Physics> {
-    await engine.init();
-    return new Physics(scene, events, engine);
+  static async create(scene: THREE.Scene, events: EventBus<GameEvents>, engine?: typeof RAPIER): Promise<Physics> {
+    // Standalone simulations can supply their own engine without running the launcher.
+    if (engine) await engine.init();
+    return new Physics(scene, events, engine ?? await loadEngine());
   }
 
   /** Tell the physics where the ground is, so loose props pushed under it can be fetched back. */

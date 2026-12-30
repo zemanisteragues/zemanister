@@ -2,6 +2,7 @@
 // for a direct, ordinary page visit. Special links keep their in-game context.
 import '@fontsource-variable/space-grotesk';
 import '@fontsource-variable/jetbrains-mono';
+import { loadEngine } from './core/boot';
 
 const query = new URLSearchParams(location.search);
 const simple = query.get('view') === 'page' && location.hash.toLowerCase() !== '#college' &&
@@ -13,6 +14,9 @@ if (simple && document.querySelector('.boot-nav')) {
   page.hash = location.hash.replace(/^#pg-/, '#').replace(/^#worlds$/, '#stories');
   location.replace(page.href);
 } else {
+  // Start the physics download alongside the world. Game.create awaits the same
+  // promise and shows the written fallback if the browser or network fails.
+  if ('WebGL2RenderingContext' in window) void loadEngine().catch(() => {});
   if (import.meta.env.PROD && import.meta.env.VITE_VITALS_SAMPLE_RATE) {
     void import('./observer').catch(() => {});
   }

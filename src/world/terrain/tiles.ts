@@ -317,6 +317,19 @@ export function createTileCutter(grid: TileGrid, heights: Float32Array): TileCut
   };
 
   const emit = (x: number, z: number, leg: number, upper: boolean): void => {
+    // A single cell has no intermediate grid vertices on any edge. Visit the
+    // same three corners in the same order as the outline below.
+    if (leg === 1) {
+      if (upper) {
+        indices[indexCount++] = vertexAt(x, z + 1);
+        indices[indexCount++] = vertexAt(x + 1, z + 1);
+      } else {
+        indices[indexCount++] = vertexAt(x, z);
+        indices[indexCount++] = vertexAt(x, z + 1);
+      }
+      indices[indexCount++] = vertexAt(x + 1, z);
+      return;
+    }
     count = 0;
     // Counter-clockwise seen from above, like the grid triangles (and so facing up).
     if (upper) {

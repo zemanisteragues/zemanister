@@ -43,6 +43,7 @@
  * emptied with the records ('activity:records'), whichever world's pack is loaded.
  */
 import { retainMap } from '../render/residency';
+import { yieldDuringBoot } from '../core/boot';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type * as THREE from 'three';
 import {
@@ -58,7 +59,7 @@ import {
 } from '../config';
 import { FRESH } from '../contract/meteors';
 import type { Crater } from './terrain/craters';
-import { GLOW_LAVA, NAMED_KINDS, TRACK_RANGE, buildFieldSteps, building as progress, digBowl, finish, type BowlWindow, type Grid } from './terrain/field';
+import { GLOW_LAVA, NAMED_KINDS, TRACK_RANGE, buildFieldSteps, building as progress, digBowl, finish, type BowlWindow, type Grid, type TerrainField } from './terrain/field';
 import { clearFresh, flushFresh, freshDue, noteFresh } from './terrain/fresh';
 import { buildPlatformSteps } from './terrain/platforms';
 import { worldSpec } from './terrain/spec';
@@ -171,17 +172,79 @@ function terrainDetail(quality: GameContext['quality']): THREE.Mesh['onBeforeRen
   };
 }
 
-function* raiseField(ctx: GameContext, world: FieldWorldDef, stats: TerrainBuildStats): Generator<void, Ground, void> {
+const newStats = (world: WorldDef): TerrainBuildStats => ({
+  world: world.id,
+  kind: world.surface,
+  ms: 0,
+  elapsed: 0,
+  slices: 0,
+  longest: 0,
+  longestIn: '',
+  solid: 0,
+  upload: 0,
+  compile: 0,
+  meshes: 0,
+  triangles: 0,
+  colliders: 0,
+  digs: 0,
+  digMs: 0,
+  digTiles: 0,
+  hushed: 0,
+});
+
+interface PreparedField {
+  spec: ReturnType<typeof worldSpec>;
+  field: TerrainField;
+  surface: TerrainSurface;
+}
+
+function* prepareField(world: FieldWorldDef, renderer: THREE.WebGLRenderer): Generator<void, PreparedField, void> {
   const spec = worldSpec(world);
   yield;
   const field = yield* buildFieldSteps(spec.field);
-  let surface: TerrainSurface | null = null;
+  const surface = yield* buildSurfaceSteps(field, spec.look, renderer.capabilities.getMaxAnisotropy(), world.craters.fresh !== undefined);
+  return { spec, field, surface };
+}
+
+function slice<T>(job: Generator<void, T, void>, stats: TerrainBuildStats, budget: number): IteratorResult<void, T> {
+  const from = performance.now();
+  let step = job.next();
+  while (!step.done && performance.now() - from < budget) step = job.next();
+  const took = performance.now() - from;
+  stats.ms += took;
+  stats.slices++;
+  if (took > stats.longest) {
+    stats.longest = took;
+    stats.longestIn = progress.stage;
+  }
+  return step;
+}
+
+/**
+ * Generate the very same home grid and tiles while Rapier streams. No world, collider
+ * or GPU upload until installation. The frame loop isn't running yet, so yield to the
+ * browser directly between slices rather than waiting for the driving stream.
+ */
+export async function prepareHomeTerrain(renderer: THREE.WebGLRenderer) {
+  const world = worldById(HOME_WORLD);
+  if (world.surface !== 'field') return;
+  const stats = newStats(world);
+  const started = performance.now();
+  const job = prepareField(world, renderer);
+  for (;;) {
+    const step = slice(job, stats, 12);
+    if (step.done) return { prepared: step.value, stats, started };
+    await yieldDuringBoot();
+  }
+}
+
+function* raiseField(ctx: GameContext, world: FieldWorldDef, stats: TerrainBuildStats, prepared?: PreparedField): Generator<void, Ground, void> {
+  const { spec, field, surface } = prepared ?? (yield* prepareField(world, ctx.renderer));
   let collider: RAPIER.Collider | null = null;
   let placed = false;
   let kept = false;
   const root = ctx.worlds.root(world.id);
   try {
-    surface = yield* buildSurfaceSteps(field, spec.look, ctx.renderer.capabilities.getMaxAnisotropy(), world.craters.fresh !== undefined);
     yield;
 
     const centerX = world.center[0];
@@ -492,10 +555,8 @@ function* raiseField(ctx: GameContext, world: FieldWorldDef, stats: TerrainBuild
     // with `return`, which runs this and no `catch`), leaves nothing behind: not the tiles,
     // not their maps, not the collider.
     if (!kept) {
-      if (surface) {
-        if (placed) root.remove(surface.object);
-        surface.dispose();
-      }
+      if (placed) root.remove(surface.object);
+      surface.dispose();
       if (collider) ctx.physics.removeStatic(collider);
     }
   }
@@ -568,8 +629,8 @@ function raise(ctx: GameContext, world: WorldDef, stats: TerrainBuildStats): Gen
   throw new Error(`The ground of "${world.id}" is its pack's own: it is handed over with terrain.provide`);
 }
 
-export function createTerrain(ctx: GameContext): TerrainSystem {
-  performance.mark('zemanister:terrain:start');
+export function createTerrain(ctx: GameContext, boot?: Awaited<ReturnType<typeof prepareHomeTerrain>>): TerrainSystem {
+  performance.mark('zemanister:terrain:start', { startTime: boot?.started ?? performance.now() });
 
   const grounds = new Map<WorldId, Ground>();
   /** Builds under way: the promise every caller shares, and the token a release takes away. */
@@ -583,45 +644,32 @@ export function createTerrain(ctx: GameContext): TerrainSystem {
     surfaceAt: () => 'void',
   };
 
-  const newStats = (world: WorldDef): TerrainBuildStats => ({
-    world: world.id,
-    kind: world.surface,
-    ms: 0,
-    elapsed: 0,
-    slices: 0,
-    longest: 0,
-    longestIn: '',
-    solid: 0,
-    upload: 0,
-    compile: 0,
-    meshes: 0,
-    triangles: 0,
-    colliders: 0,
-    digs: 0,
-    digMs: 0,
-    digTiles: 0,
-    hushed: 0,
-  });
   /** Build time, readable from DevTools and from the test harness. */
   const record = (stats: TerrainBuildStats, started: number): void => {
     built.set(stats.world, stats);
     performance.measure(`zemanister:terrain:${stats.world}`, { start: started, duration: stats.ms, detail: { ...stats } });
   };
 
-  // The grounds of the start, each in one go: nothing is on screen yet. The home world is where
+  // Finish the prepared field and attach its collider in the usual order. The home world is where
   // the visit starts: without it there is no game, so its failure is the terrain's. Any other
   // that fails is left out, and its world answers 'void'.
   const atBoot: WorldId[] = [HOME_WORLD, ...BOOT_GROUNDS.filter((world) => world !== HOME_WORLD)];
   for (const id of atBoot) {
     const world = worldById(id);
-    const stats = newStats(world);
+    const stats = id === HOME_WORLD && boot ? boot.stats : newStats(world);
     const started = performance.now();
     try {
-      grounds.set(id, finish(raise(ctx, world, stats)));
-      stats.ms = performance.now() - started;
-      stats.slices = 1;
-      stats.longest = stats.ms;
-      record(stats, started);
+      if (id === HOME_WORLD && boot && world.surface === 'field') {
+        grounds.set(id, finish(raiseField(ctx, world, stats, boot.prepared)));
+        stats.elapsed = performance.now() - boot.started;
+      } else {
+        grounds.set(id, finish(raise(ctx, world, stats)));
+      }
+      const took = performance.now() - started;
+      stats.ms += took;
+      stats.slices++;
+      stats.longest = Math.max(stats.longest, took);
+      record(stats, id === HOME_WORLD && boot ? boot.started : started);
     } catch (err) {
       if (id === HOME_WORLD) throw err;
       console.error(`[zemanister] the ground of "${id}" failed to build`, err);
@@ -661,16 +709,7 @@ export function createTerrain(ctx: GameContext): TerrainSystem {
         job.return(undefined as never);
         throw new Error(`The ground of "${world}" was released while it was being raised`);
       }
-      const from = performance.now();
-      let step = job.next();
-      while (!step.done && performance.now() - from < SLICE_MS) step = job.next();
-      const took = performance.now() - from;
-      stats.ms += took;
-      stats.slices++;
-      if (took > stats.longest) {
-        stats.longest = took;
-        stats.longestIn = progress.stage;
-      }
+      const step = slice(job, stats, SLICE_MS);
       if (step.done) return step.value;
     }
   }

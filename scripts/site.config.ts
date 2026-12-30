@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig, mergeConfig, type Connect } from 'vite';
 import base from '../vite.config.ts';
+import { physicsBuild } from './physics-build.ts';
 import { CONTENT } from '../src/content.ts';
 import { ownerHtml, siteHead, sitemap } from './site.mjs';
 import { staticPages } from './portfolio.mjs';
@@ -26,7 +27,7 @@ const directoryRedirect: Connect.NextHandleFunction = (req, res, next) => {
 
 export default mergeConfig(base, defineConfig({
   appType: 'mpa',
-  plugins: [{
+  plugins: [physicsBuild(), {
     name: 'portfolio-html',
     configResolved(config) {
       verification = config.env.VITE_GOOGLE_SITE_VERIFICATION || '';

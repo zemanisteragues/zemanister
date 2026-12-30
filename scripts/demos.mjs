@@ -53,6 +53,8 @@ try {
     return z?.ready && z.ctx.state.started && z.ctx.interactions.all.some((i) => i.id === 'projects-dwll');
   });
   const projects = await page.evaluate(() => window.__zemanister.ctx.content.projects);
+  const hasBinary = await page.evaluate(() => performance.getEntriesByType('resource')
+    .some(r => new URL(r.name).pathname.endsWith('.wasm')));
   assert.ok(projects.some((p) => p.id === 'dwll') && projects.length > 1);
   assert.equal(new Set(projects.map((p) => p.id)).size, projects.length, 'Duplicate project IDs');
   const tools = page.locator('#tools');
@@ -148,9 +150,23 @@ try {
   await page.waitForURL(new URL('portfolio/?utm_source=smoke#contact', root).href);
   assert.equal(await page.locator('#projects article').count(), projects.length);
   const gameAssets = await page.evaluate(() => performance.getEntriesByType('resource')
-    .filter(r => /\/(?:rapier|main)-[\w-]+\.js/.test(r.name)).map(r => r.name));
+    .filter(r => /\/(?:rapier|main)-[\w-]+\.js|\.wasm(?:$|\?)/.test(r.name)).map(r => r.name));
   assert.deepEqual(gameAssets, []);
   await page.close();
+
+  // Development uses the embedded engine. On a production build, losing the
+  // separate binary must still leave the written portfolio usable.
+  if (hasBinary && !values.mobile) {
+    const offline = await browser.newPage();
+    offline.on('pageerror', error => failures.push(error.message));
+    await offline.route('**/*.wasm', route => route.abort());
+    await offline.goto(root.href);
+    await offline.getByText('The 3D world could not start', { exact: false }).waitFor();
+    assert.equal(await offline.locator('#pg-projects .pg-project').count(), projects.length);
+    assert.ok(await offline.locator('#pg-contact a[href^="mailto:"]').count());
+    assert.deepEqual(failures, []);
+    await offline.close();
+  }
 
   const reader = await browser.newPage({ javaScriptEnabled: false, viewport: values.mobile
     ? { width: 390, height: 844 } : { width: 1280, height: 720 } });

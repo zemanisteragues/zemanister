@@ -43,6 +43,45 @@ function compare(geometry) {
   return (2 * full - end) / 3;
 }
 
+test('single-cell triangles keep the heightfield diagonal and vertex order', () => {
+  // Alternating heights keep adjacent cells from merging into a larger plane.
+  const grid = { cells: 48, verts: 49, size: 48, cellSize: 1, rimEnd: 48, edge: null };
+  const heights = Float32Array.from({ length: grid.verts ** 2 }, (_, i) => i % 2);
+  const cutter = createTileCutter(grid, heights);
+  const build = cutter.all();
+  let step = build.next();
+  while (!step.done) step = build.next();
+  const [tile] = step.value;
+  const p = tile.getAttribute('position');
+  const indices = tile.index.array;
+  assert.equal(p.count, grid.verts ** 2);
+  assert.equal(indices.length, grid.cells ** 2 * 6);
+  for (let k = 0; k < indices.length; k += 3) {
+    const [a, b, c] = indices.subarray(k, k + 3);
+    const ab = [p.getX(b) - p.getX(a), p.getZ(b) - p.getZ(a)];
+    const ac = [p.getX(c) - p.getX(a), p.getZ(c) - p.getZ(a)];
+    assert.deepEqual([ab, ac], ab[0] === 0 ? [[0, 1], [1, 0]] : [[1, 0], [1, -1]]);
+  }
+  tile.dispose();
+  cutter.release();
+});
+
+test('crater placement matches full distance checks along a road with a bend', async () => {
+  const { module: { createCraters, keepClear } } = await runnerImport('./src/world/terrain/craters.ts', { configFile: false });
+  const road = { width: 4, points: [[-50, 0], [0, 0], [0, 50]] };
+  const layout = { roads: [road], roadMargin: 3, discs: [], discMargin: 0 };
+  const field = { radius: 70, count: 50, minRadius: 1, maxRadius: 6 };
+  // Independently measure the distance to each of the two axis-aligned segments.
+  const blocked = (x, z, clear) => Math.min(
+    Math.hypot(x - Math.max(-50, Math.min(0, x)), z),
+    Math.hypot(x, z - Math.max(0, Math.min(50, z))),
+  ) < 5 + clear;
+  const direct = { ...layout, roads: [], blocked };
+  assert.deepEqual(createCraters(121, field, layout), createCraters(121, field, direct));
+  const bowls = createCraters(121, field, { ...layout, roads: [] });
+  assert.deepEqual(keepClear(bowls, layout), keepClear(bowls, direct));
+});
+
 test('distant lunar terrain saves triangles with identical tile boundaries before and after a dig', () => {
   const grid = { cells: 384, verts: 385, size: 660, cellSize: 660 / 384, rimEnd: 308, edge: { radius: 252, fall: 4 } };
   const heights = new Float32Array(grid.verts ** 2);
