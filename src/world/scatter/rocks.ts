@@ -21,7 +21,7 @@ import { rockMaterial } from '../rockSurface';
 import { createNoise2D } from '../terrain/noise';
 import type { DynamicHandle, GameContext } from '../../types';
 import { createRubble } from './rubble';
-import { Bin, TAU, ZONE_MARGIN, createRandom, groundQuaternion, instanced, meshesOf, range, settlementGap, type Random, type Site } from './shared';
+import { Bin, TAU, ZONE_MARGIN, circleGap, createRandom, groundQuaternion, instanced, meshesOf, range, settlementGap, type Random, type Site } from './shared';
 import { PILE_REACH, type Stones } from './stones';
 import { sampleTrack, type Fork, type Track } from './wayfinding';
 
@@ -103,6 +103,14 @@ interface Obstacle {
   radius: number;
 }
 
+/** Most rock pairs are nowhere near each other. Keep the exact test inside the bounding square. */
+function within(x: number, z: number, other: { x: number; z: number }, reach: number): boolean {
+  const dx = x - other.x;
+  if (Math.abs(dx) > reach) return false;
+  const dz = z - other.z;
+  return Math.abs(dz) <= reach && Math.hypot(dx, dz) < reach;
+}
+
 interface Loose {
   handle: DynamicHandle;
   width: number;
@@ -171,10 +179,9 @@ export function createRocks(
   };
 
   const obstacleGap = (x: number, z: number, radius: number): number => {
-    let nearest = site.claimGap(x, z, radius);
+    let nearest = site.claimGap(x, z, radius, PASSAGE);
     for (const fork of forks) nearest = Math.min(nearest, Math.hypot(x - fork.x, z - fork.z) - (FORK_BERTH - PASSAGE) - radius);
-    for (const other of obstacles) nearest = Math.min(nearest, Math.hypot(x - other.x, z - other.z) - other.radius - radius);
-    return nearest;
+    return circleGap(obstacles, x, z, radius, nearest);
   };
 
   /* ---------------------------------------------------------- solid rocks */
@@ -203,7 +210,7 @@ export function createRocks(
         // Tallest in the middle of each arc, so a garden has a shape and not just a row.
         const crest = 1 - Math.abs(angle - centre) / (span / 2 + 1e-3);
         const size = range(random, BOULDER_MIN, 1.1) + crest * 0.45;
-        if (!open(x, z, size, ROAD_BERTH) || site.claimGap(x, z, size) < 3 || forks.some((fork) => Math.hypot(x - fork.x, z - fork.z) < FORK_BERTH)) continue;
+        if (!open(x, z, size, ROAD_BERTH) || site.claimGap(x, z, size) < 3 || forks.some((fork) => within(x, z, fork, FORK_BERTH))) continue;
         stones.boulder(x, z, size, Math.floor(random() * stones.shapes), random);
         obstacles.push({ x, z, radius: size * 1.1 });
       }
@@ -222,7 +229,7 @@ export function createRocks(
     if (random() > company(x, z) + 0.15) continue;
     if (!open(x, z, reach, PILE_BERTH) || site.craterT(x, z) < 1.75) continue;
     if (obstacleGap(x, z, reach) < PASSAGE) continue;
-    if (pileSpots.some((other) => Math.hypot(x - other.x, z - other.z) < 42)) continue;
+    if (pileSpots.some((other) => within(x, z, other, 42))) continue;
     stones.pile(x, z, size, n, random);
     obstacles.push({ x, z, radius: reach });
     pileSpots.push({ x, z, radius: reach });
@@ -265,9 +272,9 @@ export function createRocks(
   const rubbleOk = (x: number, z: number, size: number): boolean => {
     // A pebble reaches a little further than its nominal size once it is stretched and tilted.
     if (!open(x, z, size * 1.5, 0.5)) return false;
-    if (site.claimGap(x, z, size) < 0.3) return false;
+    if (site.claimGap(x, z, size, 0.3) < 0.3) return false;
     // Not buried inside a boulder (the gaps of a pile are fair game).
-    for (const other of obstacles) if (Math.hypot(x - other.x, z - other.z) < Math.min(other.radius, 2.2) * 0.8 + size) return false;
+    for (const other of obstacles) if (within(x, z, other, Math.min(other.radius, 2.2) * 0.8 + size)) return false;
     return true;
   };
   const sizeOf = (rand: Random): number => (rand() < 0.3 ? range(rand, 0.17, SMALL_MAX) : range(rand, 0.05, 0.16));
@@ -363,7 +370,7 @@ export function createRocks(
     const width = range(random, LOOSE_WIDTH[0], LOOSE_WIDTH[1]);
     const tall = range(random, LOOSE_HEIGHT[0], LOOSE_HEIGHT[1]) / cornersTop;
     if (site.zoneGap(x, z) < ZONE_MARGIN + 1.5 || site.roadGap(x, z) < LOOSE_BERTH[0] || obstacleGap(x, z, width) < 1) continue;
-    if (looseSpots.some((other) => Math.hypot(x - other.x, z - other.z) < 3)) continue;
+    if (looseSpots.some((other) => within(x, z, other, 3))) continue;
     if (site.clearGap(x, z) < width || settlementGap(site.ground.world, x, z) < width) {
       random();
       random();

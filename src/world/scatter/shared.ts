@@ -5,6 +5,7 @@
  * the kit's.
  */
 import * as THREE from 'three';
+import { boxForMerge } from '../box';
 import { WORLDS, type ClearStrip, type ZoneDef } from '../../config';
 import { roadPaths, type RoadPath } from '../roads';
 import { createRandom, type Random } from '../terrain/noise';
@@ -89,6 +90,23 @@ export interface Claim {
   radius: number;
 }
 
+/**
+ * Either axis alone gives a lower bound on the gap. Subtract the radii in the
+ * same order as the full distance so rounding at a boundary cannot move a prop.
+ */
+export function circleGap(circles: readonly Claim[], x: number, z: number, radius: number, limit = Infinity): number {
+  let nearest = limit;
+  for (const circle of circles) {
+    const dx = x - circle.x;
+    if (Math.abs(dx) - circle.radius - radius > nearest) continue;
+    const dz = z - circle.z;
+    if (Math.abs(dz) - circle.radius - radius > nearest) continue;
+    const gap = Math.hypot(dx, dz) - circle.radius - radius;
+    if (gap < nearest) nearest = gap;
+  }
+  return nearest;
+}
+
 /** Answers "what is at (x, z)" for everything the scatter must keep clear of. */
 export interface Site {
   readonly terrain: TerrainApi;
@@ -100,8 +118,8 @@ export interface Site {
   roadGap(x: number, z: number, limit?: number): number;
   /** Distance to the nearest crater centre in crater radii (1 = on its lip); Infinity far from all. */
   craterT(x: number, z: number): number;
-  /** Metres between a circle at (x, z) and the nearest claimed circle; negative when they overlap. */
-  claimGap(x: number, z: number, radius: number): number;
+  /** Metres to the nearest claimed circle, negative for overlap. Optionally capped at `limit`. */
+  claimGap(x: number, z: number, radius: number, limit?: number): number;
   /** Reserve a circle of ground (a discovery, an obstacle) so later things keep clear of it. */
   claim(x: number, z: number, radius: number): void;
   /** Every circle claimed so far (the live list: it grows with `claim`). */
@@ -125,24 +143,33 @@ export interface SiteOptions {
 
 const ALWAYS_FIRM = (): boolean => true;
 
+/** Consecutive stretches share an endpoint so every segment is sampled exactly once. */
+function roadBounds(path: RoadPath, start: number, end: number) {
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let z0 = Infinity;
+  let z1 = -Infinity;
+  for (let i = start; i <= end; i++) {
+    const [x, z] = path.points[i];
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    z0 = Math.min(z0, z);
+    z1 = Math.max(z1, z);
+  }
+  return { start, end, x0, x1, z0, z1 };
+}
+
 export function createSite(ctx: GameContext, ground: Ground = groundOf(ctx), opts: SiteOptions = {}): Site {
   const terrain = ctx.terrain;
   const claims: Claim[] = [];
   noteClaims(ground.world, claims);
   const firm = opts.firm;
-  // Bounding boxes let most road tests end after four comparisons.
+  // Cull whole roads first, then short stretches of the winding roads that remain.
   const boxes = ground.paths.map((path) => {
-    let x0 = Infinity;
-    let x1 = -Infinity;
-    let z0 = Infinity;
-    let z1 = -Infinity;
-    for (const [x, z] of path.points) {
-      x0 = Math.min(x0, x);
-      x1 = Math.max(x1, x);
-      z0 = Math.min(z0, z);
-      z1 = Math.max(z1, z);
-    }
-    return { path, x0, x1, z0, z1 };
+    const last = path.points.length - 1;
+    const stretches = [];
+    for (let i = 0; i < last; i += 24) stretches.push(roadBounds(path, i, Math.min(i + 24, last)));
+    return { path, ...roadBounds(path, 0, last), stretches };
   });
 
   return {
@@ -151,7 +178,10 @@ export function createSite(ctx: GameContext, ground: Ground = groundOf(ctx), opt
     zoneGap(x, z) {
       let nearest = Infinity;
       for (const zone of ground.zones) {
-        const gap = Math.hypot(x - zone.center[0], z - zone.center[1]) - zone.radius;
+        const dx = x - zone.center[0];
+        const dz = z - zone.center[1];
+        if (Math.max(Math.abs(dx), Math.abs(dz)) - zone.radius > nearest) continue;
+        const gap = Math.hypot(dx, dz) - zone.radius;
         if (gap < nearest) nearest = gap;
       }
       return nearest;
@@ -161,26 +191,29 @@ export function createSite(ctx: GameContext, ground: Ground = groundOf(ctx), opt
       for (const box of boxes) {
         const reach = nearest + box.path.width / 2;
         if (x < box.x0 - reach || x > box.x1 + reach || z < box.z0 - reach || z > box.z1 + reach) continue;
-        const gap = distanceToPath(box.path, x, z) - box.path.width / 2;
-        if (gap < nearest) nearest = gap;
+        // Leave a micrometre of slack for interpolation at the ends of a stretch.
+        const margin = reach + 1e-6;
+        for (const part of box.stretches) {
+          if (x < part.x0 - margin || x > part.x1 + margin || z < part.z0 - margin || z > part.z1 + margin) continue;
+          const gap = distanceToPath(box.path, x, z, part.start, part.end) - box.path.width / 2;
+          if (gap < nearest) nearest = gap;
+        }
       }
       return nearest;
     },
     craterT(x, z) {
       let nearest = Infinity;
       for (const crater of ground.craters) {
-        const t = Math.hypot(x - crater.x, z - crater.z) / crater.radius;
+        const dx = x - crater.x;
+        const dz = z - crater.z;
+        if (Math.max(Math.abs(dx), Math.abs(dz)) / crater.radius > nearest) continue;
+        const t = Math.hypot(dx, dz) / crater.radius;
         if (t < nearest) nearest = t;
       }
       return nearest;
     },
-    claimGap(x, z, radius) {
-      let nearest = Infinity;
-      for (const claim of claims) {
-        const gap = Math.hypot(x - claim.x, z - claim.z) - claim.radius - radius;
-        if (gap < nearest) nearest = gap;
-      }
-      return nearest;
+    claimGap(x, z, radius, limit) {
+      return circleGap(claims, x, z, radius, limit);
     },
     claim(x, z, radius) {
       claims.push({ x, z, radius });
@@ -380,10 +413,10 @@ function distanceSqToSegment(ax: number, az: number, bx: number, bz: number, x: 
   return dx * dx + dz * dz;
 }
 
-function distanceToPath(path: RoadPath, x: number, z: number): number {
+function distanceToPath(path: RoadPath, x: number, z: number, start: number, end: number): number {
   let best = Infinity;
   const pts = path.points;
-  for (let i = 0; i < pts.length - 1; i++) {
+  for (let i = start; i < end; i++) {
     const d = distanceSqToSegment(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], x, z);
     if (d < best) best = d;
   }
@@ -566,7 +599,7 @@ export class Mold {
   }
 
   box(w: number, h: number, d: number, color: string, xf?: Xf, gain = 1): this {
-    return this.add(new THREE.BoxGeometry(w, h, d), color, xf, gain);
+    return this.add(boxForMerge(w, h, d), color, xf, gain, true);
   }
 
   /** Upright cylinder / frustum. Facets (not edges) face ±Z. */

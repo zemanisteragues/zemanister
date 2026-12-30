@@ -56,6 +56,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { PALETTE, WORLDS } from '../config';
 import { PaintedLetteringMaterial } from '../render/lettering';
 import { livePieces } from './breakage';
+import { boxForMerge } from './box';
 import type { LiveBreakOptions, LivePieces } from './breakage';
 import { glow, HaloMaterial, holo, HoloMaterial, mat } from './materials';
 import { makeLabel, makeTextMaterial, makeTextPanelTexture, makeTextTexture } from './text';
@@ -262,7 +263,7 @@ export class Sculpt {
   }
 
   box(w: number, h: number, d: number, color: string, xf?: Xf): this {
-    return this.add(new THREE.BoxGeometry(w, h, d), color, xf);
+    return this.append(boxForMerge(w, h, d), color, xf, false);
   }
 
   /** Upright cylinder / frustum. Facets (not edges) face ±Z, so flat things can sit on them. */
