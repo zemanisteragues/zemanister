@@ -21,6 +21,8 @@ if (rate > 0 && rate <= 1 && !optedOut() && Math.random() < rate) {
   document.addEventListener('click', event => {
     const link = event.target instanceof Element && event.target.closest('a');
     if (!link) return;
+    // Skip links and section navigation stay on the current case study.
+    if (link.origin === location.origin && link.pathname === location.pathname && link.search === location.search && link.hash) return;
     const github = link.hostname === 'github.com';
     if (link.protocol === 'mailto:' || link.hostname === 'www.linkedin.com' || (github && /^\/[^/]+\/?$/.test(link.pathname))) {
       send('contact');
