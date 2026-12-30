@@ -34,7 +34,7 @@ import { GLOW } from '../render/bloom';
 import { currentPipeline } from '../render/postfx';
 import type { GameContext, InputDevice, InputSystem, PhotoApi, PhotoShot, PhotoView, SfxName } from '../types';
 import { albumLens } from './album';
-import { download, encode, share } from './albumPrint';
+import { download, encode, share } from './photoFiles';
 import { DEVICES, PHOTO_HINTS, bindingList } from './controls';
 import { focusMove, h, tabbable } from './dom';
 import { ICONS } from './icons';

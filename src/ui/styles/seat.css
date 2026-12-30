@@ -208,3 +208,42 @@
     font-size: 8.5px;
   }
 }
+
+/* Persisted garage trim also applies before the garage is opened. */
+[data-cabin='survey'] { --seat-dark: #082934; --seat-trim: #72ffee; }
+[data-cabin='night'] { --seat-dark: #25141a; --seat-trim: #ffbf70; }
+:is([data-cabin='survey'], [data-cabin='night']) .seat-window {
+  outline: 1px solid currentColor;
+  outline-offset: 0.45em;
+  border-radius: 2px;
+  background-color: var(--seat-dark);
+  box-shadow: 0 0 0 0.45em var(--seat-dark);
+  color: var(--seat-trim);
+}
+:is([data-cabin='survey'], [data-cabin='night']) .seat-nose[data-side='on'] {
+  margin-top: 0.8em;
+  background: var(--seat-trim);
+}
+:is([data-cabin='survey'], [data-cabin='night']) .seat-level i {
+  background: var(--seat-trim);
+  opacity: 0.8;
+}
+[data-cabin='survey'] .seat-cheek {
+  height: 48%;
+  width: 3.2%;
+  border-bottom: 3px solid var(--seat-trim);
+  background: repeating-linear-gradient(var(--seat-dark) 0 12px, #278287 12px 14px);
+}
+[data-cabin='survey'] .seat-brim { border-top: 3px solid var(--seat-trim); }
+[data-cabin='night'] .seat-level::after {
+  content: '';
+  position: absolute;
+  width: 12%;
+  aspect-ratio: 1;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--seat-trim);
+  border-radius: 50%;
+}
+[data-cabin='night'] .seat-cheek { height: 76%; }
+[data-cabin='night'] .seat-window { border-radius: 1em; }

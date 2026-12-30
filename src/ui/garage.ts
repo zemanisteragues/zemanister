@@ -5,21 +5,18 @@
  */
 import type { GameContext, RoverSetup, System } from '../types';
 import { EXHAUST, HEADLIGHTS, STANDARD } from '../vehicle/garage';
-import { h } from './dom';
-import { garagePreview } from './garagePreview';
 import { registerTool } from './tools';
-import './garage.css';
 
 const KEY = 'zemanister.garage.v1';
-type Part = keyof RoverSetup;
-type View = 'front' | 'rear' | 'cab';
+export type Part = keyof RoverSetup;
+export type View = 'front' | 'rear' | 'cab';
 type Menu = { [P in Part]: {
   title: string;
   view: View;
   choices: Record<RoverSetup[P], [name: string, help: string, swatch?: string]>;
 } };
 
-const MENU: Menu = {
+export const MENU: Menu = {
   wheels: {
     title: 'Wheels', view: 'front',
     choices: {
@@ -62,7 +59,7 @@ const MENU: Menu = {
   },
 };
 
-const PARTS = Object.keys(MENU) as Part[];
+export const PARTS = Object.keys(MENU) as Part[];
 
 /** Read each slot against the catalogue so a stale or damaged name never reaches the rig. */
 function load(): RoverSetup {
@@ -80,115 +77,42 @@ function load(): RoverSetup {
 }
 
 export function createGarage(ctx: GameContext) {
-  let setup = load();
-  let stored = true;
+  const state = { setup: load(), stored: true };
   let visible = false;
   const marks = document.querySelector<HTMLElement>('.seat-marks');
   function fit() {
-    ctx.rover.setGarage(setup);
-    if (marks) marks.dataset.cabin = setup.cabin;
+    ctx.rover.setGarage(state.setup);
+    if (marks) marks.dataset.cabin = state.setup.cabin;
   }
   fit();
+  function apply(next: RoverSetup) {
+    state.setup = next;
+    fit();
+    try {
+      localStorage.setItem(KEY, JSON.stringify(next));
+      state.stored = true;
+    } catch {
+      state.stored = false;
+    }
+  }
 
   const remove = registerTool(ctx, {
     id: 'garage', title: 'Rover garage', kicker: 'Pit lane',
     description: 'Fit wheels, tune springs and customise the lights, boost jets and cockpit.',
-    mount(body, { close, announce }) {
-      const canvas = h('canvas', { class: 'garage-rover' });
-      const render = garagePreview(canvas, ctx.rover.group);
-      // Illustrate the choice in the same visor and compass trim the driver sees.
-      const cab = h('div', 'garage-visor',
-        h('div', 'seat-brim'), h('div', 'seat-cheek is-left'), h('div', 'seat-cheek is-right'),
-        h('div', 'seat-level', h('i'), h('i')),
-        h('div', 'seat-tape', h('div', 'seat-window', 'NW  ·  N  ·  NE'), h('i', { class: 'seat-nose', attrs: { 'data-side': 'on' } })),
-      );
-      const stage = h('div', { class: 'garage-stage', attrs: { 'aria-hidden': true } }, canvas, cab);
-      const summary = h('p', 'garage-summary');
-      const views = h('div', { class: 'garage-views', attrs: { role: 'group', 'aria-label': 'Preview angle' } });
-      const controls = h('div', 'garage-controls');
-      const reset = h('button', { class: 'btn btn-ghost', text: 'Restore defaults', attrs: { type: 'button', 'data-garage-reset': '' } });
-      const drive = h('button', { class: 'btn btn-primary', text: 'Drive', attrs: { type: 'button', 'data-garage-done': '' } });
-      const storage = h('small', 'garage-storage');
-
-      function show(view: View) {
-        stage.dataset.view = view;
-        canvas.hidden = view === 'cab';
-        cab.hidden = view !== 'cab';
-        cab.dataset.cabin = setup.cabin;
-        if (!canvas.hidden) render(setup, view === 'rear');
-        for (const button of views.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.angle === view));
-      }
-      for (const [view, text] of [['front', 'Front'], ['rear', 'Rear'], ['cab', 'Cockpit']] as const) {
-        const button = h('button', { text, attrs: { type: 'button', 'data-angle': view } });
-        button.onclick = () => show(view);
-        views.append(button);
-      }
-
-      function refresh() {
-        for (const choice of controls.querySelectorAll('button')) {
-          const key = choice.dataset.part as Part;
-          choice.setAttribute('aria-pressed', String(setup[key] === choice.dataset.choice));
-        }
-        storage.textContent = stored ? 'Changes save on this device.' : 'Storage unavailable. Changes last for this visit.';
-      }
-      function choose(next: RoverSetup, view: View, help: string) {
-        setup = next;
-        fit();
-        try {
-          localStorage.setItem(KEY, JSON.stringify(setup));
-          stored = true;
-        } catch {
-          stored = false;
-        }
-        summary.textContent = help;
-        announce(stored ? help : help + ' Changes last for this visit.');
-        show(view);
-        refresh();
-      }
-
-      for (const part of PARTS) {
-        const { title, choices, view } = MENU[part];
-        const id = 'garage-' + part;
-        const label = h('h3', { text: title, attrs: { id } });
-        const row = h('div', { class: 'garage-options', attrs: { role: 'group', 'aria-labelledby': id } });
-        for (const [key, [text, explanation, swatch]] of Object.entries(choices)) {
-          const button = h('button', { attrs: { type: 'button', 'data-part': part, 'data-choice': key } });
-          if (part === 'wheels' && setup.wheels === key) button.dataset.autofocus = '';
-          if (swatch) {
-            const dot = h('i', { attrs: { 'aria-hidden': true } });
-            dot.style.background = swatch;
-            button.append(dot);
-          }
-          button.append(text);
-          const hint = part === 'exhaust' && ctx.reducedMotion ? explanation + ' Reduced motion keeps the jets and hides the ribbons.' : explanation;
-          button.title = hint;
-          button.onclick = () => choose({ ...setup, [part]: key }, view, hint);
-          row.append(button);
-        }
-        controls.append(h('div', null, label, row));
-      }
-      reset.onclick = () => choose({ ...STANDARD }, 'front', 'Factory parts restored. Your passport paint and accessories are unchanged.');
-      drive.onclick = close;
-      const inCab = h('button', { class: 'btn btn-ghost', text: 'Drive in cockpit', attrs: { type: 'button', 'data-garage-seat': '' } });
-      inCab.onclick = () => {
-        close();
-        ctx.events.emit('view:set', { view: 'cockpit' });
-      };
-      const preview = h('div', 'garage-preview', stage, views, summary);
-      const footer = h('div', 'garage-foot', storage, reset, inCab, drive);
-      body.append(h('div', 'garage', preview, controls), footer);
-      summary.textContent = 'Changes fit immediately. Paint and accessories come from your passport.';
-      refresh();
-      show('front');
+    mount(body, options) {
       visible = true;
-      return () => { visible = false; };
+      const cleanup = options.load(import('./garagePanel'), ({ mountGarage }) => mountGarage(ctx, body, options, state, apply));
+      return () => {
+        visible = false;
+        cleanup();
+      };
     },
   });
 
   const debug = {
     get open() { return visible; },
-    get setup() { return { ...setup }; },
-    get stored() { return stored; },
+    get setup() { return { ...state.setup }; },
+    get stored() { return state.stored; },
     get springRate() { return ctx.rover.springRate; },
   };
   return {
