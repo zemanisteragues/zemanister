@@ -136,9 +136,14 @@ const sort = (list: Kept[]): void => {
 };
 
 /** A time of planting no other mark of that world has or is named by, at or after `wanted`: an id is made from it. `self`: the mark it is for, if it is in the list. */
-function free(list: readonly Kept[], world: WorldId, wanted: number, self?: Kept): number {
+function free(list: readonly Kept[], world: WorldId, wanted: number, self?: Kept): number | null {
   let at = Math.floor(wanted);
-  while (list.some((mark) => mark !== self && mark.world === world && (mark.planted === at || mark.id === `${world}:${at}`))) at++;
+  if (at <= EARLIEST || !Number.isSafeInteger(at)) return null;
+  while (list.some((mark) => mark !== self && mark.world === world && (mark.planted === at || mark.id === `${world}:${at}`))) {
+    // Outside the safe range an increment can leave the same id forever.
+    if (at === Number.MAX_SAFE_INTEGER) return null;
+    at++;
+  }
   return at;
 }
 
@@ -190,7 +195,9 @@ function read(): Memory {
       let here = 0;
       for (const kept of m.list) if (kept.world === mark.world) here++;
       if (here >= MARK.perWorld) continue;
-      mark.planted = free(m.list, mark.world, mark.planted);
+      const at = free(m.list, mark.world, mark.planted);
+      if (at === null) continue;
+      mark.planted = at;
       mark.id = `${mark.world}:${mark.planted}`;
       m.list.push(mark);
     }
@@ -270,9 +277,9 @@ export const marks: Marks = {
   add(seed) {
     const m = held();
     if (!isWorldId(seed.world) || marks.left(seed.world) <= 0) return null;
-    // Also false for a number that is none.
-    if (!(seed.planted > EARLIEST) || !Number.isFinite(seed.heading) || !fits(seed.species, seed.east, seed.south, seed.full)) return null;
+    if (!Number.isFinite(seed.heading) || !fits(seed.species, seed.east, seed.south, seed.full)) return null;
     const at = free(m.list, seed.world, seed.planted);
+    if (at === null) return null;
     const mark: Kept = {
       id: `${seed.world}:${at}`,
       world: seed.world,
@@ -315,11 +322,14 @@ export const marks: Marks = {
       mark.full = cm(full);
       saved = true;
     }
-    if (patch.planted !== undefined && patch.planted > EARLIEST && Math.floor(patch.planted) !== mark.planted) {
+    if (patch.planted !== undefined && Math.floor(patch.planted) !== mark.planted) {
       // Its id stands (see the header): only the time moves, clear of every other on its world.
-      mark.planted = free(m.list, mark.world, patch.planted, mark);
-      sort(m.list);
-      saved = true;
+      const at = free(m.list, mark.world, patch.planted, mark);
+      if (at !== null && at !== mark.planted) {
+        mark.planted = at;
+        sort(m.list);
+        saved = true;
+      }
     }
     const slept = patch.asleep !== undefined && patch.asleep !== mark.asleep;
     if (slept) mark.asleep = patch.asleep === true;
